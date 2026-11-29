@@ -88,6 +88,465 @@ function toBengaliNumber(str: string | number | undefined | null) {
   return String(str).replace(/[0-9]/g, (w) => bengaliDigits[parseInt(w, 10)]);
 }
 
+
+// ============================================================================
+// PRINT HELPER FOR ALL PREP BATCH VIEWS (ZERO POPUP BLOCKING, 100% RELIABLE)
+// ============================================================================
+function printHtmlViaIframe(htmlContent: string, title: string) {
+  if (typeof window === 'undefined') return;
+  const iframe = document.createElement('iframe');
+  iframe.style.position = 'fixed';
+  iframe.style.right = '0';
+  iframe.style.bottom = '0';
+  iframe.style.width = '0';
+  iframe.style.height = '0';
+  iframe.style.border = '0';
+  iframe.style.visibility = 'hidden';
+  document.body.appendChild(iframe);
+
+  const doc = iframe.contentWindow?.document;
+  if (!doc) return;
+
+  doc.open();
+  doc.write(`
+    <!DOCTYPE html>
+    <html lang="bn">
+      <head>
+        <meta charset="utf-8" />
+        <title>${title}</title>
+        <link href="https://fonts.maateen.me/kalpurush/font.css" rel="stylesheet">
+        <style>
+          @page {
+            size: A4 portrait;
+            margin: 0.4in;
+          }
+          * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+            -webkit-print-color-adjust: exact !important;
+            print-color-adjust: exact !important;
+          }
+          body {
+            font-family: 'Kalpurush', 'SolaimanLipi', Arial, sans-serif;
+            background: #fff;
+            color: #000;
+            padding: 0;
+            font-size: 12px;
+            line-height: 1.4;
+          }
+          .print-header {
+            text-align: center;
+            border-bottom: 2px solid #000;
+            padding-bottom: 8px;
+            margin-bottom: 12px;
+          }
+          .print-header h1 {
+            font-size: 22px;
+            font-weight: 900;
+            color: #000;
+            margin-bottom: 2px;
+          }
+          .print-header p {
+            font-size: 11.5px;
+            color: #333;
+            margin-bottom: 4px;
+          }
+          .print-header h2 {
+            display: inline-block;
+            font-size: 13px;
+            font-weight: 900;
+            border: 1.5px solid #000;
+            padding: 3px 16px;
+            border-radius: 20px;
+            margin-top: 4px;
+            background: #f8fafc;
+          }
+          .print-meta {
+            display: flex;
+            justify-content: space-between;
+            font-size: 11.5px;
+            font-weight: bold;
+            margin-bottom: 10px;
+            border-bottom: 1px dashed #666;
+            padding-bottom: 4px;
+          }
+          table.print-table {
+            width: 100%;
+            border-collapse: collapse;
+            border: 1.5px solid #000;
+            margin-bottom: 16px;
+          }
+          table.print-table th, table.print-table td {
+            border: 1px solid #000;
+            padding: 5px 6px;
+            font-size: 11px;
+            color: #000;
+          }
+          table.print-table th {
+            background-color: #f1f5f9;
+            font-weight: 900;
+            text-align: center;
+          }
+          table.print-table tfoot td {
+            background-color: #f8fafc;
+            font-weight: 900;
+          }
+          .print-footer {
+            display: flex;
+            justify-content: space-between;
+            margin-top: 50px;
+            padding: 0 20px;
+            font-size: 11.5px;
+            font-weight: bold;
+          }
+          .print-footer .sign-box {
+            text-align: center;
+            width: 170px;
+            border-top: 1.5px solid #000;
+            padding-top: 4px;
+          }
+        </style>
+      </head>
+      <body>
+        ${htmlContent}
+      </body>
+    </html>
+  `);
+  doc.close();
+
+  setTimeout(() => {
+    iframe.contentWindow?.focus();
+    iframe.contentWindow?.print();
+    setTimeout(() => {
+      try {
+        document.body.removeChild(iframe);
+      } catch {}
+    }, 2000);
+  }, 400);
+}
+
+function printPrepReceipt(record: PrepBatchCollectionRecord, schoolInfo: any) {
+  const schoolName = schoolInfo?.schoolNameBn || schoolInfo?.name || 'টপ গ্রেড টিউটোরিয়ালস';
+  const schoolAddress = schoolInfo?.schoolAddressBn || schoolInfo?.address || 'বীরগঞ্জ, দিনাজপুর';
+  const dateFormatted = format(new Date(record.paymentDate), 'PP', { locale: bn });
+  const clsLabel = classNamesMap[record.className] || `${record.className} শ্রেণি`;
+
+  const singleVoucherHtml = (copyTitle: string) => `
+    <div style="border: 2px solid #000; border-radius: 8px; padding: 14px 18px; margin-bottom: 12px; background: #fff;">
+      <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid #000; padding-bottom: 6px; margin-bottom: 8px;">
+        <div>
+          <h2 style="font-size: 18px; font-weight: 900; margin: 0; line-height: 1.2;">${schoolName}</h2>
+          <p style="font-size: 11px; color: #444; margin: 2px 0 0 0;">${schoolAddress}</p>
+        </div>
+        <div style="text-align: right;">
+          <span style="display: inline-block; border: 1.5px solid #000; padding: 2px 10px; font-weight: 900; font-size: 11px; border-radius: 20px; background: #f1f5f9;">
+            প্রস্তুতি ফি আদায় রশিদ
+          </span>
+          <div style="font-size: 10px; color: #666; font-weight: bold; margin-top: 3px;">[ ${copyTitle} ]</div>
+        </div>
+      </div>
+
+      <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 4px 16px; font-size: 11.5px; margin-bottom: 10px;">
+        <div>রশিদ নং: <strong style="font-family: monospace; font-size: 12px;">${record.receiptNo}</strong></div>
+        <div style="text-align: right;">তারিখ: <strong>${dateFormatted}</strong></div>
+        <div>শিক্ষার্থীর নাম: <strong>${record.studentName}</strong></div>
+        <div style="text-align: right;">শ্রেণি: <strong>${clsLabel}</strong> (রোল: <strong>${toBengaliNumber(record.roll)}</strong>)</div>
+        <div>ব্যাচ: <strong>${record.prepBatchName}</strong></div>
+        <div style="text-align: right;">পেমেন্ট মাধ্যম: <strong style="text-transform: capitalize;">${record.paymentMethod}</strong></div>
+      </div>
+
+      <table style="width: 100%; border-collapse: collapse; border: 1.5px solid #000; margin-bottom: 12px;">
+        <thead>
+          <tr style="background: #f1f5f9;">
+            <th style="border: 1px solid #000; padding: 5px 8px; text-align: left; font-size: 11.5px;">ফি বিবরণ</th>
+            <th style="border: 1px solid #000; padding: 5px 8px; text-align: right; font-size: 11.5px; width: 140px;">টাকার পরিমাণ</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td style="border: 1px solid #000; padding: 5px 8px; font-size: 11.5px;">মোট প্রস্তুতি কোর্স ফি</td>
+            <td style="border: 1px solid #000; padding: 5px 8px; text-align: right; font-weight: bold; font-size: 11.5px;">${toBengaliNumber(record.totalBatchFee)} ৳</td>
+          </tr>
+          <tr style="background: #ecfdf5;">
+            <td style="border: 1px solid #000; padding: 6px 8px; font-size: 12px; font-weight: 900; color: #047857;">পরিশোধিত ফি (এই রশিদে)</td>
+            <td style="border: 1px solid #000; padding: 6px 8px; text-align: right; font-weight: 900; font-size: 13px; color: #047857;">${toBengaliNumber(record.installmentAmount)} ৳</td>
+          </tr>
+          <tr style="background: #fff1f2;">
+            <td style="border: 1px solid #000; padding: 5px 8px; font-size: 11.5px; font-weight: bold; color: #be123c;">অবশিষ্ট বকেয়া ফি</td>
+            <td style="border: 1px solid #000; padding: 5px 8px; text-align: right; font-weight: 900; font-size: 12px; color: #be123c;">${toBengaliNumber(record.remainingDue)} ৳</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <div style="display: flex; justify-content: space-between; align-items: flex-end; margin-top: 24px; font-size: 11px; padding: 0 10px;">
+        <div>আদায়কারী: <strong>${record.collectorName}</strong></div>
+        <div style="text-align: center; border-top: 1.5px solid #000; width: 160px; padding-top: 3px; font-weight: bold;">
+          কর্তৃপক্ষের স্বাক্ষর
+        </div>
+      </div>
+    </div>
+  `;
+
+  const fullHtml = `
+    <div style="max-width: 650px; margin: 0 auto; font-family: 'Kalpurush', sans-serif;">
+      ${singleVoucherHtml('শিক্ষার্থী কপি')}
+      <div style="text-align: center; color: #888; font-size: 10px; margin: 10px 0; border-top: 1px dashed #999; padding-top: 6px;">
+        ✂️ কাঁচি দিয়ে আলাদা করুন (অফিস ও শিক্ষার্থী সংরক্ষণ)
+      </div>
+      ${singleVoucherHtml('অফিস কপি')}
+    </div>
+  `;
+
+  printHtmlViaIframe(fullHtml, `মানি রিসিট - ${record.receiptNo}`);
+}
+
+function printPrepCollectionReport({
+  collections,
+  filterClass,
+  selectedYear,
+  schoolInfo
+}: {
+  collections: PrepBatchCollectionRecord[];
+  filterClass: string;
+  selectedYear: string;
+  schoolInfo: any;
+}) {
+  const schoolName = schoolInfo?.schoolNameBn || schoolInfo?.name || 'টপ গ্রেড টিউটোরিয়ালস';
+  const schoolAddress = schoolInfo?.schoolAddressBn || schoolInfo?.address || 'বীরগঞ্জ, দিনাজপুর';
+  const currentDate = format(new Date(), 'PP', { locale: bn });
+  const clsLabel = filterClass === 'all' ? 'সকল শ্রেণি' : (classNamesMap[filterClass] || `${filterClass} শ্রেণি`);
+
+  const totalCollected = collections.reduce((sum, c) => sum + (Number(c.installmentAmount) || 0), 0);
+  const totalRemaining = collections.reduce((sum, c) => sum + (Number(c.remainingDue) || 0), 0);
+
+  const rowsHtml = collections.length === 0
+    ? `<tr><td colspan="10" style="text-align: center; padding: 20px; font-weight: bold; color: #666;">কোনো আদায়ের রেকর্ড পাওয়া যায়নি।</td></tr>`
+    : collections.map((c, idx) => `
+      <tr>
+        <td style="text-align: center;">${toBengaliNumber(idx + 1)}</td>
+        <td style="text-align: center; font-family: monospace; font-weight: bold;">${c.receiptNo}</td>
+        <td style="text-align: center;">${format(new Date(c.paymentDate), 'PP', { locale: bn })}</td>
+        <td style="font-weight: bold;">${c.studentName}</td>
+        <td style="text-align: center;">${classNamesMap[c.className] || c.className}</td>
+        <td style="text-align: center; font-weight: bold;">${toBengaliNumber(c.roll)}</td>
+        <td>${c.prepBatchName}</td>
+        <td style="text-align: center; text-transform: capitalize;">${c.paymentMethod}</td>
+        <td style="text-align: right; font-weight: 900; color: #047857;">${toBengaliNumber(c.installmentAmount)} ৳</td>
+        <td style="text-align: right; font-weight: bold; color: #be123c;">${toBengaliNumber(c.remainingDue)} ৳</td>
+      </tr>
+    `).join('');
+
+  const html = `
+    <div style="width: 100%; font-family: 'Kalpurush', sans-serif;">
+      <div class="print-header">
+        <h1>${schoolName}</h1>
+        <p>${schoolAddress}</p>
+        <h2>প্রস্তুতি ব্যাচ ফি আদায় রিপোর্ট - ${toBengaliNumber(selectedYear)}</h2>
+      </div>
+
+      <div class="print-meta">
+        <div>শ্রেণি: <strong>${clsLabel}</strong></div>
+        <div>মোট আদায় রেকর্ড: <strong>${toBengaliNumber(collections.length)} টি</strong></div>
+        <div>মুদ্রণের তারিখ: <strong>${currentDate}</strong></div>
+      </div>
+
+      <table class="print-table">
+        <thead>
+          <tr>
+            <th style="width: 35px;">নং</th>
+            <th style="width: 80px;">রশিদ নং</th>
+            <th style="width: 85px;">তারিখ</th>
+            <th>শিক্ষার্থীর নাম</th>
+            <th style="width: 70px;">শ্রেণি</th>
+            <th style="width: 45px;">রোল</th>
+            <th>ব্যাচ</th>
+            <th style="width: 55px;">পদ্ধতি</th>
+            <th style="width: 90px; text-align: right;">আদায়কৃত ফি</th>
+            <th style="width: 90px; text-align: right;">অবশিষ্ট বকেয়া</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${rowsHtml}
+        </tbody>
+        <tfoot>
+          <tr style="background: #f1f5f9; font-weight: 900;">
+            <td colspan="8" style="text-align: right; padding: 6px 10px;">সর্বমোট:</td>
+            <td style="text-align: right; padding: 6px 10px; color: #047857;">${toBengaliNumber(totalCollected)} ৳</td>
+            <td style="text-align: right; padding: 6px 10px; color: #be123c;">${toBengaliNumber(totalRemaining)} ৳</td>
+          </tr>
+        </tfoot>
+      </table>
+
+      <div class="print-footer">
+        <div class="sign-box">আদায়কারী / হিসাবরক্ষক</div>
+        <div class="sign-box">প্রধান শিক্ষক / পরিচালক</div>
+      </div>
+    </div>
+  `;
+
+  printHtmlViaIframe(html, `প্রস্তুতি ফি আদায় রিপোর্ট - ${selectedYear}`);
+}
+
+function printPrepDefaultersList({
+  defaulters,
+  selectedClass,
+  selectedYear,
+  schoolInfo
+}: {
+  defaulters: { student: Student; totalFee: number; paid: number; due: number }[];
+  selectedClass: string;
+  selectedYear: string;
+  schoolInfo: any;
+}) {
+  const schoolName = schoolInfo?.schoolNameBn || schoolInfo?.name || 'টপ গ্রেড টিউটোরিয়ালস';
+  const schoolAddress = schoolInfo?.schoolAddressBn || schoolInfo?.address || 'বীরগঞ্জ, দিনাজপুর';
+  const currentDate = format(new Date(), 'PP', { locale: bn });
+  const clsLabel = selectedClass === 'all' ? 'সকল শ্রেণি' : (classNamesMap[selectedClass] || `${selectedClass} শ্রেণি`);
+  const totalDue = defaulters.reduce((sum, d) => sum + d.due, 0);
+
+  const rowsHtml = defaulters.length === 0
+    ? `<tr><td colspan="8" style="text-align: center; padding: 20px; font-weight: bold; color: #047857;">কোনো বকেয়া শিক্ষার্থী নেই।</td></tr>`
+    : defaulters.map((d, idx) => `
+      <tr>
+        <td style="text-align: center;">${toBengaliNumber(idx + 1)}</td>
+        <td style="text-align: center; font-weight: 900;">${toBengaliNumber(d.student.roll)}</td>
+        <td style="font-weight: bold;">${d.student.studentNameBn}</td>
+        <td style="text-align: center;">${classNamesMap[d.student.className] || d.student.className}</td>
+        <td>${d.student.fatherNameBn || '—'} ${d.student.guardianMobile ? `(${d.student.guardianMobile})` : ''}</td>
+        <td style="text-align: right; font-weight: bold;">${toBengaliNumber(d.totalFee)} ৳</td>
+        <td style="text-align: right; font-weight: bold; color: #047857;">${toBengaliNumber(d.paid)} ৳</td>
+        <td style="text-align: right; font-weight: 900; color: #be123c;">${toBengaliNumber(d.due)} ৳</td>
+      </tr>
+    `).join('');
+
+  const html = `
+    <div style="width: 100%; font-family: 'Kalpurush', sans-serif;">
+      <div class="print-header">
+        <h1>${schoolName}</h1>
+        <p>${schoolAddress}</p>
+        <h2>প্রস্তুতি ব্যাচ বকেয়া ফি তালিকা - ${toBengaliNumber(selectedYear)}</h2>
+      </div>
+
+      <div class="print-meta">
+        <div>শ্রেণি: <strong>${clsLabel}</strong></div>
+        <div>মোট বকেয়া শিক্ষার্থী: <strong>${toBengaliNumber(defaulters.length)} জন</strong></div>
+        <div>তারিখ: <strong>${currentDate}</strong></div>
+      </div>
+
+      <table class="print-table">
+        <thead>
+          <tr>
+            <th style="width: 35px;">নং</th>
+            <th style="width: 50px;">রোল</th>
+            <th>শিক্ষার্থীর নাম</th>
+            <th style="width: 75px;">শ্রেণি</th>
+            <th>পিতা ও অভিভাবকের মোবাইল</th>
+            <th style="width: 90px; text-align: right;">ধার্যকৃত ফি</th>
+            <th style="width: 90px; text-align: right;">পরিশোধিত ফি</th>
+            <th style="width: 95px; text-align: right;">বকেয়ার পরিমাণ</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${rowsHtml}
+        </tbody>
+        <tfoot>
+          <tr style="background: #f1f5f9; font-weight: 900;">
+            <td colspan="7" style="text-align: right; padding: 6px 10px;">সর্বমোট বকেয়া:</td>
+            <td style="text-align: right; padding: 6px 10px; color: #be123c;">${toBengaliNumber(totalDue)} ৳</td>
+          </tr>
+        </tfoot>
+      </table>
+
+      <div class="print-footer">
+        <div class="sign-box">হিসাবরক্ষক</div>
+        <div class="sign-box">প্রধান শিক্ষক / পরিচালক</div>
+      </div>
+    </div>
+  `;
+
+  printHtmlViaIframe(html, `প্রস্তুতি বকেয়া তালিকা - ${selectedYear}`);
+}
+
+function printPrepFeeSetupList({
+  students,
+  selectedClass,
+  selectedYear,
+  schoolInfo
+}: {
+  students: Student[];
+  selectedClass: string;
+  selectedYear: string;
+  schoolInfo: any;
+}) {
+  const schoolName = schoolInfo?.schoolNameBn || schoolInfo?.name || 'টপ গ্রেড টিউটোরিয়ালস';
+  const schoolAddress = schoolInfo?.schoolAddressBn || schoolInfo?.address || 'বীরগঞ্জ, দিনাজপুর';
+  const currentDate = format(new Date(), 'PP', { locale: bn });
+  const clsLabel = classNamesMap[selectedClass] || `${selectedClass} শ্রেণি`;
+  const totalPotential = students.reduce((sum, s) => sum + (Number(s.prepBatchFee) || 0), 0);
+
+  const rowsHtml = students.length === 0
+    ? `<tr><td colspan="7" style="text-align: center; padding: 20px; font-weight: bold; color: #666;">কোনো শিক্ষার্থী পাওয়া যায়নি।</td></tr>`
+    : students.map((s, idx) => `
+      <tr>
+        <td style="text-align: center;">${toBengaliNumber(idx + 1)}</td>
+        <td style="text-align: center; font-weight: 900;">${toBengaliNumber(s.roll)}</td>
+        <td style="font-weight: bold;">${s.studentNameBn}</td>
+        <td>${s.fatherNameBn || '—'} ${s.guardianMobile ? `(${s.guardianMobile})` : ''}</td>
+        <td>${s.prepBatchName || 'এসএসসি বিশেষ প্রস্তুতি ব্যাচ'}</td>
+        <td style="text-align: right; font-weight: 900;">${s.prepBatchFee ? `${toBengaliNumber(s.prepBatchFee)} ৳` : 'নির্ধারণ হয়নি'}</td>
+        <td style="text-align: center; font-weight: bold;">${s.prepBatchFee ? 'নির্ধারিত' : 'বাকি'}</td>
+      </tr>
+    `).join('');
+
+  const html = `
+    <div style="width: 100%; font-family: 'Kalpurush', sans-serif;">
+      <div class="print-header">
+        <h1>${schoolName}</h1>
+        <p>${schoolAddress}</p>
+        <h2>প্রস্তুতি ব্যাচ ফি নির্ধারণ তালিকা - ${toBengaliNumber(selectedYear)}</h2>
+      </div>
+
+      <div class="print-meta">
+        <div>শ্রেণি: <strong>${clsLabel}</strong></div>
+        <div>মোট শিক্ষার্থী: <strong>${toBengaliNumber(students.length)} জন</strong></div>
+        <div>তারিখ: <strong>${currentDate}</strong></div>
+      </div>
+
+      <table class="print-table">
+        <thead>
+          <tr>
+            <th style="width: 35px;">নং</th>
+            <th style="width: 50px;">রোল</th>
+            <th>শিক্ষার্থীর নাম</th>
+            <th>পিতা ও অভিভাবকের মোবাইল</th>
+            <th>ব্যাচের নাম</th>
+            <th style="width: 110px; text-align: right;">ধার্যকৃত ফি</th>
+            <th style="width: 70px; text-align: center;">স্ট্যাটাস</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${rowsHtml}
+        </tbody>
+        <tfoot>
+          <tr style="background: #f1f5f9; font-weight: 900;">
+            <td colspan="5" style="text-align: right; padding: 6px 10px;">সর্বমোট ধার্য ফি:</td>
+            <td style="text-align: right; padding: 6px 10px; color: #047857;">${toBengaliNumber(totalPotential)} ৳</td>
+            <td></td>
+          </tr>
+        </tfoot>
+      </table>
+
+      <div class="print-footer">
+        <div class="sign-box">হিসাবরক্ষক</div>
+        <div class="sign-box">প্রধান শিক্ষক / পরিচালক</div>
+      </div>
+    </div>
+  `;
+
+  printHtmlViaIframe(html, `প্রস্তুতি ফি নির্ধারণ তালিকা - ${clsLabel}`);
+}
+
 // ============================================================================
 // 1. PREP BATCH DASHBOARD TAB
 // ============================================================================
@@ -307,6 +766,8 @@ export function PrepBatchDashboardTab({
 // 2. PREP BATCH FEE SETUP TAB
 // ============================================================================
 export function PrepBatchFeeSetupTab({
+  // School info for printing
+
   allStudents,
   selectedYear
 }: {
@@ -315,6 +776,7 @@ export function PrepBatchFeeSetupTab({
 }) {
   const db = useFirestore();
   const { toast } = useToast();
+  const { schoolInfo } = useSchoolInfo();
 
   const [selectedClass, setSelectedClass] = useState('10');
   const [defaultBatchName, setDefaultBatchName] = useState('এসএসসি বিশেষ প্রস্তুতি ব্যাচ');
@@ -397,6 +859,16 @@ export function PrepBatchFeeSetupTab({
               </CardDescription>
             </div>
             <div className="flex items-center gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => printPrepFeeSetupList({ students, selectedClass, selectedYear, schoolInfo })}
+                className="font-black text-xs h-9 border-indigo-200 text-indigo-800 bg-white hover:bg-indigo-50 no-print"
+              >
+                <Printer className="h-4 w-4 mr-1.5" />
+                তালিকা প্রিন্ট
+              </Button>
               <Button
                 onClick={handleSaveAll}
                 disabled={isSaving || Object.keys(editedFees).length === 0}
@@ -678,7 +1150,7 @@ export function PrepBatchCollectionTab({
   return (
     <div className="space-y-6 animate-in fade-in duration-300">
       {/* Top Filter Bar */}
-      <Card className="border shadow-md rounded-2xl bg-white p-4">
+      <Card className="border shadow-md rounded-2xl bg-white p-4 no-print">
         <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
           <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none w-full md:w-auto">
             <Button
@@ -981,7 +1453,7 @@ export function PrepBatchCollectionTab({
                   <span>{toBengaliNumber(printedRecord.totalBatchFee)} ৳</span>
                 </div>
                 <div className="flex justify-between text-emerald-700 font-black text-sm border-t pt-1">
-                  <span>পরিশোধকৃত কিস্তি:</span>
+                  <span>পরিশোধকৃত ফি:</span>
                   <span>{toBengaliNumber(printedRecord.installmentAmount)} ৳</span>
                 </div>
                 <div className="flex justify-between text-rose-700 font-black border-t pt-1">
@@ -1005,7 +1477,11 @@ export function PrepBatchCollectionTab({
                 বন্ধ করুন
               </Button>
               <Button
-                onClick={() => window.print()}
+                onClick={() => {
+                if (printedRecord) {
+                  printPrepReceipt(printedRecord, schoolInfo);
+                }
+              }}
                 className="bg-primary text-white font-black text-xs shadow-md"
               >
                 <Printer className="h-4 w-4 mr-1.5" />
@@ -1031,6 +1507,7 @@ export function PrepBatchDefaultersTab({
   prepCollections: PrepBatchCollectionRecord[];
   selectedYear: string;
 }) {
+  const { schoolInfo } = useSchoolInfo();
   const [selectedClass, setSelectedClass] = useState('all');
 
   const studentPaidMap = useMemo(() => {
@@ -1064,7 +1541,7 @@ export function PrepBatchDefaultersTab({
 
   return (
     <div className="space-y-6 animate-in fade-in duration-300">
-      <Card className="border shadow-md rounded-2xl bg-white p-4">
+      <Card className="border shadow-md rounded-2xl bg-white p-4 no-print">
         <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
           <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none">
             <Button
@@ -1095,8 +1572,8 @@ export function PrepBatchDefaultersTab({
             <Button
               size="sm"
               variant="outline"
-              onClick={() => window.print()}
-              className="font-black text-xs h-9"
+              onClick={() => printPrepDefaultersList({ defaulters, selectedClass, selectedYear, schoolInfo })}
+              className="font-black text-xs h-9 no-print"
             >
               <Printer className="h-4 w-4 mr-1.5" />
               তালিকা প্রিন্ট
@@ -1186,6 +1663,7 @@ export function PrepBatchReportTab({
   prepCollections: PrepBatchCollectionRecord[];
   selectedYear: string;
 }) {
+  const { schoolInfo } = useSchoolInfo();
   const [filterClass, setFilterClass] = useState('all');
   const [search, setSearch] = useState('');
 
@@ -1234,8 +1712,8 @@ export function PrepBatchReportTab({
             <Button
               size="sm"
               variant="outline"
-              onClick={() => window.print()}
-              className="font-black text-xs h-9"
+              onClick={() => printPrepCollectionReport({ collections: filtered, filterClass, selectedYear, schoolInfo })}
+              className="font-black text-xs h-9 no-print"
             >
               <Printer className="h-4 w-4 mr-1.5" />
               রিপোর্ট প্রিন্ট
