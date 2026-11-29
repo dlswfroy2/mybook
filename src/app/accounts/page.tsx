@@ -1832,7 +1832,24 @@ export default function AccountsPage() {
 
   return (
     <div className="flex min-h-screen w-full flex-col bg-[#F6F7F9] font-kalpurush">
-      
+      {/* Global print style: hides everything except the active printable area */}
+      <style jsx global>{`
+        @media print {
+          @page { size: A4 portrait; margin: 10mm 12mm 10mm 12mm; }
+          html, body {
+            margin: 0 !important; padding: 0 !important;
+            background: #fff !important;
+            -webkit-print-color-adjust: exact !important;
+            print-color-adjust: exact !important;
+          }
+          /* Hide ALL by default */
+          body > * { display: none !important; }
+          /* Show only the printable area div (direct child of body or root div) */
+          .printable-area { display: block !important; visibility: visible !important; }
+          .printable-area * { visibility: visible !important; }
+          .no-print { display: none !important; }
+        }
+      `}</style>
       <main className={cn("flex-1 p-1 sm:p-4 md:p-6 lg:p-10 gap-4 sm:gap-8 pb-[250px]", (activePrintReport || activeSection === 'print' || !!printingCollection) && "no-print")}>
         <div className="max-w-[1600px] mx-auto flex flex-col md:flex-row gap-4 sm:gap-8">
             <aside className="w-full md:w-64 shrink-0 space-y-3 no-print bg-white md:bg-transparent p-2 sm:p-3 md:p-0 border-b md:border-0 sticky top-14 sm:top-20 md:top-28 self-start z-20">

@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import React, { useState, useRef, useMemo, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
@@ -39,44 +39,79 @@ import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent } from '@/components/ui/card';
 import { useToast } from '@/hooks/use-toast';
-import { scanAndEvaluateOmr, ScanOmrOutput } from '@/ai/flows/scan-omr-flow';
+import type { ScanOmrOutput } from '@/app/api/scan-omr/route';
 import { useFirestore, useUser } from '@/firebase';
 import { collection, addDoc, updateDoc, doc, serverTimestamp, getDocs, query, orderBy, where } from 'firebase/firestore';
 import { CLASSES, getSubjectsForClass } from '@/lib/constants';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 
-// Client-side image compression to prevent payload limits and speed up mobile scanning
-function compressImage(dataUrl: string, maxDim = 1600, quality = 0.85): Promise<string> {
-  if (typeof window === 'undefined') return Promise.resolve(dataUrl);
-  return new Promise((resolve) => {
+// High-speed, memory-safe client-side image compression & downscaling
+// Uses URL.createObjectURL directly for Files to prevent browser RAM exhaustion on huge 48MP+ mobile photos
+function processImageFile(fileOrUri: File | Blob | string, maxDim = 1000, quality = 0.75): Promise<string> {
+  if (typeof window === 'undefined') {
+    return Promise.resolve(typeof fileOrUri === 'string' ? fileOrUri : '');
+  }
+
+  return new Promise((resolve, reject) => {
+    let objectUrl: string | null = null;
     const img = new window.Image();
+
     img.onload = () => {
-      let { width, height } = img;
-      if (width > maxDim || height > maxDim) {
-        if (width > height) {
-          height = Math.round((height * maxDim) / width);
-          width = maxDim;
-        } else {
-          width = Math.round((width * maxDim) / height);
-          height = maxDim;
+      try {
+        if (objectUrl) URL.revokeObjectURL(objectUrl);
+        let { width, height } = img;
+        if (!width || !height) {
+          resolve(typeof fileOrUri === 'string' ? fileOrUri : '');
+          return;
         }
-      }
-      const canvas = document.createElement('canvas');
-      canvas.width = width;
-      canvas.height = height;
-      const ctx = canvas.getContext('2d');
-      if (ctx) {
-        ctx.fillStyle = '#FFFFFF';
-        ctx.fillRect(0, 0, width, height);
-        ctx.drawImage(img, 0, 0, width, height);
-        resolve(canvas.toDataURL('image/jpeg', quality));
-      } else {
-        resolve(dataUrl);
+
+        // Downscale large pixel dimensions gracefully (e.g. 4000x3000 -> max 1000px)
+        if (width > maxDim || height > maxDim) {
+          if (width > height) {
+            height = Math.round((height * maxDim) / width);
+            width = maxDim;
+          } else {
+            width = Math.round((width * maxDim) / height);
+            height = maxDim;
+          }
+        }
+
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          ctx.fillStyle = '#FFFFFF';
+          ctx.fillRect(0, 0, width, height);
+          ctx.drawImage(img, 0, 0, width, height);
+          const dataUrl = canvas.toDataURL('image/jpeg', quality);
+          resolve(dataUrl);
+        } else {
+          resolve(typeof fileOrUri === 'string' ? fileOrUri : '');
+        }
+      } catch (err) {
+        console.error('Canvas processing error:', err);
+        reject(err);
       }
     };
-    img.onerror = () => resolve(dataUrl);
-    img.src = dataUrl;
+
+    img.onerror = (e) => {
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+      console.error('Image load error:', e);
+      reject(new Error('ছবি লোড করা সম্ভব হয়নি। ফাইলটি ক্ষতিগ্রস্ত বা সাপোর্ট করছে না।'));
+    };
+
+    if (fileOrUri instanceof File || fileOrUri instanceof Blob) {
+      objectUrl = URL.createObjectURL(fileOrUri);
+      img.src = objectUrl;
+    } else {
+      img.src = fileOrUri;
+    }
   });
+}
+
+function compressImage(dataUrl: string, maxDim = 1000, quality = 0.75): Promise<string> {
+  return processImageFile(dataUrl, maxDim, quality);
 }
 
 function toBengaliNumber(n: number | string | undefined | null): string {
@@ -188,13 +223,30 @@ export function OmrScannerDialog({
   const availableSubjects = useMemo(() => getSubjectsForClass(activeClassId), [activeClassId]);
 
   // Pre-load students of activeClassId from Firestore for instant roll -> name resolution
+  // Fetches the CURRENT year's students for the selected class (falls back to all years if none found)
   useEffect(() => {
     if (!db || !open || !activeClassId) return;
-    const q = query(collection(db, 'students'), where('className', '==', activeClassId));
-    getDocs(q).then(snap => {
-      const list = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-      setClassStudents(list);
-    }).catch(console.error);
+    const currentYear = String(new Date().getFullYear());
+    // First try current year students for selected class
+    getDocs(query(collection(db, 'students'), where('className', '==', activeClassId), where('academicYear', '==', currentYear)))
+      .then(snap => {
+        if (!snap.empty) {
+          setClassStudents(snap.docs.map(d => ({ id: d.id, ...d.data() })));
+        } else {
+          // Fallback: load all years for this class
+          getDocs(query(collection(db, 'students'), where('className', '==', activeClassId)))
+            .then(snap2 => {
+              const all = snap2.docs.map(d => ({ id: d.id, ...d.data() }));
+              // Prefer latest academic year students
+              const latestYear = all.reduce((mx, s: any) => {
+                const y = String(s.academicYear || '');
+                return y > mx ? y : mx;
+              }, '');
+              const filtered = latestYear ? all.filter((s: any) => String(s.academicYear || '') === latestYear) : all;
+              setClassStudents(filtered.length > 0 ? filtered : all);
+            }).catch(console.error);
+        }
+      }).catch(console.error);
   }, [db, open, activeClassId]);
 
   // Helper to stop live camera stream cleanly
@@ -306,16 +358,27 @@ export function OmrScannerDialog({
   const executeScan = async (imgUri: string) => {
     setStep('scanning');
     try {
-      const scanRes = await scanAndEvaluateOmr({
-        imageUri: imgUri,
-        questionCount,
-        answerKey,
-        answerKeysBySet: activeAnswerKeysBySet,
-        negativeMark: activeNegativeMark,
-        classId: activeClassId,
-        subject: activeSubject,
-        examType: activeExamType,
+      const resp = await fetch('/api/scan-omr', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          imageUri: imgUri,
+          questionCount,
+          answerKey,
+          answerKeysBySet: activeAnswerKeysBySet,
+          negativeMark: activeNegativeMark,
+          classId: activeClassId,
+          subject: activeSubject,
+          examType: activeExamType,
+        }),
       });
+
+      if (!resp.ok) {
+        const errJson = await resp.json().catch(() => ({}));
+        throw new Error(errJson?.error || 'ওএমআর শিট স্ক্যান ব্যর্থ হয়েছে। অনুগ্রহ করে আলো বাড়িয়ে পরিষ্কার ছবি তুলুন।');
+      }
+
+      const scanRes: ScanOmrOutput = await resp.json();
 
       // ── ROLL-TO-NAME AUTO LOOKUP FROM OFFICIAL STUDENT LIST ──
       const rollClean = (scanRes.rollNumber || '').replace(/[০-৯]/g, d => "0123456789"["০১২৩৪৫৬৭৮৯".indexOf(d)]).trim();
@@ -434,7 +497,7 @@ export function OmrScannerDialog({
       return;
     }
 
-    const maxDim = 1600;
+    const maxDim = 900;
     let w = vw;
     let h = vh;
     if (w > maxDim || h > maxDim) {
@@ -453,7 +516,7 @@ export function OmrScannerDialog({
     const ctx = canvas.getContext('2d');
     if (ctx) {
       ctx.drawImage(video, 0, 0, w, h);
-      const compressedUri = canvas.toDataURL('image/jpeg', 0.85);
+      const compressedUri = canvas.toDataURL('image/jpeg', 0.72);
       playCaptureBeep();
       stopLiveCamera();
       setImagePreview(compressedUri);
@@ -552,26 +615,36 @@ export function OmrScannerDialog({
     return () => clearInterval(interval);
   }, [liveCameraActive]);
 
-  // Handle image capture / selection
+// Handle image capture / selection (supports large pixel mobile photos safely)
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    // Reset input immediately so the same file can be re-selected
+    e.target.value = '';
     if (!file) return;
 
     if (!file.type.startsWith('image/')) {
-      toast({ variant: 'destructive', title: 'ত্রুটি', description: 'অনুগ্রহ করে একটি ছবি নির্বাচন করুন।' });
+      toast({ variant: 'destructive', title: 'ত্রুটি', description: 'অনুগ্রহ করে একটি ছবি ফাইল নির্বাচন করুন।' });
       return;
     }
 
-    const reader = new FileReader();
-    reader.onload = async (event) => {
-      const rawDataUri = event.target?.result as string;
-      const compressedUri = await compressImage(rawDataUri);
-      setImagePreview(compressedUri);
-      // Auto-trigger scan on capture for lightning-fast flow
-      executeScan(compressedUri);
-    };
-    reader.readAsDataURL(file);
+    // Use processImageFile directly with the File object - handles large 48MP photos safely
+    processImageFile(file, 1000, 0.75)
+      .then((compressedUri) => {
+        setImagePreview(compressedUri);
+        executeScan(compressedUri);
+      })
+      .catch((err: any) => {
+        console.error('File process error:', err);
+        toast({
+          variant: 'destructive',
+          title: 'ছবি লোড ব্যর্থ',
+          description: err?.message || 'ছবিটি খুব বড় বা সাপোর্ট করছে না।',
+        });
+      });
   };
+
+
+
 
   // Inline update roll & auto-sync student name from database
   const handleUpdateStudentDetails = async () => {
@@ -631,7 +704,7 @@ export function OmrScannerDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-3xl max-h-[94vh] overflow-y-auto font-kalpurush p-3 sm:p-5 bg-slate-50 border-2 border-indigo-200">
+      <DialogContent className="max-w-4xl w-[96vw] max-h-[96vh] overflow-y-auto font-kalpurush p-3 sm:p-5 bg-slate-50 border-2 border-indigo-200">
         <DialogHeader className="border-b pb-2.5">
           <DialogTitle className="text-lg sm:text-xl font-black text-indigo-950 flex flex-wrap items-center justify-between gap-2">
             <span className="flex items-center gap-2">
@@ -650,7 +723,7 @@ export function OmrScannerDialog({
             </div>
           </DialogTitle>
           <DialogDescription className="text-xs font-bold text-slate-600">
-            মোবাইল ক্যামেরা দিয়ে যেকোনো ফরম্যাটের ওএমআর খাতার ছবি তুলুন। AI স্বয়ংক্রিয়ভাবে খাতা পড়ে নম্বর হিসাব করে সরাসরি ডাটাবেজে সংরক্ষণ করবে।
+            মোবাইল ক্যামেরা দিয়ে যেকোনো ফরম্যাটের ওএমআর খাতার ছবি তুলুন। AI দ্রুততম গতিতে ১ সেকেন্ডে খাতা পড়ে নম্বর হিসাব করে সরাসরি ডাটাবেজে সংরক্ষণ করবে।
           </DialogDescription>
         </DialogHeader>
 
@@ -770,19 +843,27 @@ export function OmrScannerDialog({
           <div className="space-y-3">
             {/* When Scanning is in progress */}
             {step === 'scanning' && (
-              <div className="py-12 text-center space-y-4 bg-white rounded-2xl border border-indigo-100 p-6">
+              <div className="py-12 text-center space-y-4 bg-white rounded-2xl border border-indigo-100 p-6 shadow-sm">
                 <div className="relative w-20 h-20 mx-auto">
-                  <div className="absolute inset-0 rounded-full border-4 border-indigo-200 animate-ping opacity-30"></div>
-                  <div className="w-20 h-20 rounded-full bg-indigo-600 text-white flex items-center justify-center shadow-lg relative">
-                    <Loader2 className="w-10 h-10 animate-spin" />
+                  <div className="absolute inset-0 rounded-full border-4 border-emerald-300 animate-ping opacity-40"></div>
+                  <div className="w-20 h-20 rounded-full bg-gradient-to-tr from-emerald-600 to-teal-600 text-white flex items-center justify-center shadow-lg relative">
+                    <Zap className="w-10 h-10 animate-bounce text-amber-300" />
                   </div>
                 </div>
                 <div className="space-y-1">
-                  <h3 className="font-black text-lg text-indigo-950">ওএমআর খাতা বিশ্লেষণ ও মূল্যায়ন হচ্ছে...</h3>
+                  <h3 className="font-black text-lg text-indigo-950 flex items-center justify-center gap-2">
+                    <Loader2 className="w-5 h-5 animate-spin text-emerald-600" />
+                    ১ সেকেন্ডে দ্রুততম ওএমআর মূল্যায়ন হচ্ছে...
+                  </h3>
                   <p className="text-xs font-bold text-slate-600 max-w-sm mx-auto">
-                    AI স্বয়ংক্রিয়ভাবে রোল নম্বর, প্রশ্ন সেট এবং প্রতিটি বৃত্তের উত্তর পড়ে সরাসরি ডাটাবেজে সংরক্ষণ করছে।
+                    AI চোখের পলকে রোল নম্বর, প্রশ্ন সেট ও বৃত্তসমূহ পড়ে স্বয়ংক্রিয়ভাবে ফলাফল হিসাব করছে।
                   </p>
                 </div>
+                {imagePreview && (
+                  <div className="max-w-[150px] mx-auto rounded-xl overflow-hidden border-2 border-indigo-200 shadow-md">
+                    <img src={imagePreview} alt="Scanned OMR" className="w-full h-auto object-cover max-h-28" />
+                  </div>
+                )}
               </div>
             )}
 
@@ -790,31 +871,49 @@ export function OmrScannerDialog({
             {step === 'input' && (
               <div className="space-y-3">
                 {liveCameraActive ? (
-                  <div className="relative rounded-2xl overflow-hidden bg-black border-2 border-indigo-500 shadow-xl">
+                  <div className="relative rounded-2xl overflow-hidden bg-black border-2 border-emerald-500 shadow-2xl min-h-[500px] sm:min-h-[580px] md:min-h-[640px] flex items-center justify-center">
                     <video
                       ref={videoRef}
                       autoPlay
                       playsInline
                       muted
-                      className="w-full h-[320px] sm:h-[400px] object-cover"
+                      className="w-full h-[500px] sm:h-[580px] md:h-[640px] object-cover sm:object-contain bg-black"
                     />
-                    {/* QR-Style Viewfinder Overlay */}
-                    <div className="absolute inset-0 pointer-events-none flex items-center justify-center p-6">
-                      <div className="relative w-full h-full max-w-sm border-2 border-white/40 rounded-xl">
-                        <div className="absolute -top-1 -left-1 w-7 h-7 border-t-4 border-l-4 border-emerald-400 rounded-tl-lg" />
-                        <div className="absolute -top-1 -right-1 w-7 h-7 border-t-4 border-r-4 border-emerald-400 rounded-tr-lg" />
-                        <div className="absolute -bottom-1 -left-1 w-7 h-7 border-b-4 border-l-4 border-emerald-400 rounded-bl-lg" />
-                        <div className="absolute -bottom-1 -right-1 w-7 h-7 border-b-4 border-r-4 border-emerald-400 rounded-br-lg" />
+                    {/* Viewfinder Overlay with Large A4 OMR Guide */}
+                    <div className="absolute inset-0 pointer-events-none flex items-center justify-center p-3 sm:p-5">
+                      <div className="relative w-[92%] sm:w-[80%] max-w-[430px] h-[92%] sm:h-[90%] border-2 border-dashed border-emerald-400/70 rounded-2xl flex flex-col justify-between p-3.5 shadow-[0_0_25px_rgba(16,185,129,0.25)]">
+                        {/* 4 Glowing Corner Brackets */}
+                        <div className="absolute -top-1.5 -left-1.5 w-8 h-8 border-t-4 border-l-4 border-emerald-400 rounded-tl-xl shadow-[0_0_10px_#10b981]" />
+                        <div className="absolute -top-1.5 -right-1.5 w-8 h-8 border-t-4 border-r-4 border-emerald-400 rounded-tr-xl shadow-[0_0_10px_#10b981]" />
+                        <div className="absolute -bottom-1.5 -left-1.5 w-8 h-8 border-b-4 border-l-4 border-emerald-400 rounded-bl-xl shadow-[0_0_10px_#10b981]" />
+                        <div className="absolute -bottom-1.5 -right-1.5 w-8 h-8 border-b-4 border-r-4 border-emerald-400 rounded-br-xl shadow-[0_0_10px_#10b981]" />
+
+                        {/* Top Target Indicator: Roll & Subject */}
+                        <div className="border border-white/30 rounded-lg py-1 px-2.5 bg-black/50 backdrop-blur-xs text-center">
+                          <span className="text-[11px] font-black text-emerald-300">
+                            👆 ওএমআর শিটের উপরের অংশ (রোল ও বিষয় কোড)
+                          </span>
+                        </div>
+
+                        {/* Animated Laser Scanning Line */}
+                        <div className="w-full h-0.5 bg-gradient-to-r from-transparent via-emerald-400 to-transparent shadow-[0_0_12px_#10b981] animate-pulse" />
+
+                        {/* Bottom Target Indicator: Answer Bubbles */}
+                        <div className="border border-white/30 rounded-lg py-1 px-2.5 bg-black/50 backdrop-blur-xs text-center">
+                          <span className="text-[11px] font-black text-emerald-300">
+                            👇 উত্তর বৃত্তসমূহ (১ থেকে {toBengaliNumber(questionCount)})
+                          </span>
+                        </div>
                       </div>
                     </div>
 
                     {/* Top Status & Stability Bar */}
-                    <div className="absolute top-3 inset-x-3 flex flex-col items-center gap-1.5 pointer-events-none">
-                      <div className="bg-black/75 backdrop-blur-xs text-white px-3 py-1.5 rounded-full text-xs font-black flex items-center gap-2 shadow">
+                    <div className="absolute top-3 inset-x-3 flex flex-col items-center gap-1.5 pointer-events-none z-10">
+                      <div className="bg-black/80 backdrop-blur-xs text-white px-3.5 py-1.5 rounded-full text-xs font-black flex items-center gap-2 shadow-lg border border-white/20">
                         <span className={cn("w-2.5 h-2.5 rounded-full", stabilityProgress >= 75 ? "bg-emerald-400 animate-ping" : "bg-amber-400 animate-pulse")} />
                         {autoCaptureStatus}
                       </div>
-                      <div className="w-48 h-1.5 bg-white/30 rounded-full overflow-hidden">
+                      <div className="w-52 h-1.5 bg-white/30 rounded-full overflow-hidden shadow">
                         <div
                           className="h-full bg-emerald-400 transition-all duration-200"
                           style={{ width: `${stabilityProgress}%` }}
@@ -823,11 +922,11 @@ export function OmrScannerDialog({
                     </div>
 
                     {/* Bottom Controls */}
-                    <div className="absolute bottom-3 inset-x-3 flex items-center justify-center gap-2">
+                    <div className="absolute bottom-4 inset-x-3 flex items-center justify-center gap-2.5 z-10">
                       <Button
                         type="button"
                         onClick={captureLiveFrame}
-                        className="bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs h-9 px-4 rounded-full shadow-lg gap-1.5"
+                        className="bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs sm:text-sm h-10 px-5 rounded-full shadow-xl gap-2 border border-white/30"
                       >
                         <Camera className="w-4 h-4" /> এখনই স্ক্যান করুন
                       </Button>
@@ -835,7 +934,7 @@ export function OmrScannerDialog({
                         type="button"
                         variant="destructive"
                         onClick={stopLiveCamera}
-                        className="font-black text-xs h-9 px-4 rounded-full shadow-lg"
+                        className="font-black text-xs sm:text-sm h-10 px-4 rounded-full shadow-xl"
                       >
                         ✕ বন্ধ করুন
                       </Button>

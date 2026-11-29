@@ -1,4 +1,4 @@
-'use server';
+// Server-side OMR flow (not a Next.js Server Action — do not call directly from client components)
 
 /**
  * @fileOverview AI-powered Optical Mark Recognition (OMR) Evaluation Flow.
@@ -123,10 +123,10 @@ Return ONLY a valid JSON object matching this schema:
 
   const availableKeys = getAvailableApiKeys();
   const candidateModels = [
-    'googleai/gemini-flash-latest',
+    'googleai/gemini-3.5-flash-lite',
+    'googleai/gemini-3.1-flash-lite',
     'googleai/gemini-flash-lite-latest',
-    'googleai/gemini-2.5-flash',
-    'googleai/gemini-3.5-flash',
+    'googleai/gemini-3.8-flash',
   ];
   let rawJsonText = '';
   let lastError: any = null;
