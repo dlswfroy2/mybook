@@ -94,14 +94,19 @@ function toBengaliNumber(str: string | number | undefined | null) {
 // ============================================================================
 function printHtmlViaIframe(htmlContent: string, title: string) {
   if (typeof window === 'undefined') return;
+  // Remove any leftover print iframes
+  document.querySelectorAll('.app-print-frame').forEach(el => el.remove());
+
   const iframe = document.createElement('iframe');
+  iframe.className = 'app-print-frame';
   iframe.style.position = 'fixed';
-  iframe.style.right = '0';
-  iframe.style.bottom = '0';
-  iframe.style.width = '0';
-  iframe.style.height = '0';
+  iframe.style.top = '-9999px';
+  iframe.style.left = '-9999px';
+  iframe.style.width = '1024px';
+  iframe.style.height = '1024px';
   iframe.style.border = '0';
-  iframe.style.visibility = 'hidden';
+  iframe.style.opacity = '0';
+  iframe.style.pointerEvents = 'none';
   document.body.appendChild(iframe);
 
   const doc = iframe.contentWindow?.document;
@@ -216,14 +221,18 @@ function printHtmlViaIframe(htmlContent: string, title: string) {
   doc.close();
 
   setTimeout(() => {
-    iframe.contentWindow?.focus();
-    iframe.contentWindow?.print();
+    try {
+      iframe.contentWindow?.focus();
+      iframe.contentWindow?.print();
+    } catch (e) {
+      console.error('Iframe print error:', e);
+    }
     setTimeout(() => {
       try {
-        document.body.removeChild(iframe);
+        iframe.remove();
       } catch {}
-    }, 2000);
-  }, 400);
+    }, 3000);
+  }, 350);
 }
 
 function printPrepReceipt(record: PrepBatchCollectionRecord, schoolInfo: any) {
@@ -1423,7 +1432,7 @@ export function PrepBatchCollectionTab({
       {/* Printable Receipt Modal */}
       {printedRecord && (
         <Dialog open={!!printedRecord} onOpenChange={() => setPrintedRecord(null)}>
-          <DialogContent className="max-w-md font-kalpurush">
+          <DialogContent className="max-w-md font-kalpurush no-print">
             <DialogHeader>
               <DialogTitle className="text-center font-black text-lg text-slate-800">
                 মানি রিসিট (প্রস্তুতি ব্যাচ)
@@ -1681,7 +1690,8 @@ export function PrepBatchReportTab({
 
   return (
     <div className="space-y-6 animate-in fade-in duration-300">
-      <Card className="border shadow-md rounded-2xl bg-white p-4">
+      {/* Filter and Action bar (Hidden when printing so it never clutters printouts) */}
+      <Card className="border shadow-md rounded-2xl bg-white p-4 no-print">
         <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
           <div className="flex items-center gap-2">
             <Button

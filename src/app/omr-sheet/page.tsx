@@ -11,6 +11,7 @@ import { cn } from '@/lib/utils';
 import { OmrScannerDialog } from '@/components/OmrScannerDialog';
 import { CLASSES, getSubjectsForClass } from '@/lib/constants';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { useAcademicYear } from '@/context/AcademicYearContext';
 
 function toBengaliNumber(n: number | string | undefined | null): string {
   if (n === undefined || n === null || n === '') return '০';
@@ -262,6 +263,7 @@ function OmrSheetContent() {
 
   const db = useFirestore();
   const { user } = useUser();
+  const { selectedYear } = useAcademicYear();
   const [examMeta, setExamMeta] = useState<any>(null);
   
   // Custom Controls State
@@ -802,6 +804,7 @@ function OmrSheetContent() {
         classId={classId}
         subject={subject}
         examType={examType}
+        academicYear={selectedYear}
         defaultAnswerKey={answerKeysBySet[activeSet] || masterAnswerKey}
         answerKeysBySet={answerKeysBySet}
         negativeMark={negativeMark}

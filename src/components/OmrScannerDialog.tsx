@@ -44,6 +44,7 @@ import { useFirestore, useUser } from '@/firebase';
 import { collection, addDoc, updateDoc, doc, serverTimestamp, getDocs, query, orderBy, where } from 'firebase/firestore';
 import { CLASSES, getSubjectsForClass } from '@/lib/constants';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { useAcademicYear } from '@/context/AcademicYearContext';
 
 // High-speed, memory-safe client-side image compression & downscaling
 // Uses URL.createObjectURL directly for Files to prevent browser RAM exhaustion on huge 48MP+ mobile photos
@@ -142,6 +143,7 @@ export interface OmrScannerDialogProps {
   classId?: string;
   subject?: string;
   examType?: string;
+  academicYear?: string;
   defaultAnswerKey?: Record<number, string>;
   answerKeysBySet?: Record<string, Record<number, string>>;
   negativeMark?: number;
@@ -156,6 +158,7 @@ export function OmrScannerDialog({
   classId = '10',
   subject = 'গণিত',
   examType = 'মডেল টেস্ট',
+  academicYear: initialAcademicYear,
   defaultAnswerKey = {},
   answerKeysBySet = {},
   negativeMark: initialNegativeMark = 0,
@@ -164,11 +167,15 @@ export function OmrScannerDialog({
   const { toast } = useToast();
   const db = useFirestore();
   const { user } = useUser();
+  const { selectedYear: globalYear, availableYears } = useAcademicYear();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const cameraInputRef = useRef<HTMLInputElement>(null);
 
-  // Active Subject & Class states (Synced from props or overridden inside dialog)
+  // Active Context states (Synced from props or overridden inside dialog)
   const [activeClassId, setActiveClassId] = useState<string>(classId || '10');
+  const [activeAcademicYear, setActiveAcademicYear] = useState<string>(
+    initialAcademicYear || globalYear || String(new Date().getFullYear())
+  );
   const [activeSubject, setActiveSubject] = useState<string>(subject || 'গণিত');
   const [activeExamType, setActiveExamType] = useState<string>(examType || 'মডেল টেস্ট');
   const [activeNegativeMark, setActiveNegativeMark] = useState<number>(initialNegativeMark);
@@ -222,32 +229,22 @@ export function OmrScannerDialog({
   const bubbleOptions = ['ক', 'খ', 'গ', 'ঘ'];
   const availableSubjects = useMemo(() => getSubjectsForClass(activeClassId), [activeClassId]);
 
-  // Pre-load students of activeClassId from Firestore for instant roll -> name resolution
-  // Fetches the CURRENT year's students for the selected class (falls back to all years if none found)
+  // Pre-load students of activeClassId and activeAcademicYear from Firestore for exact roll -> name resolution
+  // Strictly respects the selected class and session (academicYear) as requested by user
   useEffect(() => {
     if (!db || !open || !activeClassId) return;
-    const currentYear = String(new Date().getFullYear());
-    // First try current year students for selected class
-    getDocs(query(collection(db, 'students'), where('className', '==', activeClassId), where('academicYear', '==', currentYear)))
+    const targetYear = activeAcademicYear || globalYear || String(new Date().getFullYear());
+    
+    getDocs(query(
+      collection(db, 'students'),
+      where('className', '==', activeClassId),
+      where('academicYear', '==', targetYear)
+    ))
       .then(snap => {
-        if (!snap.empty) {
-          setClassStudents(snap.docs.map(d => ({ id: d.id, ...d.data() })));
-        } else {
-          // Fallback: load all years for this class
-          getDocs(query(collection(db, 'students'), where('className', '==', activeClassId)))
-            .then(snap2 => {
-              const all = snap2.docs.map(d => ({ id: d.id, ...d.data() }));
-              // Prefer latest academic year students
-              const latestYear = all.reduce((mx, s: any) => {
-                const y = String(s.academicYear || '');
-                return y > mx ? y : mx;
-              }, '');
-              const filtered = latestYear ? all.filter((s: any) => String(s.academicYear || '') === latestYear) : all;
-              setClassStudents(filtered.length > 0 ? filtered : all);
-            }).catch(console.error);
-        }
-      }).catch(console.error);
-  }, [db, open, activeClassId]);
+        setClassStudents(snap.docs.map(d => ({ id: d.id, ...d.data() })));
+      })
+      .catch(console.error);
+  }, [db, open, activeClassId, activeAcademicYear, globalYear]);
 
   // Helper to stop live camera stream cleanly
   const stopLiveCamera = () => {
@@ -275,6 +272,8 @@ export function OmrScannerDialog({
       if (classId) setActiveClassId(classId);
       if (subject) setActiveSubject(subject);
       if (examType) setActiveExamType(examType);
+      if (initialAcademicYear) setActiveAcademicYear(initialAcademicYear);
+      else if (globalYear) setActiveAcademicYear(globalYear);
       if (initialNegativeMark !== undefined) setActiveNegativeMark(initialNegativeMark);
       if (defaultAnswerKey && Object.keys(defaultAnswerKey).length > 0) {
         setAnswerKey(defaultAnswerKey);
@@ -283,7 +282,7 @@ export function OmrScannerDialog({
         setActiveAnswerKeysBySet(answerKeysBySet);
       }
     }
-  }, [open, classId, subject, examType, defaultAnswerKey, answerKeysBySet, initialNegativeMark]);
+  }, [open, classId, subject, examType, initialAcademicYear, globalYear, defaultAnswerKey, answerKeysBySet, initialNegativeMark]);
 
   // Load saved answer keys from Firestore
   useEffect(() => {
@@ -394,7 +393,7 @@ export function OmrScannerDialog({
 
       const studentNameClean = matchedStudent
         ? (matchedStudent.studentNameBn || matchedStudent.studentNameEn || `রোল ${rollClean}`)
-        : (rollClean ? `রোল: ${toBengaliNumber(rollClean)} (তালিকায় নেই)` : 'অজ্ঞাত রোল');
+        : (scanRes.studentName ? scanRes.studentName : (rollClean ? `রোল: ${toBengaliNumber(rollClean)} (তালিকায় নেই)` : 'অজ্ঞাত রোল'));
       const studentIdClean = matchedStudent?.id || '';
 
       setResult({ ...scanRes, studentName: studentNameClean, rollNumber: rollClean });
@@ -410,6 +409,7 @@ export function OmrScannerDialog({
           userId: user?.uid || 'anonymous',
           classId: activeClassId,
           className: className,
+          academicYear: activeAcademicYear,
           subject: activeSubject,
           examType: activeExamType,
           examTitle: examTitle || `${className} শ্রেণি - ${activeExamType}`,
@@ -727,8 +727,8 @@ export function OmrScannerDialog({
           </DialogDescription>
         </DialogHeader>
 
-        {/* ── Active Exam Context Strip (Class, Subject, Exam Type) ── */}
-        <div className="bg-white border border-indigo-100 rounded-xl p-2.5 shadow-2xs grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
+        {/* ── Active Exam Context Strip (Class, Session, Subject, Exam Type) ── */}
+        <div className="bg-white border border-indigo-100 rounded-xl p-2.5 shadow-2xs grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
           {/* Class Selector */}
           <div>
             <label className="text-[10px] font-black text-slate-600 uppercase">শ্রেণি (Class):</label>
@@ -739,6 +739,21 @@ export function OmrScannerDialog({
               <SelectContent>
                 {CLASSES.map(c => (
                   <SelectItem key={c.id} value={c.id} className="text-xs font-bold">{c.label} শ্রেণি</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+
+          {/* Academic Year (Session) Selector */}
+          <div>
+            <label className="text-[10px] font-black text-slate-600 uppercase">শিক্ষাবর্ষ (Session):</label>
+            <Select value={activeAcademicYear} onValueChange={setActiveAcademicYear}>
+              <SelectTrigger className="h-7 text-xs font-bold bg-slate-50 mt-0.5">
+                <SelectValue placeholder="শিক্ষাবর্ষ" />
+              </SelectTrigger>
+              <SelectContent>
+                {(availableYears || ['2026', '2025', '2024']).map(y => (
+                  <SelectItem key={y} value={y} className="text-xs font-bold">{toBengaliNumber(y)}</SelectItem>
                 ))}
               </SelectContent>
             </Select>
@@ -819,8 +834,9 @@ export function OmrScannerDialog({
           </button>
         </div>
 
-        {/* ── Hidden Native Camera & File Inputs ── */}
+        {/* ── Hidden Native Camera & File Inputs (using IDs for native label binding) ── */}
         <input
+          id="omr-camera-native-input"
           ref={cameraInputRef}
           type="file"
           accept="image/*"
@@ -829,6 +845,7 @@ export function OmrScannerDialog({
           className="hidden"
         />
         <input
+          id="omr-file-native-input"
           ref={fileInputRef}
           type="file"
           accept="image/*"
@@ -871,17 +888,17 @@ export function OmrScannerDialog({
             {step === 'input' && (
               <div className="space-y-3">
                 {liveCameraActive ? (
-                  <div className="relative rounded-2xl overflow-hidden bg-black border-2 border-emerald-500 shadow-2xl min-h-[500px] sm:min-h-[580px] md:min-h-[640px] flex items-center justify-center">
+                  <div className="relative rounded-2xl overflow-hidden bg-black border-2 border-emerald-500 shadow-2xl h-[78vh] min-h-[560px] max-h-[820px] flex items-center justify-center">
                     <video
                       ref={videoRef}
                       autoPlay
                       playsInline
                       muted
-                      className="w-full h-[500px] sm:h-[580px] md:h-[640px] object-cover sm:object-contain bg-black"
+                      className="w-full h-full object-contain bg-black"
                     />
                     {/* Viewfinder Overlay with Large A4 OMR Guide */}
-                    <div className="absolute inset-0 pointer-events-none flex items-center justify-center p-3 sm:p-5">
-                      <div className="relative w-[92%] sm:w-[80%] max-w-[430px] h-[92%] sm:h-[90%] border-2 border-dashed border-emerald-400/70 rounded-2xl flex flex-col justify-between p-3.5 shadow-[0_0_25px_rgba(16,185,129,0.25)]">
+                    <div className="absolute inset-0 pointer-events-none flex items-center justify-center p-2 sm:p-4">
+                      <div className="relative w-[92%] sm:w-[78%] max-w-[440px] h-[94%] sm:h-[92%] border-2 border-dashed border-emerald-400/80 rounded-2xl flex flex-col justify-between p-3.5 shadow-[0_0_25px_rgba(16,185,129,0.25)]">
                         {/* 4 Glowing Corner Brackets */}
                         <div className="absolute -top-1.5 -left-1.5 w-8 h-8 border-t-4 border-l-4 border-emerald-400 rounded-tl-xl shadow-[0_0_10px_#10b981]" />
                         <div className="absolute -top-1.5 -right-1.5 w-8 h-8 border-t-4 border-r-4 border-emerald-400 rounded-tr-xl shadow-[0_0_10px_#10b981]" />
@@ -889,7 +906,7 @@ export function OmrScannerDialog({
                         <div className="absolute -bottom-1.5 -right-1.5 w-8 h-8 border-b-4 border-r-4 border-emerald-400 rounded-br-xl shadow-[0_0_10px_#10b981]" />
 
                         {/* Top Target Indicator: Roll & Subject */}
-                        <div className="border border-white/30 rounded-lg py-1 px-2.5 bg-black/50 backdrop-blur-xs text-center">
+                        <div className="border border-white/30 rounded-lg py-1 px-2.5 bg-black/60 backdrop-blur-xs text-center">
                           <span className="text-[11px] font-black text-emerald-300">
                             👆 ওএমআর শিটের উপরের অংশ (রোল ও বিষয় কোড)
                           </span>
@@ -899,7 +916,7 @@ export function OmrScannerDialog({
                         <div className="w-full h-0.5 bg-gradient-to-r from-transparent via-emerald-400 to-transparent shadow-[0_0_12px_#10b981] animate-pulse" />
 
                         {/* Bottom Target Indicator: Answer Bubbles */}
-                        <div className="border border-white/30 rounded-lg py-1 px-2.5 bg-black/50 backdrop-blur-xs text-center">
+                        <div className="border border-white/30 rounded-lg py-1 px-2.5 bg-black/60 backdrop-blur-xs text-center">
                           <span className="text-[11px] font-black text-emerald-300">
                             👇 উত্তর বৃত্তসমূহ (১ থেকে {toBengaliNumber(questionCount)})
                           </span>
@@ -926,15 +943,15 @@ export function OmrScannerDialog({
                       <Button
                         type="button"
                         onClick={captureLiveFrame}
-                        className="bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs sm:text-sm h-10 px-5 rounded-full shadow-xl gap-2 border border-white/30"
+                        className="bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs sm:text-sm h-11 px-6 rounded-full shadow-xl gap-2 border border-white/30"
                       >
-                        <Camera className="w-4 h-4" /> এখনই স্ক্যান করুন
+                        <Camera className="w-5 h-5" /> এখনই স্ক্যান করুন
                       </Button>
                       <Button
                         type="button"
                         variant="destructive"
                         onClick={stopLiveCamera}
-                        className="font-black text-xs sm:text-sm h-10 px-4 rounded-full shadow-xl"
+                        className="font-black text-xs sm:text-sm h-11 px-5 rounded-full shadow-xl"
                       >
                         ✕ বন্ধ করুন
                       </Button>
@@ -960,21 +977,22 @@ export function OmrScannerDialog({
                       >
                         <Zap className="w-5 h-5" /> অটো স্ক্যানার চালু করুন (QR স্টাইল)
                       </Button>
-                      <Button
-                        type="button"
-                        onClick={() => cameraInputRef.current?.click()}
-                        className="w-full sm:w-auto bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-700 hover:to-purple-700 text-white font-black text-sm h-11 px-5 shadow-md gap-2"
+                      
+                      {/* Native camera trigger via label: 100% reliable on all mobile browsers */}
+                      <label
+                        htmlFor="omr-camera-native-input"
+                        className="w-full sm:w-auto inline-flex items-center justify-center cursor-pointer bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-700 hover:to-purple-700 text-white font-black text-sm h-11 px-5 rounded-md shadow-md gap-2 select-none"
                       >
                         <Camera className="w-4 h-4" /> ক্যামেরায় ছবি তুলুন
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        onClick={() => fileInputRef.current?.click()}
-                        className="w-full sm:w-auto font-black text-sm h-11 px-4 border-slate-300 gap-2"
+                      </label>
+                      
+                      {/* Native file upload trigger via label */}
+                      <label
+                        htmlFor="omr-file-native-input"
+                        className="w-full sm:w-auto inline-flex items-center justify-center cursor-pointer border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 font-black text-sm h-11 px-4 rounded-md shadow-xs gap-2 select-none"
                       >
                         <Upload className="w-4 h-4" /> ফাইল আপলোড
-                      </Button>
+                      </label>
                     </div>
                   </div>
                 )}

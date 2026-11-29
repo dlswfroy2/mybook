@@ -1842,11 +1842,19 @@ export default function AccountsPage() {
             -webkit-print-color-adjust: exact !important;
             print-color-adjust: exact !important;
           }
-          /* Hide ALL by default */
-          body > * { display: none !important; }
-          /* Show only the printable area div (direct child of body or root div) */
-          .printable-area { display: block !important; visibility: visible !important; }
-          .printable-area * { visibility: visible !important; }
+          /* Hide everything by default */
+          body * { visibility: hidden !important; }
+          /* Show only printable content */
+          .printable-area, .printable-area * { visibility: visible !important; }
+          .printable-area {
+            position: absolute !important;
+            left: 0 !important; top: 0 !important;
+            width: 100% !important;
+            margin: 0 !important; padding: 0 !important;
+            border: none !important;
+            box-shadow: none !important;
+            background: #fff !important;
+          }
           .no-print { display: none !important; }
         }
       `}</style>
@@ -2021,10 +2029,8 @@ export default function AccountsPage() {
       {activePrintReport === 'annual-potential' && potentialPrintParams && <PrintablePotentialAnnualReport allStudents={allStudents} selectedYear={selectedYear} schoolInfo={schoolInfo} cls={potentialPrintParams.cls} />}
       {activePrintReport === 'annual-collection' && <PrintableClasswiseAnnualReport reportData={annualReportPrintData} selectedYear={selectedYear} schoolInfo={schoolInfo} />}
       {printingCollection && printingStudent && (
-        <div className="hidden print:block printable-area bg-white">
-            <div className="flex flex-col">
-                <MoneyReceipt collection={printingCollection} student={printingStudent} schoolInfo={schoolInfo} />
-            </div>
+        <div className="printable-area bg-white w-full receipt-print-wrap">
+            <MoneyReceipt collection={printingCollection} student={printingStudent} schoolInfo={schoolInfo} />
         </div>
       )}
     </div>
