@@ -11,9 +11,12 @@ export interface BankQuestion {
   type: 'mcq' | 'creative' | 'short';
   content: string; // Full formatted question text
   options?: string[]; // (ক) ... (খ) ...
+  imageUrl?: string; // Cropped verbatim diagram/figure data URI
   serialNo: number; // 1, 2, 3... Auto-incremented per (classId + subject + chapter + type)
   createdAt: string; // ISO
-  source?: string; // 'create-question' | 'lecture-sheet' | 'manual' | 'ai'
+  source?: string; // 'create-question' | 'lecture-sheet' | 'manual' | 'ai' | 'board-pdf'
+  board?: string; // e.g. "ঢাকা বোর্ড"
+  year?: string; // e.g. "২০২৪"
   marks?: number; // e.g. 10 for CQ, 1 for MCQ, 2 for Short
   syncedToCloud?: boolean;
 }
@@ -76,15 +79,21 @@ function saveLocalBankQuestions(list: BankQuestion[]) {
 async function syncToCentralCloudDoc(db: Firestore, questionsList: BankQuestion[]) {
   try {
     const docRef = doc(db, 'questions', CENTRAL_DOC_ID);
+    const jsonSize = JSON.stringify(questionsList).length;
+    // Keep Firestore doc under ~900KB limit; full diagrams always persist in /api/question-bank & localStorage
+    const safeQuestions = jsonSize > 900_000
+      ? questionsList.map(({ imageUrl, ...rest }) => rest)
+      : questionsList;
+
     await setDoc(docRef, {
       id: CENTRAL_DOC_ID,
       isQuestionBank: true,
       title: 'কেন্দ্রীয় প্রশ্ন ব্যাংক ক্লাউড ডাটাবেজ',
-      questions: questionsList,
-      totalQuestions: questionsList.length,
+      questions: safeQuestions,
+      totalQuestions: safeQuestions.length,
       updatedAt: new Date().toISOString()
     }, { merge: true });
-    console.log(`[QuestionBank] Successfully saved ${questionsList.length} questions to central cloud server.`);
+    console.log(`[QuestionBank] Successfully saved ${safeQuestions.length} questions to central cloud server.`);
   } catch (err) {
     console.warn('[QuestionBank] Failed to save questions to central cloud server:', err);
   }
@@ -193,7 +202,10 @@ export function addQuestionsToBank(
     type: 'mcq' | 'creative' | 'short';
     content: string;
     options?: string[];
+    imageUrl?: string;
     source?: string;
+    board?: string;
+    year?: string;
     marks?: number;
   }>,
   providedDb?: Firestore | null
@@ -232,9 +244,12 @@ export function addQuestionsToBank(
       type: cleanType,
       content: cleanContent,
       options: item.options || [],
+      ...(item.imageUrl ? { imageUrl: item.imageUrl } : {}),
       serialNo: newSerial,
       createdAt: new Date().toISOString(),
       source: item.source || 'ai',
+      ...(item.board?.trim() ? { board: item.board.trim() } : {}),
+      ...(item.year?.trim() ? { year: item.year.trim() } : {}),
       marks: item.marks || (cleanType === 'creative' ? 10 : cleanType === 'short' ? 2 : 1),
       syncedToCloud: true
     };

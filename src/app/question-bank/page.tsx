@@ -25,8 +25,10 @@ import {
   SlidersHorizontal,
   Split,
   Cloud,
-  RefreshCw
+  RefreshCw,
+  FileUp
 } from 'lucide-react';
+import { BoardPdfUploadDialog } from '@/components/question-bank/BoardPdfUploadDialog';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -265,7 +267,7 @@ function formatContentWithBoardMarks(
  *     * STRICT RULE: Never 3 lines!
  *     * Ensures (ক) aligns under (ক), (খ) under (খ), etc.
  */
-function renderMcqFormatted(content: string, rawOptions?: string[]) {
+function renderMcqFormatted(content: string, rawOptions?: string[], imageUrl?: string) {
   // Strip duplicate leading serial like "১। " or "1. " from start
   let cleaned = content.replace(/^[০-৯0-9]+[।.)]\s*/, '').trim();
 
@@ -306,10 +308,17 @@ function renderMcqFormatted(content: string, rawOptions?: string[]) {
   // If we could not extract 4 distinct options, fallback to standard markdown renderer
   if (options.length !== 4) {
     return (
-      <div 
-        className="leading-relaxed text-justify my-0.5 math-rendered"
-        dangerouslySetInnerHTML={{ __html: formatMathToHtml(cleaned) }}
-      />
+      <div className="space-y-1">
+        <div 
+          className="leading-relaxed text-justify my-0.5 math-rendered"
+          dangerouslySetInnerHTML={{ __html: formatMathToHtml(cleaned) }}
+        />
+        {imageUrl && (
+          <div className="my-1.5 flex justify-center break-inside-avoid">
+            <img src={imageUrl} alt="প্রশ্নের চিত্র" className="max-w-[92%] max-h-36 print:max-h-28 object-contain" />
+          </div>
+        )}
+      </div>
     );
   }
 
@@ -351,6 +360,11 @@ function renderMcqFormatted(content: string, rawOptions?: string[]) {
         className="font-medium text-justify my-0.5 math-rendered"
         dangerouslySetInnerHTML={{ __html: formatMathToHtml(stem) }}
       />
+      {imageUrl && (
+        <div className="my-1.5 flex justify-center break-inside-avoid">
+          <img src={imageUrl} alt="প্রশ্নের চিত্র" className="max-w-[92%] max-h-36 print:max-h-28 object-contain" />
+        </div>
+      )}
       {/* 4 options in exact mathematical grid */}
       <div className={cn("grid gap-x-3 gap-y-0.5 mt-1 text-slate-900 select-none", gridClass)}>
         {options.map((opt, i) => (
@@ -362,6 +376,48 @@ function renderMcqFormatted(content: string, rawOptions?: string[]) {
             />
           </div>
         ))}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Renders Creative question content placing its verbatim diagram right between stimulus and ক, খ, গ, ঘ sub-questions.
+ */
+function renderCreativeWithDiagram(content: string, subject: string, imageUrl?: string) {
+  if (!imageUrl) {
+    return (
+      <div
+        className="math-rendered space-y-0.5"
+        dangerouslySetInnerHTML={{ __html: formatContentWithBoardMarks(content, { subject }) }}
+      />
+    );
+  }
+
+  const subIdx = content.search(/(?:^|\n)\s*ক\s*[।.)]/);
+  if (subIdx > 0) {
+    const stimulus = content.slice(0, subIdx).trim();
+    const subQuestions = content.slice(subIdx).trim();
+    return (
+      <div className="math-rendered space-y-1">
+        {stimulus && (
+          <div dangerouslySetInnerHTML={{ __html: formatContentWithBoardMarks(stimulus, { subject }) }} />
+        )}
+        <div className="my-1.5 flex justify-center break-inside-avoid">
+          <img src={imageUrl} alt="উদ্দীপকের চিত্র" className="max-w-[95%] max-h-44 print:max-h-36 object-contain" />
+        </div>
+        {subQuestions && (
+          <div dangerouslySetInnerHTML={{ __html: formatContentWithBoardMarks(subQuestions, { subject }) }} />
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <div className="math-rendered space-y-1">
+      <div dangerouslySetInnerHTML={{ __html: formatContentWithBoardMarks(content, { subject }) }} />
+      <div className="my-1.5 flex justify-center break-inside-avoid">
+        <img src={imageUrl} alt="প্রশ্নের চিত্র" className="max-w-[95%] max-h-44 print:max-h-36 object-contain" />
       </div>
     </div>
   );
@@ -448,6 +504,8 @@ export default function QuestionBankPage() {
   const [newChapter, setNewChapter] = useState('১ম অধ্যায়: বাস্তব সংখ্যা');
   const [newContent, setNewContent] = useState('');
   const [isSyncingCloud, setIsSyncingCloud] = useState(false);
+  const [boardPdfModalOpen, setBoardPdfModalOpen] = useState(false);
+  const [includeBoardTagInPrint, setIncludeBoardTagInPrint] = useState(false);
 
   // Load questions from storage & sync with central cloud Firestore
   const reloadQuestions = useCallback(async (isManual = false) => {
@@ -539,7 +597,9 @@ export default function QuestionBankPage() {
         const query = searchQuery.toLowerCase();
         const matchContent = q.content.toLowerCase().includes(query);
         const matchChapter = q.chapter.toLowerCase().includes(query);
-        if (!matchContent && !matchChapter) return false;
+        const matchBoard = (q.board || '').toLowerCase().includes(query);
+        const matchYear = (q.year || '').toLowerCase().includes(query);
+        if (!matchContent && !matchChapter && !matchBoard && !matchYear) return false;
       }
       return true;
     });
@@ -625,6 +685,37 @@ export default function QuestionBankPage() {
       reloadQuestions();
       toast({ title: 'প্রশ্ন মুছে ফেলা হয়েছে' });
     }
+  };
+
+  const formatBoardTag = (q: BankQuestion) => {
+    if (!q.board && !q.year) return '';
+    return `${q.board || 'বোর্ড পরীক্ষা'}${q.year ? ` - ${q.year}` : ''}`;
+  };
+
+  const renderQuestionMetaFooter = (q: BankQuestion) => {
+    const boardTag = formatBoardTag(q);
+    return (
+      <div className="text-[10px] text-slate-500 font-bold mt-1.5 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span>অধ্যায়: {q.chapter}</span>
+          {boardTag && (
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-50 text-amber-900 border border-amber-300 font-black text-[10px]">
+              📌 {boardTag}
+            </span>
+          )}
+        </div>
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            handleDeleteQuestion(q.id);
+          }}
+          className="text-red-500 hover:text-red-700 hover:underline text-[10px]"
+        >
+          মুছুন
+        </button>
+      </div>
+    );
   };
 
   // Open the Board Setup Popup Modal
@@ -1071,10 +1162,14 @@ export default function QuestionBankPage() {
                         <div key={q.id} className="question-item break-inside-avoid text-xs sm:text-[13px] leading-relaxed mb-1">
                           <div className="flex items-start gap-1.5">
                             <span className="font-black text-sm shrink-0">{qNum}।</span>
-                            <div 
-                              className="flex-1 math-rendered"
-                              dangerouslySetInnerHTML={{ __html: formatContentWithBoardMarks(q.content, { subject: selectedSubject }) }}
-                            />
+                            <div className="flex-1 math-rendered">
+                              {renderCreativeWithDiagram(q.content, selectedSubject, q.imageUrl)}
+                              {includeBoardTagInPrint && formatBoardTag(q) && (
+                                <span className="inline-block text-[10px] font-bold text-slate-700 mt-0.5">
+                                  [{formatBoardTag(q)}]
+                                </span>
+                              )}
+                            </div>
                           </div>
                         </div>
                       );
@@ -1111,7 +1206,12 @@ export default function QuestionBankPage() {
                         <div className="flex items-start gap-1.5">
                           <span className="font-black shrink-0 text-xs">{qNum}।</span>
                           <div className="flex-1 math-rendered">
-                            {renderMcqFormatted(q.content, q.options)}
+                            {renderMcqFormatted(q.content, q.options, q.imageUrl)}
+                            {includeBoardTagInPrint && formatBoardTag(q) && (
+                              <span className="inline-block text-[10px] font-bold text-slate-700 mt-0.5">
+                                [{formatBoardTag(q)}]
+                              </span>
+                            )}
                           </div>
                         </div>
                       </div>
@@ -1147,10 +1247,21 @@ export default function QuestionBankPage() {
                       <div key={q.id} className="question-item break-inside-avoid text-xs sm:text-[13px] leading-relaxed mb-1">
                         <div className="flex items-start gap-1.5">
                           <span className="font-black shrink-0 text-xs">{qNum}।</span>
-                          <div 
-                            className="flex-1 math-rendered"
-                            dangerouslySetInnerHTML={{ __html: formatContentWithBoardMarks(q.content, { isShortQuestion: true }) }}
-                          />
+                          <div className="flex-1 math-rendered">
+                            <div
+                              dangerouslySetInnerHTML={{ __html: formatContentWithBoardMarks(q.content, { isShortQuestion: true }) }}
+                            />
+                            {q.imageUrl && (
+                              <div className="my-1.5 flex justify-center break-inside-avoid">
+                                <img src={q.imageUrl} alt="প্রশ্নের চিত্র" className="max-w-[92%] max-h-36 print:max-h-28 object-contain" />
+                              </div>
+                            )}
+                            {includeBoardTagInPrint && formatBoardTag(q) && (
+                              <span className="inline-block text-[10px] font-bold text-slate-700 mt-0.5">
+                                [{formatBoardTag(q)}]
+                              </span>
+                            )}
+                          </div>
                         </div>
                       </div>
                     );
@@ -1288,6 +1399,14 @@ export default function QuestionBankPage() {
             >
               <Cloud className={cn("w-3.5 h-3.5 text-emerald-600", isSyncingCloud && "animate-spin")} />
               <span>{isSyncingCloud ? 'সার্ভার সিঙ্ক হচ্ছে...' : 'সার্ভার সিঙ্ক'}</span>
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setBoardPdfModalOpen(true)}
+              className="font-black text-xs text-purple-800 bg-purple-50 border-purple-300 hover:bg-purple-100 h-8 gap-1.5 shadow-2xs"
+            >
+              <FileUp className="w-3.5 h-3.5 text-purple-600" /> বোর্ড প্রশ্ন PDF আপলোড
             </Button>
             <Button
               variant="outline"
@@ -1500,7 +1619,10 @@ export default function QuestionBankPage() {
             <p className="text-xs text-slate-500">
               প্রশ্ন তৈরি (`/create-question`) বা লেকচার শিট পেজ থেকে 'প্রশ্ন ব্যাংকে সংরক্ষণ' বাটনে ক্লিক করে প্রশ্ন যোগ করতে পারেন।
             </p>
-            <div className="pt-2 flex justify-center gap-3">
+            <div className="pt-2 flex flex-wrap justify-center gap-3">
+              <Button onClick={() => setBoardPdfModalOpen(true)} className="font-black text-xs gap-1.5 bg-purple-600 hover:bg-purple-700 text-white">
+                <FileUp className="w-3.5 h-3.5" /> বোর্ড প্রশ্ন PDF আপলোড করুন
+              </Button>
               <Button onClick={() => setAddModalOpen(true)} className="font-bold text-xs gap-1.5 bg-indigo-600 hover:bg-indigo-700 text-white">
                 <Plus className="w-3.5 h-3.5" /> নতুন প্রশ্ন লিখুন
               </Button>
@@ -1554,21 +1676,9 @@ export default function QuestionBankPage() {
                       {/* Column 2: Question Content with formatted options */}
                       <td className="py-3 px-3 sm:px-4 border-r-2 border-black align-top text-xs sm:text-sm leading-relaxed">
                         <div className="font-medium text-slate-900 math-rendered">
-                          {renderMcqFormatted(q.content, q.options)}
+                          {renderMcqFormatted(q.content, q.options, q.imageUrl)}
                         </div>
-                        <div className="text-[10px] text-slate-400 font-bold mt-1.5 flex items-center justify-between">
-                          <span>অধ্যায়: {q.chapter}</span>
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleDeleteQuestion(q.id);
-                            }}
-                            className="text-red-500 hover:text-red-700 hover:underline text-[10px]"
-                          >
-                            মুছুন
-                          </button>
-                        </div>
+                        {renderQuestionMetaFooter(q)}
                       </td>
 
                       {/* Column 3: Checkbox */}
@@ -1636,23 +1746,10 @@ export default function QuestionBankPage() {
 
                       {/* Column 2: Question Content */}
                       <td className="py-2.5 px-3 sm:px-4 border-r-2 border-black align-top text-xs sm:text-sm leading-relaxed">
-                        <div 
-                          className="font-medium text-slate-900 math-rendered space-y-0.5"
-                          dangerouslySetInnerHTML={{ __html: formatContentWithBoardMarks(q.content, { subject: selectedSubject }) }}
-                        />
-                        <div className="text-[10px] text-slate-400 font-bold mt-1.5 flex items-center justify-between">
-                          <span>অধ্যায়: {q.chapter}</span>
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleDeleteQuestion(q.id);
-                            }}
-                            className="text-red-500 hover:text-red-700 hover:underline text-[10px]"
-                          >
-                            মুছুন
-                          </button>
+                        <div className="font-medium text-slate-900">
+                          {renderCreativeWithDiagram(q.content, selectedSubject, q.imageUrl)}
                         </div>
+                        {renderQuestionMetaFooter(q)}
                       </td>
 
                       {/* Column 3: Checkbox */}
@@ -1724,19 +1821,12 @@ export default function QuestionBankPage() {
                           className="font-medium text-slate-900 math-rendered space-y-0.5"
                           dangerouslySetInnerHTML={{ __html: formatContentWithBoardMarks(q.content, { isShortQuestion: true }) }}
                         />
-                        <div className="text-[10px] text-slate-400 font-bold mt-1 flex items-center justify-between">
-                          <span>অধ্যায়: {q.chapter}</span>
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleDeleteQuestion(q.id);
-                            }}
-                            className="text-red-500 hover:text-red-700 hover:underline text-[10px]"
-                          >
-                            মুছুন
-                          </button>
-                        </div>
+                        {q.imageUrl && (
+                          <div className="my-1.5 flex justify-center">
+                            <img src={q.imageUrl} alt="প্রশ্নের চিত্র" className="max-w-[92%] max-h-36 object-contain" />
+                          </div>
+                        )}
+                        {renderQuestionMetaFooter(q)}
                       </td>
 
                       {/* Column 3: Checkbox */}
@@ -2084,6 +2174,18 @@ export default function QuestionBankPage() {
               )}
             </div>
 
+            <label className="flex items-center gap-2 p-2.5 bg-amber-50/70 border border-amber-200 rounded-lg cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={includeBoardTagInPrint}
+                onChange={e => setIncludeBoardTagInPrint(e.target.checked)}
+                className="w-4 h-4 accent-indigo-600 rounded cursor-pointer"
+              />
+              <span className="text-[11px] font-bold text-amber-950">
+                প্রিন্টে প্রশ্নের শেষে বোর্ড ও সাল ট্যাগ [যেমন: ঢাকা বোর্ড - ২০২৪] দেখান
+              </span>
+            </label>
+
             <div className="p-2.5 bg-blue-50 text-blue-900 rounded-lg text-[11px] font-bold">
               ✓ প্রশ্নপত্রটি স্বয়ংক্রিয়ভাবে ২-কলাম বোর্ড লেআউটে এবং উপ-প্রশ্নের মানগুলো (২, ৪, ৪) নিখুঁতভাবে এক লাইনে সারিবদ্ধ হয়ে প্রিন্ট হবে।
             </div>
@@ -2097,6 +2199,21 @@ export default function QuestionBankPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* Board Question PDF Upload & Auto-Classifier Modal */}
+      <BoardPdfUploadDialog
+        open={boardPdfModalOpen}
+        onOpenChange={setBoardPdfModalOpen}
+        initialClassId={selectedClass}
+        initialSubject={selectedSubject}
+        db={db}
+        onSaved={({ classId, subject }) => {
+          setSelectedClass(classId);
+          setSelectedSubject(subject);
+          setSelectedChapter('all');
+          reloadQuestions();
+        }}
+      />
 
       {/* Add New Question Modal */}
       <Dialog open={addModalOpen} onOpenChange={setAddModalOpen}>
