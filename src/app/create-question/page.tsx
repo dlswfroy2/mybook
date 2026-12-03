@@ -983,7 +983,7 @@ function CreateQuestionContent() {
     <div className="max-w-[1400px] mx-auto space-y-6 sm:space-y-8 px-2.5 sm:px-4 md:px-6 pb-36 sm:pb-16 font-kalpurush w-full max-w-full overflow-x-hidden box-border">
       <div className={cn("no-print space-y-6 sm:space-y-8 w-full max-w-full overflow-x-hidden", isPrintMode && "hidden")}>
         {/* Header */}
-        <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b pb-4 w-full max-w-full">
+        <header className="flex flex-col xl:flex-row xl:items-center justify-between gap-4 border-b pb-4 w-full max-w-full">
           <div className="flex items-center gap-3 sm:gap-4">
             <div className="w-10 h-10 sm:w-12 sm:h-12 rounded-xl bg-indigo-600 text-white flex items-center justify-center shadow-sm shrink-0">
               <FileText className="w-5 h-5 sm:w-7 sm:h-7" />
@@ -993,63 +993,53 @@ function CreateQuestionContent() {
               <p className="text-[11px] sm:text-xs text-slate-500 font-bold mt-0.5">বোর্ড পরীক্ষার মানসম্পন্ন প্রশ্নপত্র তৈরি, এআই সহায়তা ও পূর্ণাঙ্গ ওয়ার্ড লেআউট</p>
             </div>
           </div>
-          {/* Header Action Buttons: 1 line on desktop, exactly 2 equal balanced lines on smaller screens */}
-          <div className="flex flex-col lg:flex-row items-stretch lg:items-center gap-1.5 sm:gap-2 w-full lg:w-auto shrink-0">
-            {/* Line 1: 3 equal buttons on small screens, flows inline on desktop */}
-            <div className="grid grid-cols-3 sm:flex items-center gap-1.5 sm:gap-2">
-              <Button 
-                variant="ghost" 
-                size="sm"
-                onClick={() => router.back()} 
-                className="gap-1 font-bold h-8.5 text-xs px-2 sm:px-3 justify-center text-slate-700 hover:bg-slate-100"
-              >
-                <ArrowLeft className="w-3.5 h-3.5" /> <span>ফিরে যান</span>
-              </Button>
+          {/* Header Action Buttons: 2x2 large grid on mobile, clean inline row on tablet/desktop */}
+          <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2 w-full xl:w-auto shrink-0">
+            <Button 
+              variant="ghost" 
+              onClick={() => router.back()} 
+              className="self-start sm:self-auto gap-1.5 font-bold h-9 sm:h-11 text-xs sm:text-sm px-3 justify-center text-slate-700 hover:bg-slate-100"
+            >
+              <ArrowLeft className="w-4 h-4 shrink-0" /> <span>ফিরে যান</span>
+            </Button>
+
+            <div className="grid grid-cols-2 sm:contents gap-2">
               <Button 
                 variant="outline" 
-                size="sm"
                 onClick={handleSaveToQuestionBank} 
-                className="gap-1 font-bold border-indigo-300 text-indigo-800 bg-indigo-50/70 hover:bg-indigo-100 h-8.5 text-xs px-2 sm:px-3 justify-center shadow-2xs"
+                className="gap-1.5 font-bold border-indigo-300 text-indigo-800 bg-indigo-50/70 hover:bg-indigo-100 h-11 text-[13px] sm:text-sm px-2.5 sm:px-4 justify-center shadow-sm"
                 title="বর্তমান প্রশ্নগুলো সেন্ট্রাল প্রশ্ন ব্যাংকে সেভ করুন"
               >
-                <BrainCircuit className="w-3.5 h-3.5 text-indigo-600 shrink-0" /> <span className="truncate">প্রশ্ন ব্যাংকে সেভ</span>
+                <BrainCircuit className="w-4 h-4 text-indigo-600 shrink-0" /> <span>প্রশ্ন ব্যাংকে সেভ</span>
               </Button>
               <Button 
                 variant="outline" 
-                size="sm"
                 onClick={() => router.push('/question-bank')} 
-                className="gap-1 font-bold border-indigo-200 text-indigo-700 hover:bg-indigo-50 h-8.5 text-xs px-2 sm:px-3 justify-center shadow-2xs"
+                className="gap-1.5 font-bold border-indigo-200 text-indigo-700 hover:bg-indigo-50 h-11 text-[13px] sm:text-sm px-2.5 sm:px-4 justify-center shadow-sm"
               >
-                📚 <span className="truncate">প্রশ্ন ব্যাংক</span>
+                <span>📚</span> <span>প্রশ্ন ব্যাংক</span>
               </Button>
-            </div>
-
-            {/* Line 2: Equal buttons on small screens, flows inline on desktop */}
-            <div className="grid grid-cols-2 sm:flex items-center gap-1.5 sm:gap-2">
               <Button 
                 variant="default" 
-                size="sm"
                 onClick={handleGoToPrint} 
-                className="gap-1.5 font-bold bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs h-8.5 text-xs px-3 justify-center"
+                className="gap-1.5 font-bold bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm h-11 text-[13px] sm:text-sm px-2.5 sm:px-4 justify-center"
               >
-                <Printer className="w-3.5 h-3.5" /> <span>প্রিন্ট ও পেজ লেআউট</span>
+                <Printer className="w-4 h-4 shrink-0" /> <span>প্রিন্ট ও পেজ লেআউট</span>
               </Button>
               <Button 
                 variant="outline" 
-                size="sm"
                 onClick={() => router.push(editId ? `/omr-sheet?id=${editId}` : `/omr-sheet?count=${questions.length || 25}`)} 
-                className="gap-1 font-bold border-purple-400 text-purple-700 hover:bg-purple-50 h-8.5 text-xs px-2.5 sm:px-3 justify-center shadow-2xs"
+                className="gap-1.5 font-bold border-purple-400 text-purple-700 hover:bg-purple-50 h-11 text-[13px] sm:text-sm px-2.5 sm:px-4 justify-center shadow-sm"
               >
-                <CheckCircle2 className="w-3.5 h-3.5 text-purple-600" /> <span>OMR শিট</span>
+                <CheckCircle2 className="w-4 h-4 text-purple-600 shrink-0" /> <span>OMR শিট</span>
               </Button>
               {editId && (
                 <Button 
                   variant="outline" 
-                  size="sm"
                   onClick={() => router.push(`/online-exam?id=${editId}`)} 
-                  className="gap-1 font-bold border-emerald-500 text-emerald-700 hover:bg-emerald-50 h-8.5 text-xs px-2.5 sm:px-3 justify-center shadow-2xs col-span-2 sm:col-span-1"
+                  className="gap-1.5 font-bold border-emerald-500 text-emerald-700 hover:bg-emerald-50 h-11 text-[13px] sm:text-sm px-3 sm:px-4 justify-center shadow-sm col-span-2 sm:col-span-1"
                 >
-                  <GraduationCap className="w-3.5 h-3.5 text-emerald-600" /> <span>অনলাইন পরীক্ষা</span>
+                  <GraduationCap className="w-4 h-4 text-emerald-600 shrink-0" /> <span>অনলাইন পরীক্ষা</span>
                 </Button>
               )}
             </div>
