@@ -1,5 +1,74 @@
 import katex from 'katex';
 
+export function isMarkdownTableLine(line: string): boolean {
+  const t = line.trim();
+  return t.startsWith('|') && t.endsWith('|') && t.length >= 3 && (t.match(/\|/g)?.length || 0) >= 3;
+}
+
+export function isMarkdownSeparatorLine(line: string): boolean {
+  return /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)+\|?\s*$/.test(line);
+}
+
+function splitMarkdownTableCells(line: string): string[] {
+  const inner = line.trim().replace(/^\|/, '').replace(/\|$/, '');
+  const cells: string[] = [];
+  let current = '';
+  let inMath = false;
+  for (let i = 0; i < inner.length; i++) {
+    const ch = inner[i];
+    if (ch === '$' && inner[i - 1] !== '\\') {
+      inMath = !inMath;
+      current += ch;
+    } else if (ch === '|' && !inMath) {
+      cells.push(current.trim());
+      current = '';
+    } else {
+      current += ch;
+    }
+  }
+  cells.push(current.trim());
+  return cells;
+}
+
+export function renderMarkdownTableBlock(tableLines: string[]): string {
+  const hasHeaderSeparator = tableLines.length >= 2 && isMarkdownSeparatorLine(tableLines[1]);
+  const dataRows = tableLines
+    .filter(l => !isMarkdownSeparatorLine(l))
+    .map(splitMarkdownTableCells);
+
+  if (dataRows.length === 0) {
+    return tableLines.map(l => formatMathToHtml(l)).join('<br/>');
+  }
+
+  const colCount = Math.max(...dataRows.map(r => r.length));
+  const normalizeRow = (row: string[]) => {
+    const padded = [...row];
+    while (padded.length < colCount) padded.push('');
+    return padded;
+  };
+
+  let theadHtml = '';
+  let bodyRows = dataRows;
+  if (hasHeaderSeparator && dataRows.length > 0) {
+    const headerCells = normalizeRow(dataRows[0])
+      .map(cell => `<th class="border border-slate-800 print:border-black bg-slate-100 print:bg-transparent px-1.5 py-1 font-bold text-center">${formatMathToHtml(cell)}</th>`)
+      .join('');
+    theadHtml = `<thead><tr>${headerCells}</tr></thead>`;
+    bodyRows = dataRows.slice(1);
+  }
+
+  const tbodyRowsHtml = bodyRows
+    .map(row => {
+      const tds = normalizeRow(row)
+        .map(cell => `<td class="border border-slate-800 print:border-black px-1.5 py-1 text-center">${formatMathToHtml(cell)}</td>`)
+        .join('');
+      return `<tr>${tds}</tr>`;
+    })
+    .join('');
+
+  return `<div class="my-1.5 overflow-x-auto max-w-full"><table class="w-full border-collapse border border-slate-800 print:border-black text-center text-[11px] sm:text-xs">${theadHtml}<tbody>${tbodyRowsHtml}</tbody></table></div>`;
+}
+
 /**
  * Universal math, physics, and chemistry formatter that transforms LaTeX,
  * math equations, and scientific symbols into HTML rendered with KaTeX and standard Unicode.
@@ -13,6 +82,29 @@ export function formatMathToHtml(text: string): string {
     tokens.push(html);
     return `\uE000${idx}\uE001`;
   };
+
+  // 0. Render multi-line Markdown tables before line-level / math transforms
+  if (text.includes('|') && text.includes('\n')) {
+    const lines = text.split(/\r?\n/);
+    const outLines: string[] = [];
+    for (let i = 0; i < lines.length; i++) {
+      if (isMarkdownTableLine(lines[i])) {
+        const block: string[] = [lines[i]];
+        let j = i + 1;
+        while (j < lines.length && isMarkdownTableLine(lines[j])) {
+          block.push(lines[j]);
+          j++;
+        }
+        if (block.length >= 2) {
+          outLines.push(stashToken(renderMarkdownTableBlock(block)));
+          i = j - 1;
+          continue;
+        }
+      }
+      outLines.push(lines[i]);
+    }
+    text = outLines.join('\n');
+  }
 
   // 1. Clean markdown headers and bold
   text = text.replace(/\*\*([^*]+?)\*\*/g, '<strong>$1</strong>');

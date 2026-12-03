@@ -49,7 +49,7 @@ import { toBengaliNumber, cn } from '@/lib/utils';
 import { useFirestore, useDoc } from '@/firebase';
 import { doc } from 'firebase/firestore';
 import 'katex/dist/katex.min.css';
-import { formatMathToHtml } from '@/lib/math-formatter';
+import { formatMathToHtml, isMarkdownTableLine, renderMarkdownTableBlock } from '@/lib/math-formatter';
 
 // Font & Typography configuration for board print - starts from 8px as requested!
 const FONT_SIZE_CONFIG: Record<string, { label: string; font: string; line: string; serial: string }> = {
@@ -181,15 +181,31 @@ function formatContentWithBoardMarks(
     // If this line is ONLY digits/numbers (orphan fraction line), join with previous
     const isOrphan = /^[০-৯\d]+$/.test(part) || (/^[০-৯\d\s+\-*/=.]+$/.test(part) && part.trim().length <= 5);
     const isSubQ = /^[ক-ঘa-d][.)।]/.test(part);
-    if (isOrphan && !isSubQ && mergedParts.length > 0) {
+    if (isOrphan && !isSubQ && !isMarkdownTableLine(part) && mergedParts.length > 0 && !isMarkdownTableLine(mergedParts[mergedParts.length - 1])) {
       mergedParts[mergedParts.length - 1] += ' ' + part;
     } else {
       mergedParts.push(part);
     }
   }
   const rawLines = mergedParts.filter(Boolean);
-  
-  const rendered = rawLines.map(line => {
+
+  const rendered: string[] = [];
+  for (let i = 0; i < rawLines.length; i++) {
+    if (isMarkdownTableLine(rawLines[i])) {
+      const tableBlock: string[] = [rawLines[i]];
+      let j = i + 1;
+      while (j < rawLines.length && isMarkdownTableLine(rawLines[j])) {
+        tableBlock.push(rawLines[j]);
+        j++;
+      }
+      if (tableBlock.length >= 2) {
+        rendered.push(renderMarkdownTableBlock(tableBlock));
+        i = j - 1;
+        continue;
+      }
+    }
+
+    const line = rawLines[i];
     // Short Question: render clean text without any trailing marks
     if (options?.isShortQuestion) {
       const strippedLine = line
@@ -198,7 +214,8 @@ function formatContentWithBoardMarks(
         .replace(/([।.])\s*[১-৯1-9][০-৯0-9]?\s*$/, '$1')
         .replace(/\s+/g, ' ')
         .trim();
-      return `<div class="leading-relaxed text-justify my-0.5 math-rendered">${formatMathToHtml(strippedLine)}</div>`;
+      rendered.push(`<div class="leading-relaxed text-justify my-0.5 math-rendered">${formatMathToHtml(strippedLine)}</div>`);
+      continue;
     }
 
     // Check if line is an MCQ options line with multiple options like "(ক) ... (খ) ..."
@@ -247,12 +264,13 @@ function formatContentWithBoardMarks(
       }
 
       const formattedText = formatMathToHtml(`${prefix} ${rest}`);
-      return `<div class="flex items-start justify-between gap-2 w-full my-0.5"><div class="flex-1 leading-relaxed text-justify math-rendered">${formattedText}</div>${mark ? `<div class="w-6 text-right font-black text-slate-950 shrink-0 select-none pl-1 text-sm">${mark}</div>` : ''}</div>`;
+      rendered.push(`<div class="flex items-start justify-between gap-2 w-full my-0.5"><div class="flex-1 leading-relaxed text-justify math-rendered">${formattedText}</div>${mark ? `<div class="w-6 text-right font-black text-slate-950 shrink-0 select-none pl-1 text-sm">${mark}</div>` : ''}</div>`);
+      continue;
     }
 
     // Normal stimulus or MCQ line
-    return `<div class="leading-relaxed text-justify my-0.5 math-rendered">${formatMathToHtml(line)}</div>`;
-  });
+    rendered.push(`<div class="leading-relaxed text-justify my-0.5 math-rendered">${formatMathToHtml(line)}</div>`);
+  }
 
   return rendered.join('');
 }
