@@ -17,9 +17,14 @@ import {
     saveSubjectClassLimits,
     DateRoutineRow,
     StandaloneClassRoutine,
-    getStandaloneRoutine
+    getStandaloneRoutine,
+    RoutineScope,
+    RoutineFormat,
+    RoutineTypeKey,
+    getRoutineTypeKey,
+    ROUTINE_TYPE_LABELS
 } from '@/lib/routine-data';
-import { getSubjects, subjectNameNormalization } from '@/lib/subjects';
+import { getSubjects, normalizeSubjectName } from '@/lib/subjects';
 import { 
     CheckSquare, Save, AlertTriangle, CheckCircle2, Info, BookOpen, 
     Plus, Minus, Sparkles, Calendar, CalendarClock, ArrowRight, AlertCircle 
@@ -106,11 +111,14 @@ interface SubjectLimitsTabProps {
     routineData: Record<string, Record<string, string[]>>;
     academicYear: string;
     columns: RoutineColumnConfig[];
-    currentLimitsMap: Record<string, Record<string, SubjectClassLimit>>;
-    onLimitsUpdated?: (updatedMap: Record<string, Record<string, SubjectClassLimit>>) => void;
+    limitsByType: Record<RoutineTypeKey, Record<string, Record<string, SubjectClassLimit>>>;
+    onLimitsUpdated?: (routineType: RoutineTypeKey, updatedClassMap: Record<string, Record<string, SubjectClassLimit>>) => void;
     routineDays?: string[];
     dateRoutineRows?: DateRoutineRow[];
     standaloneRoutine?: StandaloneClassRoutine | null;
+    initialScope?: RoutineScope;
+    initialFormat?: RoutineFormat;
+    initialClass?: string;
     onNavigateToRoutine?: (scope: 'main' | 'standalone', format: 'day' | 'date', cls: string) => void;
 }
 
@@ -118,22 +126,26 @@ export default function SubjectLimitsTab({
     routineData,
     academicYear,
     columns = DEFAULT_ROUTINE_COLUMNS,
-    currentLimitsMap = {},
+    limitsByType,
     onLimitsUpdated,
     routineDays = ["রবিবার", "সোমবার", "মঙ্গলবার", "বুধবার", "বৃহস্পতিবার"],
     dateRoutineRows = [],
     standaloneRoutine = null,
+    initialScope = 'main',
+    initialFormat = 'day',
+    initialClass = '6',
     onNavigateToRoutine
 }: SubjectLimitsTabProps) {
     const db = useFirestore();
     const { toast } = useToast();
 
-    const [selectedClass, setSelectedClass] = useState<string>('6');
+    const [selectedClass, setSelectedClass] = useState<string>(initialClass && initialClass !== 'all' ? initialClass : '6');
     const [selectedGroup, setSelectedGroup] = useState<string>('all');
     
-    // User requested buttons for scope (main vs standalone) and format (day vs date)
-    const [checkScope, setCheckScope] = useState<'main' | 'standalone'>('main');
-    const [checkFormat, setCheckFormat] = useState<'day' | 'date'>('day');
+    // Independent scope (main vs standalone) and format (day vs date)
+    const [checkScope, setCheckScope] = useState<'main' | 'standalone'>(initialScope);
+    const [checkFormat, setCheckFormat] = useState<'day' | 'date'>(initialFormat);
+    const activeRoutineType: RoutineTypeKey = getRoutineTypeKey(checkScope, checkFormat);
 
     const [classStandaloneData, setClassStandaloneData] = useState<StandaloneClassRoutine | null>(null);
     const [isLoadingStandalone, setIsLoadingStandalone] = useState(false);
@@ -141,11 +153,12 @@ export default function SubjectLimitsTab({
     const [limits, setLimits] = useState<Record<string, SubjectClassLimit>>({});
     const [isSaving, setIsSaving] = useState(false);
 
-    // Load limits for the selected class
+    // Load limits strictly for the selected routineType + selectedClass
     useEffect(() => {
+        const currentLimitsMap = limitsByType?.[activeRoutineType] || {};
         const classLimits = currentLimitsMap[selectedClass] || {};
         setLimits(JSON.parse(JSON.stringify(classLimits)));
-    }, [selectedClass, currentLimitsMap]);
+    }, [selectedClass, activeRoutineType, limitsByType]);
 
     // Load standalone routine for this class if standalone is selected
     useEffect(() => {
@@ -221,13 +234,13 @@ export default function SubjectLimitsTab({
             const seen = new Set<string>();
             const list: DisplaySubjectItem[] = [];
             rawSubjects.forEach(s => {
-                const norm = subjectNameNormalization[s.name] || s.name;
+                const norm = normalizeSubjectName(s.name);
                 if (!seen.has(norm)) {
                     seen.add(norm);
                     list.push({
                         id: norm,
                         displayName: s.name,
-                        associatedSubjects: [s.name, norm]
+                        associatedSubjects: Array.from(new Set([s.name, s.name.normalize('NFC'), norm]))
                     });
                 }
             });
@@ -239,9 +252,9 @@ export default function SubjectLimitsTab({
             // Coordinated View (বিজ্ঞান ও মানবিক সমন্বয়)
             const commonSubjects = [
                 'বাংলা প্রথম',
-                'বাংলা দ্বিতীয়',
+                'বাংলা দ্বিতীয়',
                 'ইংরেজি প্রথম',
-                'ইংরেজি দ্বিতীয়',
+                'ইংরেজি দ্বিতীয়',
                 'গণিত',
                 'তথ্য ও যোগাযোগ প্রযুক্তি',
                 'ধর্ম ও নৈতিক শিক্ষা'
@@ -251,11 +264,11 @@ export default function SubjectLimitsTab({
 
             // 1. Add common subjects first
             commonSubjects.forEach(subName => {
-                const norm = subjectNameNormalization[subName] || subName;
+                const norm = normalizeSubjectName(subName);
                 list.push({
                     id: norm,
                     displayName: subName,
-                    associatedSubjects: [subName, norm]
+                    associatedSubjects: Array.from(new Set([subName, subName.normalize('NFC'), norm]))
                 });
             });
 
@@ -265,10 +278,13 @@ export default function SubjectLimitsTab({
                     pair.label,
                     pair.shortLabel,
                     `${pair.shortNames[0]}/${pair.shortNames[1]}`,
+                    `${pair.shortNames[1]}/${pair.shortNames[0]}`,
                     `${pair.shortNames[0]} / ${pair.shortNames[1]}`,
+                    `${pair.shortNames[1]} / ${pair.shortNames[0]}`,
                     ...pair.subjects,
-                    ...pair.subjects.map(s => subjectNameNormalization[s] || s),
-                    ...pair.shortNames
+                    ...pair.subjects.map(s => normalizeSubjectName(s)),
+                    ...pair.shortNames,
+                    ...pair.shortNames.map(s => normalizeSubjectName(s))
                 ];
                 list.push({
                     id: pair.id,
@@ -276,7 +292,7 @@ export default function SubjectLimitsTab({
                     subLabel: `বিজ্ঞান: ${pair.subjects[0]} • মানবিক: ${pair.subjects[1]}`,
                     isCoordinated: true,
                     groupBadge: pair.groupLabel,
-                    associatedSubjects: Array.from(new Set(associated))
+                    associatedSubjects: Array.from(new Set(associated.map(x => x.normalize('NFC'))))
                 });
             });
 
@@ -287,12 +303,12 @@ export default function SubjectLimitsTab({
                 'ব্যবসায় উদ্যোগ'
             ];
             commerceExtra.forEach(cName => {
-                const norm = subjectNameNormalization[cName] || cName;
+                const norm = normalizeSubjectName(cName);
                 list.push({
                     id: norm,
                     displayName: cName,
                     subLabel: 'ব্যবসায় শিক্ষা বিভাগ',
-                    associatedSubjects: [cName, norm]
+                    associatedSubjects: Array.from(new Set([cName, cName.normalize('NFC'), norm]))
                 });
             });
 
@@ -303,21 +319,22 @@ export default function SubjectLimitsTab({
         const seen = new Set<string>();
         const list: DisplaySubjectItem[] = [];
         rawSubjects.forEach(s => {
-            const norm = subjectNameNormalization[s.name] || s.name;
+            const norm = normalizeSubjectName(s.name);
             if (!seen.has(norm)) {
                 seen.add(norm);
                 const pair = CLASS_9_10_COORDINATED_PAIRS.find(p => 
-                    p.subjects.includes(s.name) || 
-                    p.subjects.some(ps => (subjectNameNormalization[ps] || ps) === norm)
+                    p.subjects.some(ps => normalizeSubjectName(ps) === norm)
                 );
                 
-                const associated = [s.name, norm];
+                const associated = [s.name, s.name.normalize('NFC'), norm];
                 if (pair) {
                     associated.push(
                         pair.label, 
                         pair.shortLabel, 
                         `${pair.shortNames[0]}/${pair.shortNames[1]}`,
-                        ...pair.subjects
+                        `${pair.shortNames[1]}/${pair.shortNames[0]}`,
+                        ...pair.subjects,
+                        ...pair.subjects.map(ps => normalizeSubjectName(ps))
                     );
                 }
 
@@ -327,7 +344,7 @@ export default function SubjectLimitsTab({
                     subLabel: pair ? `সমন্বিত বিষয়: ${pair.shortLabel}` : undefined,
                     isCoordinated: !!pair,
                     groupBadge: pair ? 'সমন্বিত বিষয়' : undefined,
-                    associatedSubjects: Array.from(new Set(associated))
+                    associatedSubjects: Array.from(new Set(associated.map(x => x.normalize('NFC'))))
                 });
             }
         });
@@ -362,12 +379,19 @@ export default function SubjectLimitsTab({
         }
     }, [checkScope, checkFormat, formatCheckResult.exists, columns, routineDays, dateRoutineRows, classStandaloneData]);
 
-    // Helper to get limit count for an item
+    // Helper to get limit count for an item (NFC-aware & alias-aware)
     const getItemCount = useCallback((item: DisplaySubjectItem): number => {
+        const assocNorms = new Set(item.associatedSubjects.map(s => normalizeSubjectName(s)));
         for (const sub of item.associatedSubjects) {
-            const found = limits[sub] || limits[subjectNameNormalization[sub] || sub];
+            const found = limits[sub] || limits[sub.normalize('NFC')] || limits[normalizeSubjectName(sub)];
             if (found && typeof found.daysCount === 'number') {
                 return found.daysCount;
+            }
+        }
+        // Fallback scan across keys in limits in case of NFC/NFD difference
+        for (const [k, v] of Object.entries(limits)) {
+            if (v && typeof v.daysCount === 'number' && assocNorms.has(normalizeSubjectName(k))) {
+                return v.daysCount;
             }
         }
         return 0;
@@ -409,13 +433,13 @@ export default function SubjectLimitsTab({
 
         displayItems.forEach(item => {
             let usedCount = 0;
-            const matchSet = new Set(item.associatedSubjects.map(s => (subjectNameNormalization[s] || s).toLowerCase()));
+            const matchSet = new Set(item.associatedSubjects.map(s => normalizeSubjectName(s).toLowerCase()));
 
             cellPool.forEach(cell => {
                 if (!cell) return;
                 const { subject: cellSub } = parseSubjectTeacher(cell);
                 if (!cellSub) return;
-                const normCell = (subjectNameNormalization[cellSub] || cellSub).toLowerCase();
+                const normCell = normalizeSubjectName(cellSub).toLowerCase();
 
                 // Direct normalized match
                 if (matchSet.has(normCell)) {
@@ -423,24 +447,10 @@ export default function SubjectLimitsTab({
                     return;
                 }
 
-                // Combined cell slash match e.g. "পদার্থ/ইতিহাস"
-                const parts = cellSub.split('/').map(p => p.trim());
-                if (parts.length > 1) {
-                    const hasMatch = parts.some(p => matchSet.has((subjectNameNormalization[p] || p).toLowerCase()));
-                    if (hasMatch) {
-                        usedCount++;
-                        return;
-                    }
-                }
-
-                // Partial short names for coordinated pair
-                if (item.isCoordinated) {
-                    const pair = CLASS_9_10_COORDINATED_PAIRS.find(p => p.id === item.id);
-                    if (pair) {
-                        if (cellSub.includes(pair.shortNames[0]) || cellSub.includes(pair.shortNames[1])) {
-                            usedCount++;
-                        }
-                    }
+                // Combined cell slash match e.g. "পদার্থ/ইতিহাস" -> split & normalize each part strictly
+                const parts = cellSub.split('/').map(p => p.trim()).filter(Boolean);
+                if (parts.some(p => matchSet.has(normalizeSubjectName(p).toLowerCase()))) {
+                    usedCount++;
                 }
             });
 
@@ -458,39 +468,35 @@ export default function SubjectLimitsTab({
     const remainingClasses = totalRoutineCapacity - totalAllocated;
     const isExceeded = totalRoutineCapacity > 0 && totalAllocated > totalRoutineCapacity;
 
-    // Number change handler: updates all coordinated subject keys together
+    // Shared updater for limit count
+    const updateItemCount = (item: DisplaySubjectItem, count: number) => {
+        setLimits(prev => {
+            const next = { ...prev };
+            item.associatedSubjects.forEach(sub => {
+                const nfcSub = sub.normalize('NFC');
+                const norm = normalizeSubjectName(sub);
+                next[norm] = { subjectName: norm, daysCount: count };
+                if (nfcSub !== norm) {
+                    next[nfcSub] = { subjectName: norm, daysCount: count };
+                }
+            });
+            return next;
+        });
+    };
+
     const handleNumberChange = (item: DisplaySubjectItem, valueStr: string) => {
         const val = parseInt(valueStr, 10);
         const count = isNaN(val) ? 0 : Math.max(0, Math.min(20, val));
-
-        setLimits(prev => {
-            const next = { ...prev };
-            item.associatedSubjects.forEach(sub => {
-                const norm = subjectNameNormalization[sub] || sub;
-                next[norm] = { subjectName: sub, daysCount: count };
-                next[sub] = { subjectName: sub, daysCount: count };
-            });
-            return next;
-        });
+        updateItemCount(item, count);
     };
 
-    // Quick increment / decrement helper
     const handleAdjustCount = (item: DisplaySubjectItem, delta: number) => {
         const current = getItemCount(item);
         const newCount = Math.max(0, Math.min(20, current + delta));
-
-        setLimits(prev => {
-            const next = { ...prev };
-            item.associatedSubjects.forEach(sub => {
-                const norm = subjectNameNormalization[sub] || sub;
-                next[norm] = { subjectName: sub, daysCount: newCount };
-                next[sub] = { subjectName: sub, daysCount: newCount };
-            });
-            return next;
-        });
+        updateItemCount(item, newCount);
     };
 
-    // Save handler
+    // Save handler scoped strictly to activeRoutineType
     const handleSave = async () => {
         if (!db) {
             toast({
@@ -503,20 +509,21 @@ export default function SubjectLimitsTab({
 
         setIsSaving(true);
         try {
-            await saveSubjectClassLimits(db, academicYear, selectedClass, limits);
+            await saveSubjectClassLimits(db, academicYear, selectedClass, limits, activeRoutineType);
 
-            const updatedMap = {
-                ...currentLimitsMap,
+            const currentTypeMap = limitsByType?.[activeRoutineType] || {};
+            const updatedClassMap = {
+                ...currentTypeMap,
                 [selectedClass]: limits
             };
 
             if (onLimitsUpdated) {
-                onLimitsUpdated(updatedMap);
+                onLimitsUpdated(activeRoutineType, updatedClassMap);
             }
 
             toast({
                 title: "সংরক্ষণ সফল হয়েছে!",
-                description: `${classNamesMap[selectedClass]} শ্রেণির সাপ্তাহিক বিষয় সীমা সফলভাবে সেভ করা হয়েছে।`
+                description: `${ROUTINE_TYPE_LABELS[activeRoutineType]} — ${classNamesMap[selectedClass]} শ্রেণির সাপ্তাহিক বিষয় সীমা সেভ হয়েছে।`
             });
         } catch (error: any) {
             console.error("Failed to save subject limits:", error);
@@ -541,11 +548,16 @@ export default function SubjectLimitsTab({
                                 <CheckSquare className="w-5 h-5" />
                             </div>
                             <div>
-                                <h3 className="text-xl font-black text-slate-800">
-                                    সাপ্তাহিক বিষয় ক্লাস সীমা নির্ধারণ
-                                </h3>
+                                <div className="flex flex-wrap items-center gap-2">
+                                    <h3 className="text-xl font-black text-slate-800">
+                                        সাপ্তাহিক বিষয় ক্লাস সীমা নির্ধারণ
+                                    </h3>
+                                    <Badge className="bg-indigo-600 text-white font-black text-[11px] px-2.5 py-0.5">
+                                        {ROUTINE_TYPE_LABELS[activeRoutineType]}
+                                    </Badge>
+                                </div>
                                 <p className="text-xs font-bold text-slate-500 mt-0.5">
-                                    সিলেক্ট করা রুটিনের ধরন ও ফরম্যাট অনুযায়ী স্বয়ংক্রিয়ভাবে ক্লাসের সীমা যাচাই করা হবে।
+                                    প্রতিটি রুটিনের ধরন ও ফরম্যাটের জন্য আলাদা আলাদা সীমা সেভ হবে এবং রুটিন তৈরিতে আলাদাভাবে কাজ করবে।
                                 </p>
                             </div>
                         </div>

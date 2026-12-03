@@ -17,11 +17,20 @@ import {
 import { errorEmitter } from '@/firebase/error-emitter';
 import { FirestorePermissionError } from '@/firebase/errors';
 
+import { RoutineTypeKey } from '@/lib/routine-data';
+
 export interface SubjectAllocation {
   className: string;
   subjectName: string;
   scope?: 'main' | 'standalone';
+  routineType?: RoutineTypeKey;
 }
+
+export const getAllocationRoutineType = (a: SubjectAllocation): RoutineTypeKey => {
+  if (a.routineType) return a.routineType;
+  if (a.scope === 'standalone') return 'standalone_day';
+  return 'main_day';
+};
 
 export interface TeacherAllocationRecord {
   id?: string;

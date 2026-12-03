@@ -118,5 +118,10 @@ export const CHAPTERS_DATA: Record<string, Record<string, string[]>> = {
 };
 
 export function getChaptersForSubject(classId: string, subject: string): string[] {
-  return CHAPTERS_DATA[classId]?.[subject] || [];
+  const classData = CHAPTERS_DATA[classId];
+  if (!classData) return [];
+  if (classData[subject]) return classData[subject];
+  const targetNfc = subject.normalize('NFC').trim();
+  const matchedKey = Object.keys(classData).find(k => k.normalize('NFC').trim() === targetNfc);
+  return matchedKey ? classData[matchedKey] : [];
 }

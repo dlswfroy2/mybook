@@ -34,7 +34,7 @@ import { cn } from '@/lib/utils';
 import { Badge } from '@/components/ui/badge';
 import { useAcademicYear } from '@/context/AcademicYearContext';
 import { getFullRoutine, getDateRoutine, getStandaloneRoutine, ClassRoutine, DateRoutineRow, StandaloneClassRoutine } from '@/lib/routine-data';
-import { subjectNameNormalization as baseSubjectNorm } from '@/lib/subjects';
+import { normalizeSubjectName } from '@/lib/subjects';
 
 type ChapterStatus = 'planned' | 'running' | 'completed';
 type EntryType = 'class-record' | 'lesson-plan' | 'exam-suggestion';
@@ -64,35 +64,32 @@ const ENTRY_TYPE_META: Record<EntryType, { label: string; shortLabel: string; ba
 
 const getLessonTypeOptions = (subject: string): string[] => {
   if (!subject) return [];
-  if (subject.includes('ইংরেজি প্রথম')) {
+  const norm = normalizeSubjectName(subject);
+  if (norm === 'ইংরেজি প্রথম') {
     return ['Passage (Seen/Unseen)', 'Lecture Sheet', 'MCQ & Short Q', 'Summary / Flowchart', 'Writing (Paragraph/Letter)', 'Model Test', 'Home Work'];
   }
-  if (subject.includes('ইংরেজি দ্বিতীয়') || subject.includes('ইংরেজি')) {
+  if (norm === 'ইংরেজি দ্বিতীয়' || norm === 'ইংরেজি') {
     return ['Grammar', 'Lecture Sheet', 'Cloze / Gap Filling', 'Paragraph', 'Letter / Application', 'Email / Dialogue', 'Composition / CV', 'Model Test'];
   }
-  if (subject.includes('বাংলা দ্বিতীয়')) {
+  if (norm === 'বাংলা দ্বিতীয়') {
     return ['ব্যাকরণ', 'লেকচার শিট', 'বহুনির্বাচনী (MCQ)', 'অনুচ্ছেদ / সারাংশ', 'পত্র / আবেদনপত্র', 'ভাবসম্প্রসারণ', 'রচনা / প্রতিবেদন', 'শ্রেণি পরীক্ষা'];
   }
   return ['মূল পাঠ / বই', 'লেকচার শিট', 'সৃজনশীল (CQ)', 'বহুনির্বাচনী (MCQ)', 'গাণিতিক সমস্যা / অনুশীলনী', 'শ্রেণি পরীক্ষা', 'বাড়ির কাজ'];
 };
 
-const DIARY_SUBJ_NORM: Record<string, string> = {
-  ...baseSubjectNorm,
-  'শারীরিক': 'শারীরিক শিক্ষা',
-  'ধর্ম': 'ধর্ম ও নৈতিক শিক্ষা',
-  'বা ও বি': 'বাংলাদেশ ও বিশ্ব পরিচয়',
-  'বিজ্ঞান': 'সাধারণ বিজ্ঞান',
-  'ইতিহাস': 'বাংলাদেশের ইতিহাস ও বিশ্বসভ্যতা',
-  'ভূগোল': 'ভূগোল ও পরিবেশ',
-  'পৌরনীতি': 'পৌরনীতি ও নাগরিকতা',
-  'জীব': 'জীব বিজ্ঞান',
-  'কৃষি': 'কৃষি শিক্ষা',
-  'উচ্চতর': 'উচ্চতর গণিত',
-  'বাংলা ১ম': 'বাংলা প্রথম',
-  'বাংলা ২য়': 'বাংলা দ্বিতীয়',
-  'ইংরেজি ১ম': 'ইংরেজি প্রথম',
-  'ইংরেজি ২য়': 'ইংরেজি দ্বিতীয়',
-  'আইসিটি': 'তথ্য ও যোগাযোগ প্রযুক্তি',
+// Strict normalized comparison helper so 'গণিত' and 'উচ্চতর গণিত' never cross-match
+const routineCellMatchesSubject = (cell: string, targetSubject: string): { match: boolean; teacher: string } => {
+  if (!cell || !targetSubject) return { match: false, teacher: '' };
+  const parts = cell.trim().split(' - ');
+  const teacher = parts.length > 1 ? parts.pop()?.trim() || '' : '';
+  const subjPart = parts.join(' - ').trim();
+  const targetNorm = normalizeSubjectName(targetSubject);
+  const match = subjPart.split('/').some(sp => {
+    const trimmed = sp.trim();
+    if (!trimmed) return false;
+    return normalizeSubjectName(trimmed) === targetNorm;
+  });
+  return { match, teacher };
 };
 
 const DAY_INDEX_MAP: Record<string, number> = {
@@ -217,8 +214,9 @@ export default function TeacherDiaryPage() {
 
   const existingPlansForSubject = useMemo(() => {
     if (!diaryEntries || !formData.classId || !formData.subject) return [];
+    const targetNorm = normalizeSubjectName(formData.subject);
     return diaryEntries
-      .filter(e => e.classId === formData.classId && e.subject === formData.subject)
+      .filter(e => e.classId === formData.classId && normalizeSubjectName(e.subject || '') === targetNorm)
       .sort((a, b) => (a.date || '').localeCompare(b.date || ''));
   }, [diaryEntries, formData.classId, formData.subject]);
 
@@ -290,20 +288,7 @@ export default function TeacherDiaryPage() {
 
   const linkedRoutineSchedule = useMemo(() => {
     if (!formData.classId || !formData.subject) return { days: [] as { day: string; period: number; teacher: string; source: string }[], dates: [] as { date: string; period: number; teacher: string; source: string }[] };
-    const targetNorm = DIARY_SUBJ_NORM[formData.subject] || formData.subject;
-
-    const cellMatchesSubject = (cell: string) => {
-      if (!cell) return { match: false, teacher: '' };
-      const parts = cell.trim().split(' - ');
-      const teacher = parts.length > 1 ? parts.pop()?.trim() || '' : '';
-      const subjPart = parts.join(' - ').trim();
-      const subParts = subjPart.split('/').map(s => s.trim());
-      const match = subParts.some(sp => {
-        const spNorm = DIARY_SUBJ_NORM[sp] || sp;
-        return sp === formData.subject || spNorm === targetNorm || spNorm.includes(targetNorm) || targetNorm.includes(spNorm);
-      });
-      return { match, teacher };
-    };
+    const cellMatchesSubject = (cell: string) => routineCellMatchesSubject(cell, formData.subject);
 
     const days: { day: string; period: number; teacher: string; source: string }[] = [];
     const dates: { date: string; period: number; teacher: string; source: string }[] = [];
@@ -370,17 +355,7 @@ export default function TeacherDiaryPage() {
     const dayName = Object.keys(DAY_INDEX_MAP).find(k => DAY_INDEX_MAP[k] === dayIdx) || '';
     const isWeekend = dayIdx === 5 || dayIdx === 6;
 
-    const targetNorm = formData.subject ? (DIARY_SUBJ_NORM[formData.subject] || formData.subject) : '';
-    const cellMatches = (cell: string) => {
-      if (!cell || !formData.subject) return false;
-      const parts = cell.trim().split(' - ');
-      const subjPart = (parts.length > 1 ? parts.slice(0, -1).join(' - ') : parts[0]).trim();
-      return subjPart.split('/').some(sp => {
-        const s = sp.trim();
-        const sNorm = DIARY_SUBJ_NORM[s] || s;
-        return s === formData.subject || sNorm === targetNorm || sNorm.includes(targetNorm) || targetNorm.includes(sNorm);
-      });
-    };
+    const cellMatches = (cell: string) => routineCellMatchesSubject(cell, formData.subject).match;
 
     const dayPeriods: { period: number; cell: string; isSubjectMatch: boolean; source: string }[] = [];
     const matchedPeriods: { period: number; cell: string; source: string }[] = [];
@@ -1253,15 +1228,15 @@ export default function TeacherDiaryPage() {
           </div>
 
           <div className="print-area">
-            <div className="hidden print:block text-center space-y-2 mb-6">
-              <h1 className="text-3xl font-black underline">
+            <div className="hidden print:block text-center space-y-2 mb-6 print:space-y-0.5 print:mb-1.5">
+              <h1 className="text-3xl print:text-lg font-black underline leading-tight">
                 {filterEntryType === 'exam-suggestion'
                   ? 'বিষয়ভিত্তিক পরীক্ষার সাজেশন'
                   : filterEntryType === 'lesson-plan'
                     ? 'শিক্ষকের বিষয়ভিত্তিক পাঠপরিকল্পনা (Lesson Plan)'
                     : 'মাসিক টিচার্স ডায়েরি রেকর্ড'}
               </h1>
-              <p className="text-lg font-bold">
+              <p className="text-lg print:text-xs font-bold leading-tight">
                 মাস: {MONTHS_BN.find(m => m.id === selectedMonth)?.name} | বছর: {toBengaliNumber(selectedYear)}
                 {filterClass !== 'all' && ` | শ্রেণি: ${CLASSES.find(c => c.id === filterClass)?.label} শ্রেণি`}
                 {filterSubject !== 'all' && ` | বিষয়: ${filterSubject}`}
@@ -1299,14 +1274,17 @@ export default function TeacherDiaryPage() {
                 </div>
               </div>
             ) : (
-              <div className="w-full overflow-x-auto touch-pan-x border-2 border-black rounded-xl shadow-xl bg-white print:overflow-visible">
+              <div
+                className="w-full overflow-x-auto touch-auto border-2 border-black rounded-xl shadow-xl bg-white print:overflow-visible print:rounded-none print:shadow-none"
+                style={{ touchAction: 'pan-x pan-y' }}
+              >
                 <table className="w-full min-w-[680px] print:min-w-full border-collapse">
                   <thead>
                     <tr className="bg-indigo-600 text-white border-b-2 border-black">
-                      <th className="p-4 border-r-2 border-black text-sm font-black w-24">তারিখ</th>
-                      <th className="p-4 border-r-2 border-black text-sm font-black w-32">শ্রেণি</th>
-                      <th className="p-4 border-r-2 border-black text-sm font-black w-40">বিষয়</th>
-                      <th className="p-4 text-sm font-black">প্রতিদিনের ক্লাস রেকর্ড (টপিক ও বিস্তারিত)</th>
+                      <th className="p-4 print:px-1.5 print:py-1 border-r-2 border-black text-sm print:text-[10px] font-black w-24 print:w-12">তারিখ</th>
+                      <th className="p-4 print:px-1.5 print:py-1 border-r-2 border-black text-sm print:text-[10px] font-black w-32 print:w-16">শ্রেণি</th>
+                      <th className="p-4 print:px-1.5 print:py-1 border-r-2 border-black text-sm print:text-[10px] font-black w-40 print:w-24">বিষয়</th>
+                      <th className="p-4 print:px-1.5 print:py-1 text-sm print:text-[10px] font-black">প্রতিদিনের ক্লাস রেকর্ড (টপিক ও বিস্তারিত)</th>
                       <th className="p-4 border-l-2 border-black text-sm font-black w-24 no-print">অ্যাকশন</th>
                     </tr>
                   </thead>
@@ -1319,48 +1297,50 @@ export default function TeacherDiaryPage() {
                       </tr>
                     ) : (
                       filteredEntries.map((entry, index) => (
-                        <tr key={entry.id} className={cn("border-b-2 border-black hover:bg-slate-50 transition-colors", index % 2 === 0 ? "bg-white" : "bg-slate-50/50")}>
-                          <td className="p-4 border-r-2 border-black text-center">
-                            <span className="text-xs font-black bg-indigo-100 text-indigo-800 px-2 py-1 rounded border border-indigo-200">
+                        <tr key={entry.id} className={cn("border-b-2 border-black hover:bg-slate-50 transition-colors print:break-inside-avoid", index % 2 === 0 ? "bg-white" : "bg-slate-50/50")}>
+                          <td className="p-4 print:px-1 print:py-1 border-r-2 border-black text-center print:align-middle">
+                            <span className="text-xs print:text-[9.5px] font-black bg-indigo-100 text-indigo-800 px-2 py-1 print:px-0.5 print:py-0 rounded border border-indigo-200 print:border-0 print:bg-transparent">
                               {format(new Date(entry.date), 'dd/MM', { locale: bn })}
                             </span>
                           </td>
-                          <td className="p-4 border-r-2 border-black text-center font-black text-sm">
+                          <td className="p-4 print:px-1 print:py-1 border-r-2 border-black text-center font-black text-sm print:text-[10px] print:leading-tight print:align-middle">
                             {CLASSES.find(c => c.id === entry.classId)?.label} শ্রেণি
                           </td>
-                          <td className="p-4 border-r-2 border-black font-bold text-sm text-indigo-700">
+                          <td className="p-4 print:px-1.5 print:py-1 border-r-2 border-black font-bold text-sm print:text-[10px] print:leading-tight text-indigo-700 print:align-middle">
                             {entry.subject}
                           </td>
-                          <td className="p-4 align-top">
-                            <div className="space-y-2">
-                              <div className="flex flex-wrap items-center gap-2">
-                                <h4 className="font-black text-base text-foreground leading-tight">{entry.topic}</h4>
+                          <td className="p-4 print:px-1.5 print:py-1 align-top print:align-middle">
+                            <div className="space-y-2 print:space-y-0.5">
+                              <div className="flex flex-wrap items-center gap-2 print:gap-1">
+                                <h4 className="font-black text-base print:text-[10.5px] text-foreground leading-tight">{entry.topic}</h4>
                                 {entry.entryType && ENTRY_TYPE_META[entry.entryType as EntryType] && (
-                                  <Badge className={cn("text-[10px] font-black px-1.5 py-0.5", ENTRY_TYPE_META[entry.entryType as EntryType].badgeClass)}>
+                                  <Badge className={cn("text-[10px] font-black px-1.5 py-0.5 print:hidden", ENTRY_TYPE_META[entry.entryType as EntryType].badgeClass)}>
                                     {ENTRY_TYPE_META[entry.entryType as EntryType].label}
                                   </Badge>
                                 )}
                                 {entry.chapterStatus && CHAPTER_STATUS_META[entry.chapterStatus as ChapterStatus] && (
-                                  <Badge variant="outline" className={cn("text-[10px] font-black", CHAPTER_STATUS_META[entry.chapterStatus as ChapterStatus].badgeClass)}>
+                                  <Badge variant="outline" className={cn("text-[10px] font-black print:hidden", CHAPTER_STATUS_META[entry.chapterStatus as ChapterStatus].badgeClass)}>
                                     {CHAPTER_STATUS_META[entry.chapterStatus as ChapterStatus].label}
                                   </Badge>
                                 )}
                               </div>
                               {entry.coveredPortion && (
-                                <p className="text-xs font-black text-indigo-800 bg-indigo-50 border border-indigo-200 inline-block px-2 py-0.5 rounded">
+                                <p className="text-xs print:text-[9px] font-black text-indigo-800 bg-indigo-50 border border-indigo-200 inline-block px-2 py-0.5 print:px-1 print:py-0 rounded print:leading-tight">
                                   পড়ানো অংশ: {entry.coveredPortion}
                                 </p>
                               )}
                               {Array.isArray(entry.lessonTypes) && entry.lessonTypes.length > 0 && (
-                                <div className="flex flex-wrap gap-1">
+                                <div className="flex flex-wrap gap-1 print:gap-0.5">
                                   {entry.lessonTypes.map((lt: string) => (
-                                    <span key={lt} className="text-[10px] font-black px-2 py-0.5 rounded bg-slate-100 text-slate-800 border border-slate-300">
+                                    <span key={lt} className="text-[10px] print:text-[8.5px] font-black px-2 py-0.5 print:px-1 print:py-0 rounded bg-slate-100 text-slate-800 border border-slate-300 print:leading-tight">
                                       {lt}
                                     </span>
                                   ))}
                                 </div>
                               )}
-                              <p className="text-sm font-bold text-muted-foreground whitespace-pre-wrap leading-relaxed">{entry.notes}</p>
+                              {entry.notes && (
+                                <p className="text-sm print:text-[9.5px] font-bold text-muted-foreground whitespace-pre-wrap leading-relaxed print:leading-tight">{entry.notes}</p>
+                              )}
                             </div>
                           </td>
                           <td className="p-4 text-center space-x-2 no-print border-l-2 border-black">
@@ -1381,7 +1361,7 @@ export default function TeacherDiaryPage() {
               </div>
             )}
             
-            <div className="hidden print:flex justify-between mt-10 px-4 italic text-sm font-bold opacity-50">
+            <div className="hidden print:flex justify-between mt-10 print:mt-2 px-4 print:px-1 italic text-sm print:text-[10px] font-bold opacity-50">
               <span>প্রিন্ট তারিখ: {format(new Date(), 'dd MMMM, yyyy', { locale: bn })}</span>
               <span>ডিজিটাল টিচার্স ডায়েরি - স্মার্ট লার্নিং প্ল্যাটফর্ম</span>
             </div>
@@ -1391,12 +1371,14 @@ export default function TeacherDiaryPage() {
 
       <style jsx global>{`
         @media print {
+          @page { size: A4 portrait; margin: 7mm 8mm; }
           body * { visibility: hidden; background: white !important; }
           .print-area, .print-area * { visibility: visible; }
           .print-area { position: absolute; left: 0; top: 0; width: 100%; padding: 0 !important; }
           .no-print { display: none !important; }
-          .print-area table { border: 2pt solid black !important; }
-          .print-area th, .print-area td { border: 1pt solid black !important; color: black !important; }
+          .print-area table { border: 1.5pt solid black !important; width: 100% !important; }
+          .print-area tr { page-break-inside: avoid; break-inside: avoid; }
+          .print-area th, .print-area td { border: 0.75pt solid black !important; color: black !important; }
           .print-area th { background-color: #f1f5f9 !important; color: black !important; }
         }
       `}</style>

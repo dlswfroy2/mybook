@@ -13,7 +13,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { cn } from '@/lib/utils';
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
-import { getFullRoutine, saveRoutinesBatch, ClassRoutine, ROUTINE_COLLECTION, RoutineColumnConfig, DEFAULT_ROUTINE_COLUMNS, getRoutineColumns, saveRoutineColumns, DateRoutineRow, getDateRoutine, saveDateRoutine, StandaloneClassRoutine, getStandaloneRoutine, saveStandaloneRoutine, SubjectClassLimit, getSubjectClassLimits, saveSubjectClassLimits, RoutineSettings, getRoutineSettings, saveRoutineSettings, getRoutineDays, saveRoutineDays } from '@/lib/routine-data';
+import { getFullRoutine, saveRoutinesBatch, ClassRoutine, ROUTINE_COLLECTION, RoutineColumnConfig, DEFAULT_ROUTINE_COLUMNS, getRoutineColumns, saveRoutineColumns, DateRoutineRow, getDateRoutine, saveDateRoutine, StandaloneClassRoutine, getStandaloneRoutine, saveStandaloneRoutine, SubjectClassLimit, getSubjectClassLimits, saveSubjectClassLimits, RoutineSettings, getRoutineSettings, saveRoutineSettings, getRoutineDays, saveRoutineDays, RoutineScope, RoutineFormat, RoutineTypeKey, ALL_ROUTINE_TYPES, getRoutineTypeKey, ROUTINE_TYPE_LABELS, getAllSubjectClassLimitsByType, clearRoutineDataByType } from '@/lib/routine-data';
 import SubjectLimitsTab from './SubjectLimitsTab';
 import { useFirestore } from '@/firebase';
 import { useToast } from '@/hooks/use-toast';
@@ -22,7 +22,7 @@ import {
     FileUp, Download, CalendarClock, UserMinus, Plus, LayoutGrid, CheckCircle2, Trash2, Loader2, Save, ChevronRight, BarChart3, List, AlertTriangle, UserX, Briefcase, BookOpen, GraduationCap, CheckSquare
 } from 'lucide-react';
 import { Input } from '@/components/ui/input';
-import { subjectNameNormalization as baseSubjectNameNormalization, getSubjects } from '@/lib/subjects';
+import { subjectNameNormalization as baseSubjectNameNormalization, getSubjects, normalizeSubjectName } from '@/lib/subjects';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription } from "@/components/ui/dialog";
 import { Popover, PopoverTrigger, PopoverContent } from "@/components/ui/popover";
@@ -38,7 +38,7 @@ import { getProxyClasses, saveProxyClass, deleteProxyClass, ProxyClass, NewProxy
 import { getStaff, Staff } from '@/lib/staff-data';
 import { getStaffAttendanceByDate } from '@/lib/staff-attendance-data';
 import { collection, query, where, onSnapshot, writeBatch, doc, getDocs, deleteDoc } from 'firebase/firestore';
-import { TeacherAllocationRecord, SubjectAllocation, saveTeacherAllocation, getTeacherAllocations } from '@/lib/teacher-allocation-data';
+import { TeacherAllocationRecord, SubjectAllocation, saveTeacherAllocation, getTeacherAllocations, getAllocationRoutineType } from '@/lib/teacher-allocation-data';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 
 const classNamesMap: { [key: string]: string } = { '6': 'ষষ্ঠ', '7': '৭ম', '8': '৮ম', '9': '৯ম', '10': '১০ম' };
@@ -151,7 +151,112 @@ const parseSubjectTeacher = (cell: string): { subject: string, teacher: string |
     return { subject, teacher };
 };
 
-const useRoutineAnalysis = (routine: Record<string, Record<string, string[]>>, columns: RoutineColumnConfig[] = DEFAULT_ROUTINE_COLUMNS) => {
+// Canonical token expansion for exact subject matching (handles NFC/NFD & Class 9-10 slash pairs)
+const expandSubjectTokens = (subStr: string, cls?: string): Set<string> => {
+    const tokens = new Set<string>();
+    if (!subStr) return tokens;
+    const nfcWhole = normalizeSubjectName(subStr);
+    if (nfcWhole) tokens.add(nfcWhole);
+    const parts = subStr.split('/').map(p => normalizeSubjectName(p)).filter(Boolean);
+    parts.forEach(p => tokens.add(p));
+
+    if (cls === '9' || cls === '10') {
+        CLASS_9_10_COMBINED_PAIRS.forEach(pair => {
+            const p0 = normalizeSubjectName(pair.subjects[0]);
+            const p1 = normalizeSubjectName(pair.subjects[1]);
+            const s0 = normalizeSubjectName(pair.shortNames[0]);
+            const s1 = normalizeSubjectName(pair.shortNames[1]);
+            const pairAll = [
+                p0, p1, s0, s1,
+                normalizeSubjectName(`${pair.shortNames[0]}/${pair.shortNames[1]}`),
+                normalizeSubjectName(`${pair.shortNames[1]}/${pair.shortNames[0]}`),
+                normalizeSubjectName(`${pair.subjects[0]} / ${pair.subjects[1]}`),
+            ];
+            if (pairAll.some(t => tokens.has(t))) {
+                pairAll.forEach(t => tokens.add(t));
+            }
+        });
+    }
+    return tokens;
+};
+
+const subjectsMatchForClass = (subA: string, subB: string, cls?: string): boolean => {
+    if (!subA || !subB) return false;
+    const normA = normalizeSubjectName(subA);
+    const normB = normalizeSubjectName(subB);
+    if (normA === normB) return true;
+    const tokensA = expandSubjectTokens(subA, cls);
+    const tokensB = expandSubjectTokens(subB, cls);
+    for (const t of tokensA) {
+        if (tokensB.has(t)) return true;
+    }
+    return false;
+};
+
+const findSubjectLimitForClass = (
+    classLimits: Record<string, SubjectClassLimit> | undefined,
+    subject: string,
+    cls?: string
+): SubjectClassLimit | undefined => {
+    if (!classLimits || !subject) return undefined;
+    const norm = normalizeSubjectName(subject);
+    const direct = classLimits[norm] || classLimits[subject] || classLimits[subject.normalize('NFC')];
+    if (direct) return direct;
+
+    const targetTokens = expandSubjectTokens(subject, cls);
+    for (const [key, val] of Object.entries(classLimits)) {
+        const keyTokens = expandSubjectTokens(key, cls);
+        for (const t of targetTokens) {
+            if (keyTokens.has(t)) return val;
+        }
+    }
+    return undefined;
+};
+
+const countWeeklySubjectInRoutine = (
+    routineData: Record<string, Record<string, string[]>> | undefined,
+    cls: string | undefined,
+    subject: string
+): number => {
+    if (!routineData || !cls || !subject) return 0;
+    let count = 0;
+    const classRoutine = routineData[cls] || {};
+    Object.values(classRoutine).forEach((pList) => {
+        (pList || []).forEach((c) => {
+            if (c) {
+                const { subject: s } = parseSubjectTeacher(c);
+                if (subjectsMatchForClass(s, subject, cls)) {
+                    count++;
+                }
+            }
+        });
+    });
+    return count;
+};
+
+const checkSubjectLimitViolation = (
+    subjectLimitsMap: Record<string, Record<string, SubjectClassLimit>> | undefined,
+    routineData: Record<string, Record<string, string[]>> | undefined,
+    cls: string | undefined,
+    candidateSubject: string,
+    currentCellValue: string
+): number | null => {
+    if (!candidateSubject || !cls || !subjectLimitsMap) return null;
+    const lim = findSubjectLimitForClass(subjectLimitsMap[cls], candidateSubject, cls);
+    if (!lim || !lim.daysCount || lim.daysCount <= 0) return null;
+    const currentSub = parseSubjectTeacher(currentCellValue).subject;
+    if (currentSub && subjectsMatchForClass(currentSub, candidateSubject, cls)) return null;
+    const count = countWeeklySubjectInRoutine(routineData, cls, candidateSubject);
+    return count >= lim.daysCount ? lim.daysCount : null;
+};
+
+const useRoutineAnalysis = (
+    routine: Record<string, Record<string, string[]>>,
+    columns: RoutineColumnConfig[] = DEFAULT_ROUTINE_COLUMNS,
+    activeDays?: string[],
+    activeAllocationsList?: { className: string; subjectName: string; teacherName: string }[],
+    allowDefaultTeacherFallback = true
+) => {
     const analysis = useMemo(() => {
         const colorPalette = [
             '#FDEDEC', '#F5EEF8', '#EAF2F8', '#D6EAF8',
@@ -176,9 +281,15 @@ const useRoutineAnalysis = (routine: Record<string, Record<string, string[]>>, c
         const classStats: { [cls: string]: { [subject: string]: number } } = {};
         
         const allIndividualTeachers = new Set<string>();
-        Object.keys(teacherAllocations).forEach(t => allIndividualTeachers.add(t));
+        if (activeAllocationsList && activeAllocationsList.length > 0) {
+            activeAllocationsList.forEach(a => {
+                if (a.teacherName) allIndividualTeachers.add(a.teacherName.trim());
+            });
+        } else if (allowDefaultTeacherFallback) {
+            Object.keys(teacherAllocations).forEach(t => allIndividualTeachers.add(t));
+        }
 
-        const days = ["রবিবার", "সোমবার", "মঙ্গলবার", "বুধবার", "বৃহস্পতিবার"];
+        const days = activeDays && activeDays.length > 0 ? activeDays : ["রবিবার", "সোমবার", "মঙ্গলবার", "বুধবার", "বৃহস্পতিবার"];
         const classes = Object.keys(routine);
         const periodColumns = columns.filter(c => c.type === 'period');
         const periodsCount = Math.max(periodColumns.length, 1);
@@ -205,22 +316,16 @@ const useRoutineAnalysis = (routine: Record<string, Record<string, string[]>>, c
         });
 
         allIndividualTeachers.forEach(t => {
-            teacherStats[t] = { 
-                total: 0, 
-                daily: { 
-                    'রবিবার': { classes: [], before: 0, after: 0 }, 
-                    'সোমবার': { classes: [], before: 0, after: 0 }, 
-                    'মঙ্গলবার': { classes: [], before: 0, after: 0 }, 
-                    'বুধবার': { classes: [], before: 0, after: 0 }, 
-                    'বৃহস্পতিবার': { classes: [], before: 0, after: 0 } 
-                },
-                fullSchedule: {
-                    'রবিবার': Array(periodsCount).fill(''),
-                    'সোমবার': Array(periodsCount).fill(''),
-                    'মঙ্গলবার': Array(periodsCount).fill(''),
-                    'বুধবার': Array(periodsCount).fill(''),
-                    'বৃহস্পতিবার': Array(periodsCount).fill('')
-                }
+            const dailyObj: { [day: string]: { classes: string[], before: number, after: number } } = {};
+            const schedObj: { [day: string]: string[] } = {};
+            days.forEach(d => {
+                dailyObj[d] = { classes: [], before: 0, after: 0 };
+                schedObj[d] = Array(periodsCount).fill('');
+            });
+            teacherStats[t] = {
+                total: 0,
+                daily: dailyObj,
+                fullSchedule: schedObj
             };
         });
         
@@ -230,13 +335,19 @@ const useRoutineAnalysis = (routine: Record<string, Record<string, string[]>>, c
             teacherColorMap.set(teacher, colorPalette[index % colorPalette.length]);
         });
 
-        // Calculate break position
+        // Calculate break position and consecutive period pairs dynamically from columns
         const breakIndexInColumns = columns.findIndex(c => c.type === 'break');
         let periodBeforeBreak = -1;
         let periodAfterBreak = -1;
         if (breakIndexInColumns !== -1) {
             periodBeforeBreak = columns.slice(0, breakIndexInColumns).filter(c => c.type === 'period').length - 1;
             periodAfterBreak = periodBeforeBreak + 1;
+        }
+
+        const consecutivePairs: [number, number][] = [];
+        for (let p = 0; p < periodsCount - 1; p++) {
+            if (p === periodBeforeBreak && p + 1 === periodAfterBreak) continue;
+            consecutivePairs.push([p, p + 1]);
         }
         
         days.forEach(day => {
@@ -254,7 +365,7 @@ const useRoutineAnalysis = (routine: Record<string, Record<string, string[]>>, c
                                 const trimmedTeacher = t.trim();
                                 if (!trimmedTeacher) return;
 
-                                if (teacherStats[trimmedTeacher]) {
+                                if (teacherStats[trimmedTeacher]?.fullSchedule?.[day]) {
                                     teacherStats[trimmedTeacher].fullSchedule[day][periodIdx] = `${subject}|${cls}`;
                                 }
 
@@ -308,8 +419,8 @@ const useRoutineAnalysis = (routine: Record<string, Record<string, string[]>>, c
                             : subjectsInCell;
 
                         subjectsForStatsCount.forEach(s => {
-                            const normalizedSubject = subjectNameNormalization[s] || s;
-                            const subjectInfo = subjectsInClass.find(sub => sub.name === normalizedSubject || sub.name === s);
+                            const normalizedSubject = normalizeSubjectName(s);
+                            const subjectInfo = subjectsInClass.find(sub => normalizeSubjectName(sub.name) === normalizedSubject);
                             
                             const statKey = subjectInfo ? subjectInfo.name : normalizedSubject;
                             if (!classStats[cls][statKey]) classStats[cls][statKey] = 0;
@@ -317,20 +428,21 @@ const useRoutineAnalysis = (routine: Record<string, Record<string, string[]>>, c
                         });
 
                         subjectsInCell.forEach(s => {
-                            if (!subjectCountInDay.has(s)) {
-                                subjectCountInDay.set(s, []);
+                            const normKey = normalizeSubjectName(s);
+                            if (!subjectCountInDay.has(normKey)) {
+                                subjectCountInDay.set(normKey, []);
                             }
-                            subjectCountInDay.get(s)!.push(periodIdx);
+                            subjectCountInDay.get(normKey)!.push(periodIdx);
                         });
 
                         if (teacher) {
                             teacher.split('/').forEach(t => {
                                 const trimmedTeacher = t.trim();
-                                if (!trimmedTeacher || !teacherStats[trimmedTeacher]) return;
+                                if (!trimmedTeacher || !teacherStats[trimmedTeacher]?.daily?.[day]) return;
                                 
                                 teacherStats[trimmedTeacher].total++;
                                 teacherStats[trimmedTeacher].daily[day].classes.push(`${subject} (${cls} শ্রেণি)`);
-                                if (periodIdx < 3) {
+                                if (periodBeforeBreak >= 0 ? periodIdx <= periodBeforeBreak : periodIdx < 3) {
                                     teacherStats[trimmedTeacher].daily[day].before++;
                                 } else {
                                     teacherStats[trimmedTeacher].daily[day].after++;
@@ -340,30 +452,49 @@ const useRoutineAnalysis = (routine: Record<string, Record<string, string[]>>, c
                         
                         if (subject && teacher) {
                             const teachersInCell = teacher.split('/').map(t => t.trim()).filter(Boolean);
-                            const subjectsInCellNormalized = subjectsInCell.map(s => subjectNameNormalization[s] || s);
                             const classNumber = cls.split('-')[0];
 
-                            teachersInCell.forEach(t => {
-                                if (!teacherAllocations[t]) return;
-                                
-                                let isAllocated = false;
-                                for (const subj of subjectsInCellNormalized) {
-                                    if (teacherAllocations[t][subj]?.includes(classNumber)) {
-                                        isAllocated = true;
-                                        break;
+                            if (activeAllocationsList && activeAllocationsList.length > 0) {
+                                const classAllocs = activeAllocationsList.filter(a => a.className === classNumber);
+                                if (classAllocs.length > 0) {
+                                    teachersInCell.forEach(t => {
+                                        const isAllocated = classAllocs.some(a =>
+                                            (a.teacherName === t || a.teacherName.includes(t) || t.includes(a.teacherName)) &&
+                                            subjectsMatchForClass(a.subjectName, subject, classNumber)
+                                        );
+                                        if (!isAllocated) {
+                                            teacherSubjectMismatchClashes.add(`${cls}-${day}-${periodIdx}`);
+                                        }
+                                    });
+                                }
+                            } else if (allowDefaultTeacherFallback) {
+                                const subjectsInCellNormalized = subjectsInCell.map(s => normalizeSubjectName(s));
+                                teachersInCell.forEach(t => {
+                                    if (!teacherAllocations[t]) return;
+                                    let isAllocated = false;
+                                    for (const subj of subjectsInCellNormalized) {
+                                        if (teacherAllocations[t][subj]?.includes(classNumber)) {
+                                            isAllocated = true;
+                                            break;
+                                        }
                                     }
-                                }
-                                
-                                if (!isAllocated) {
-                                    teacherSubjectMismatchClashes.add(`${cls}-${day}-${periodIdx}`);
-                                }
-                            });
+                                    if (!isAllocated) {
+                                        teacherSubjectMismatchClashes.add(`${cls}-${day}-${periodIdx}`);
+                                    }
+                                });
+                            }
                         }
                     });
 
-                    const pairStrings = ["0,1", "1,2", "3,4", "4,5"];
-                    pairStrings.forEach(pair => {
-                        const [p1, p2] = pair.split(',').map(Number);
+                    // Populate same-day subject repetition clashes
+                    subjectCountInDay.forEach((indices) => {
+                        if (indices.length > 1) {
+                            indices.forEach(idx => subjectRepetitionClashes.add(`${cls}-${day}-${idx}`));
+                        }
+                    });
+
+                    // Check consecutive class clashes using column-derived adjacent period pairs
+                    consecutivePairs.forEach(([p1, p2]) => {
                         const cell1 = dayRoutine[p1];
                         const cell2 = dayRoutine[p2];
                         if (!cell1 || !cell2) return;
@@ -385,7 +516,7 @@ const useRoutineAnalysis = (routine: Record<string, Record<string, string[]>>, c
         });
 
         return { conflicts: { teacherClashes, consecutiveClassClashes, breakClashes, subjectRepetitionClashes, teacherSubjectMismatchClashes }, stats: { teacherStats, classStats }, teacherColorMap };
-    }, [routine]);
+    }, [routine, columns, activeDays, activeAllocationsList, allowDefaultTeacherFallback]);
 
     return analysis;
 };
@@ -751,7 +882,23 @@ const ProxyManagementTab = ({ routineData, academicYear }: { routineData: Record
     );
 };
 
-const TeacherAllocationTab = ({ staffList, routineData, academicYear, onAllocationUpdated }: { staffList: Staff[], routineData: Record<string, Record<string, string[]>>, academicYear: string, onAllocationUpdated?: () => void }) => {
+const TeacherAllocationTab = ({
+    staffList,
+    routineData,
+    academicYear,
+    initialScope = 'main',
+    initialFormat = 'day',
+    initialClass = '6',
+    onAllocationUpdated
+}: {
+    staffList: Staff[];
+    routineData: Record<string, Record<string, string[]>>;
+    academicYear: string;
+    initialScope?: RoutineScope;
+    initialFormat?: RoutineFormat;
+    initialClass?: string;
+    onAllocationUpdated?: () => void;
+}) => {
     const db = useFirestore();
     const { toast } = useToast();
     const { hasPermission } = useAuth();
@@ -770,8 +917,11 @@ const TeacherAllocationTab = ({ staffList, routineData, academicYear, onAllocati
     };
     
     const [selectedTeacher, setSelectedTeacher] = useState<string>('');
-    const [selectedClass, setSelectedClass] = useState<string>('6');
-    const [allocationScope, setAllocationScope] = useState<'main' | 'standalone'>('main');
+    const [selectedClass, setSelectedClass] = useState<string>(initialClass && initialClass !== 'all' ? initialClass : '6');
+    const [showAllClassesInTable, setShowAllClassesInTable] = useState<boolean>(false);
+    const [allocationScope, setAllocationScope] = useState<RoutineScope>(initialScope);
+    const [allocationFormat, setAllocationFormat] = useState<RoutineFormat>(initialFormat);
+    const allocationRoutineType: RoutineTypeKey = getRoutineTypeKey(allocationScope, allocationFormat);
     const [subjectPopupOpen, setSubjectPopupOpen] = useState(false);
     const [checkedSubjects, setCheckedSubjects] = useState<string[]>([]);
     const [isLoading, setIsLoading] = useState(false);
@@ -784,7 +934,7 @@ const TeacherAllocationTab = ({ staffList, routineData, academicYear, onAllocati
         setIsLoading(true);
         const data = await getTeacherAllocations(db, academicYear);
         
-        // Scan current routine to find implicit allocations
+        // Scan current main day routine to find implicit allocations ONLY if DB has zero records for a teacher
         const scanned: Record<string, Set<string>> = {};
         Object.keys(routineData).forEach(cls => {
             Object.values(routineData[cls]).forEach(dayPeriods => {
@@ -802,11 +952,9 @@ const TeacherAllocationTab = ({ staffList, routineData, academicYear, onAllocati
             });
         });
 
-        // Merge DB allocations with scanned allocations
         const merged: TeacherAllocationRecord[] = [];
         const seenTeachers = new Set<string>();
         
-        // Iterate through all staff who are teachers
         staffList
             .filter(s => s.staffType === 'teacher' && s.nameBn && s.nameBn.trim() !== '' && s.nameBn.toLowerCase() !== 'no data')
             .forEach(staff => {
@@ -817,33 +965,37 @@ const TeacherAllocationTab = ({ staffList, routineData, academicYear, onAllocati
                 const allocationMap = new Map<string, SubjectAllocation>();
                 
                 if (dbRecord) {
-                    // Use saved DB allocations as authoritative source so deletions persist
                     dbRecord.allocations.forEach(a => {
-                        const sc = a.scope || 'main';
-                        allocationMap.set(`${sc}|${a.className}|${a.subjectName}`, {
+                        const rt = getAllocationRoutineType(a);
+                        const sc: RoutineScope = rt.startsWith('standalone') ? 'standalone' : 'main';
+                        allocationMap.set(`${rt}|${a.className}|${normalizeSubjectName(a.subjectName)}`, {
                             className: a.className,
                             subjectName: a.subjectName,
-                            scope: sc
+                            scope: sc,
+                            routineType: rt,
                         });
                     });
-                } else {
-                    // Initial seed from Routine (Sync) only when no DB record exists yet
+                } else if (data.length === 0) {
+                    // Initial seed ONLY for main_day when no DB allocation records exist at all yet
                     Object.keys(scanned).forEach(shortName => {
                         if (staff.nameBn.includes(shortName) || shortName.includes(staff.nameBn)) {
                             scanned[shortName].forEach(item => {
                                 const [cls, sub] = item.split('|');
-                                allocationMap.set(`main|${cls}|${sub}`, { className: cls, subjectName: sub, scope: 'main' });
+                                allocationMap.set(`main_day|${cls}|${normalizeSubjectName(sub)}`, {
+                                    className: cls,
+                                    subjectName: sub,
+                                    scope: 'main',
+                                    routineType: 'main_day'
+                                });
                             });
                         }
                     });
                 }
 
-                const finalAllocations: SubjectAllocation[] = Array.from(allocationMap.values());
-
                 merged.push({
                     teacherName: staff.nameBn,
                     academicYear,
-                    allocations: finalAllocations
+                    allocations: Array.from(allocationMap.values())
                 });
             });
 
@@ -853,38 +1005,45 @@ const TeacherAllocationTab = ({ staffList, routineData, academicYear, onAllocati
 
     useEffect(() => { fetchAllocations(); }, [fetchAllocations]);
 
-    // Subjects already allocated to OTHER teachers in the currently selected class & scope
+    // Subjects already allocated to OTHER teachers in the selected class & routineType
     const allocatedToOtherTeachersInClass = useMemo(() => {
         const set = new Set<string>();
         allocations.forEach(rec => {
             if (rec.teacherName === selectedTeacher) return;
             rec.allocations.forEach(a => {
-                if (a.className === selectedClass && (a.scope || 'main') === allocationScope) {
-                    set.add(a.subjectName);
+                if (a.className === selectedClass && getAllocationRoutineType(a) === allocationRoutineType) {
+                    set.add(normalizeSubjectName(a.subjectName));
                 }
             });
         });
         return set;
-    }, [allocations, selectedClass, allocationScope, selectedTeacher]);
+    }, [allocations, selectedClass, allocationRoutineType, selectedTeacher]);
 
-    const currentTeacherSubjectsInClass = useMemo(() => {
-        const record = allocations.find(r => r.teacherName === selectedTeacher);
+    const getTeacherSubjectsForClassAndType = useCallback((teacherName: string, cls: string, rt: RoutineTypeKey) => {
+        const record = allocations.find(r => r.teacherName === teacherName);
         if (!record) return [];
         return record.allocations
-            .filter(a => a.className === selectedClass && (a.scope || 'main') === allocationScope)
+            .filter(a => a.className === cls && getAllocationRoutineType(a) === rt)
             .map(a => a.subjectName);
-    }, [allocations, selectedTeacher, selectedClass, allocationScope]);
+    }, [allocations]);
+
+    const currentTeacherSubjectsInClass = useMemo(() => {
+        return getTeacherSubjectsForClassAndType(selectedTeacher, selectedClass, allocationRoutineType);
+    }, [getTeacherSubjectsForClassAndType, selectedTeacher, selectedClass, allocationRoutineType]);
 
     const availableSubjectsForClass = useMemo(() => {
-        return getSubjects(selectedClass).filter(s => !allocatedToOtherTeachersInClass.has(s.name));
+        return getSubjects(selectedClass).filter(s => !allocatedToOtherTeachersInClass.has(normalizeSubjectName(s.name)));
     }, [selectedClass, allocatedToOtherTeachersInClass]);
 
-    const openSubjectPopup = () => {
-        if (!selectedTeacher) {
+    const openSubjectPopup = (teacherOverride?: string) => {
+        const targetTeacher = teacherOverride || selectedTeacher;
+        if (!targetTeacher) {
             toast({ variant: 'destructive', title: 'প্রথমে শিক্ষক নির্বাচন করুন' });
             return;
         }
-        setCheckedSubjects(currentTeacherSubjectsInClass);
+        if (teacherOverride) setSelectedTeacher(teacherOverride);
+        const existingSubs = getTeacherSubjectsForClassAndType(targetTeacher, selectedClass, allocationRoutineType);
+        setCheckedSubjects(existingSubs);
         setSubjectPopupOpen(true);
     };
 
@@ -892,14 +1051,15 @@ const TeacherAllocationTab = ({ staffList, routineData, academicYear, onAllocati
         if (!db || !selectedTeacher || !selectedClass) return;
         const record = allocations.find(r => r.teacherName === selectedTeacher);
         const preservedAllocations = (record?.allocations || []).filter(
-            a => !(a.className === selectedClass && (a.scope || 'main') === allocationScope)
+            a => !(a.className === selectedClass && getAllocationRoutineType(a) === allocationRoutineType)
         );
-        const newForClassAndScope: SubjectAllocation[] = checkedSubjects.map(sub => ({
+        const newForClassAndType: SubjectAllocation[] = checkedSubjects.map(sub => ({
             className: selectedClass,
             subjectName: sub,
-            scope: allocationScope
+            scope: allocationScope,
+            routineType: allocationRoutineType
         }));
-        const nextAllocations = [...preservedAllocations, ...newForClassAndScope];
+        const nextAllocations = [...preservedAllocations, ...newForClassAndType];
 
         setIsSaving(true);
         try {
@@ -908,7 +1068,10 @@ const TeacherAllocationTab = ({ staffList, routineData, academicYear, onAllocati
                 academicYear,
                 allocations: nextAllocations
             });
-            toast({ title: `${getTeacherDisplayName(selectedTeacher)}-এর ${toBengaliNumber(checkedSubjects.length)}টি বিষয় সেট করা হয়েছে` });
+            toast({
+                title: `${getTeacherDisplayName(selectedTeacher)}-এর ${toBengaliNumber(checkedSubjects.length)}টি বিষয় সেট করা হয়েছে`,
+                description: ROUTINE_TYPE_LABELS[allocationRoutineType]
+            });
             setSubjectPopupOpen(false);
             fetchAllocations();
             onAllocationUpdated?.();
@@ -916,14 +1079,14 @@ const TeacherAllocationTab = ({ staffList, routineData, academicYear, onAllocati
         setIsSaving(false);
     };
 
-    const handleRemoveAllocation = async (teacherName: string, className: string, subjectName: string, scope: 'main' | 'standalone') => {
+    const handleRemoveAllocation = async (teacherName: string, className: string, subjectName: string, rt: RoutineTypeKey) => {
         if (!db || !hasPermission('manage:routines')) return;
         
         const record = allocations.find(r => r.teacherName === teacherName);
         if (!record) return;
 
         const nextAllocations = record.allocations.filter(
-            a => !(a.className === className && a.subjectName === subjectName && (a.scope || 'main') === scope)
+            a => !(a.className === className && normalizeSubjectName(a.subjectName) === normalizeSubjectName(subjectName) && getAllocationRoutineType(a) === rt)
         );
         
         setIsSaving(true);
@@ -944,32 +1107,61 @@ const TeacherAllocationTab = ({ staffList, routineData, academicYear, onAllocati
         <div className="space-y-8 animate-in fade-in duration-500">
             <Card className="border-2 shadow-lg rounded-3xl overflow-hidden">
                 <CardHeader className="bg-primary/5 border-b-2 border-primary/10">
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
                         <div>
-                            <CardTitle className="text-xl font-black flex items-center gap-2"><Briefcase className="h-5 w-5 text-primary" /> নতুন বিষয় বণ্টন</CardTitle>
-                            <CardDescription className="font-bold">মেইন বা স্বতন্ত্র রুটিনের জন্য শিক্ষক, শ্রেণি ও পপআপ থেকে একাধিক বিষয় টিক দিয়ে সেট করুন</CardDescription>
+                            <div className="flex flex-wrap items-center gap-2">
+                                <CardTitle className="text-xl font-black flex items-center gap-2"><Briefcase className="h-5 w-5 text-primary" /> নতুন বিষয় বণ্টন</CardTitle>
+                                <Badge className="bg-indigo-600 text-white font-black text-[11px] px-2.5 py-0.5">
+                                    {ROUTINE_TYPE_LABELS[allocationRoutineType]}
+                                </Badge>
+                            </div>
+                            <CardDescription className="font-bold mt-0.5">প্রতিটি রুটিনের ধরন ও পদ্ধতির জন্য আলাদা আলাদাভাবে শিক্ষক ও বিষয় বণ্টন সেট করুন</CardDescription>
                         </div>
-                        <div className="flex items-center gap-1.5 bg-white p-1 rounded-xl border border-slate-200 shadow-xs">
-                            <button
-                                type="button"
-                                onClick={() => setAllocationScope('main')}
-                                className={cn(
-                                    "px-3 py-1.5 rounded-lg text-xs font-black transition-all cursor-pointer",
-                                    allocationScope === 'main' ? "bg-indigo-600 text-white shadow-xs" : "text-slate-600 hover:bg-slate-100"
-                                )}
-                            >
-                                🔗 মেইন রুটিন
-                            </button>
-                            <button
-                                type="button"
-                                onClick={() => setAllocationScope('standalone')}
-                                className={cn(
-                                    "px-3 py-1.5 rounded-lg text-xs font-black transition-all cursor-pointer",
-                                    allocationScope === 'standalone' ? "bg-emerald-600 text-white shadow-xs" : "text-slate-600 hover:bg-slate-100"
-                                )}
-                            >
-                                📌 স্বতন্ত্র রুটিন
-                            </button>
+                        <div className="flex flex-wrap items-center gap-2">
+                            <div className="flex items-center gap-1 bg-white p-1 rounded-xl border border-slate-200 shadow-xs">
+                                <button
+                                    type="button"
+                                    onClick={() => setAllocationScope('main')}
+                                    className={cn(
+                                        "px-3 py-1.5 rounded-lg text-xs font-black transition-all cursor-pointer",
+                                        allocationScope === 'main' ? "bg-indigo-600 text-white shadow-xs" : "text-slate-600 hover:bg-slate-100"
+                                    )}
+                                >
+                                    🔗 মেইন রুটিন
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setAllocationScope('standalone')}
+                                    className={cn(
+                                        "px-3 py-1.5 rounded-lg text-xs font-black transition-all cursor-pointer",
+                                        allocationScope === 'standalone' ? "bg-purple-600 text-white shadow-xs" : "text-slate-600 hover:bg-slate-100"
+                                    )}
+                                >
+                                    📌 স্বতন্ত্র রুটিন
+                                </button>
+                            </div>
+                            <div className="flex items-center gap-1 bg-white p-1 rounded-xl border border-slate-200 shadow-xs">
+                                <button
+                                    type="button"
+                                    onClick={() => setAllocationFormat('day')}
+                                    className={cn(
+                                        "px-3 py-1.5 rounded-lg text-xs font-black transition-all cursor-pointer",
+                                        allocationFormat === 'day' ? "bg-slate-800 text-white shadow-xs" : "text-slate-600 hover:bg-slate-100"
+                                    )}
+                                >
+                                    📅 বার হিসেবে
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setAllocationFormat('date')}
+                                    className={cn(
+                                        "px-3 py-1.5 rounded-lg text-xs font-black transition-all cursor-pointer",
+                                        allocationFormat === 'date' ? "bg-emerald-600 text-white shadow-xs" : "text-slate-600 hover:bg-slate-100"
+                                    )}
+                                >
+                                    📆 তারিখ হিসেবে
+                                </button>
+                            </div>
                         </div>
                     </div>
                 </CardHeader>
@@ -997,7 +1189,7 @@ const TeacherAllocationTab = ({ staffList, routineData, academicYear, onAllocati
                             <Label className="font-bold">বিষয়সমূহ (একবারে একাধিক)</Label>
                             <Button
                                 type="button"
-                                onClick={openSubjectPopup}
+                                onClick={() => openSubjectPopup()}
                                 disabled={isSaving || !selectedTeacher}
                                 className="w-full font-black h-10 shadow-md bg-indigo-600 hover:bg-indigo-700 text-white"
                             >
@@ -1016,7 +1208,7 @@ const TeacherAllocationTab = ({ staffList, routineData, academicYear, onAllocati
                     <DialogHeader>
                         <DialogTitle className="text-lg font-black flex items-center gap-2 text-indigo-900">
                             <Briefcase className="h-5 w-5 text-indigo-600" />
-                            বিষয় নির্বাচন করুন ({allocationScope === 'standalone' ? 'স্বতন্ত্র রুটিন' : 'মেইন রুটিন'})
+                            বিষয় নির্বাচন করুন ({ROUTINE_TYPE_LABELS[allocationRoutineType]})
                         </DialogTitle>
                         <DialogDescription className="font-bold text-xs text-slate-600">
                             শিক্ষক: <span className="text-indigo-800 font-black">{getTeacherDisplayName(selectedTeacher)}</span> • শ্রেণি: <span className="text-indigo-800 font-black">{classNamesMap[selectedClass]} শ্রেণি</span>
@@ -1054,7 +1246,7 @@ const TeacherAllocationTab = ({ staffList, routineData, academicYear, onAllocati
                         ) : (
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-72 overflow-y-auto pr-1">
                                 {availableSubjectsForClass.map((s, idx) => {
-                                    const isChecked = checkedSubjects.includes(s.name);
+                                    const isChecked = checkedSubjects.some(c => normalizeSubjectName(c) === normalizeSubjectName(s.name));
                                     return (
                                         <label
                                             key={`${s.name}-${idx}`}
@@ -1069,9 +1261,10 @@ const TeacherAllocationTab = ({ staffList, routineData, academicYear, onAllocati
                                                 type="checkbox"
                                                 checked={isChecked}
                                                 onChange={() => {
+                                                    const normName = normalizeSubjectName(s.name);
                                                     setCheckedSubjects(prev =>
-                                                        prev.includes(s.name)
-                                                            ? prev.filter(item => item !== s.name)
+                                                        prev.some(item => normalizeSubjectName(item) === normName)
+                                                            ? prev.filter(item => normalizeSubjectName(item) !== normName)
                                                             : [...prev, s.name]
                                                     );
                                                 }}
@@ -1102,7 +1295,34 @@ const TeacherAllocationTab = ({ staffList, routineData, academicYear, onAllocati
                 </DialogContent>
             </Dialog>
 
-            <div className="w-full">
+            <div className="w-full space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+                    <span className="text-xs font-black text-slate-700">
+                        দেখানো হচ্ছে: <span className="text-indigo-700">{showAllClassesInTable ? 'সকল শ্রেণি' : `${classNamesMap[selectedClass]} শ্রেণি`}</span> • {ROUTINE_TYPE_LABELS[allocationRoutineType]}
+                    </span>
+                    <div className="flex items-center gap-1 bg-white p-1 rounded-xl border border-slate-200 shadow-2xs">
+                        <button
+                            type="button"
+                            onClick={() => setShowAllClassesInTable(false)}
+                            className={cn(
+                                "px-2.5 py-1 rounded-lg text-xs font-black transition-all cursor-pointer",
+                                !showAllClassesInTable ? "bg-indigo-600 text-white" : "text-slate-600 hover:bg-slate-100"
+                            )}
+                        >
+                            শুধু {classNamesMap[selectedClass]} শ্রেণি
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => setShowAllClassesInTable(true)}
+                            className={cn(
+                                "px-2.5 py-1 rounded-lg text-xs font-black transition-all cursor-pointer",
+                                showAllClassesInTable ? "bg-slate-800 text-white" : "text-slate-600 hover:bg-slate-100"
+                            )}
+                        >
+                            সকল শ্রেণি
+                        </button>
+                    </div>
+                </div>
                 {isLoading ? (
                     <div className="text-center py-20 italic">তথ্য লোড হচ্ছে...</div>
                 ) : (
@@ -1112,14 +1332,19 @@ const TeacherAllocationTab = ({ staffList, routineData, academicYear, onAllocati
                                 <tr className="bg-indigo-600 text-white border-b-2 border-black text-sm">
                                     <th className="p-3.5 border-r-2 border-black text-center font-black w-16">ক্রমিক</th>
                                     <th className="p-3.5 border-r-2 border-black text-left font-black w-60">শিক্ষকের নাম</th>
-                                    <th className="p-3.5 border-r-2 border-black text-left font-black">বণ্টনকৃত বিষয়সমূহ</th>
+                                    <th className="p-3.5 border-r-2 border-black text-left font-black">
+                                        বণ্টনকৃত বিষয়সমূহ ({showAllClassesInTable ? 'সকল শ্রেণি' : `${classNamesMap[selectedClass]} শ্রেণি`} • {ROUTINE_TYPE_LABELS[allocationRoutineType]})
+                                    </th>
                                     <th className="p-3.5 border-r-2 border-black text-center font-black w-24">মোট বিষয়</th>
                                     <th className="p-3.5 text-center font-black w-28">অ্যাকশন</th>
                                 </tr>
                             </thead>
                             <TableBody>
                                 {allocations.map((record, rIdx) => {
-                                    const scopedAllocs = record.allocations.filter(a => (a.scope || 'main') === allocationScope);
+                                    const scopedAllocs = record.allocations.filter(a =>
+                                        getAllocationRoutineType(a) === allocationRoutineType &&
+                                        (showAllClassesInTable || a.className === selectedClass)
+                                    );
                                     return (
                                         <TableRow
                                             key={`${record.teacherName || 'teacher'}-${rIdx}`}
@@ -1142,15 +1367,19 @@ const TeacherAllocationTab = ({ staffList, routineData, academicYear, onAllocati
                                                         <span className="font-black text-sm text-slate-900 notranslate block" translate="no">
                                                             {getTeacherDisplayName(record.teacherName)}
                                                         </span>
-                                                        <Badge variant="outline" className={cn("text-[9px] py-0 px-1.5 font-bold", allocationScope === 'standalone' ? "bg-emerald-50 text-emerald-700 border-emerald-300" : "bg-indigo-50 text-indigo-700 border-indigo-200")}>
-                                                            {allocationScope === 'standalone' ? 'স্বতন্ত্র' : 'মেইন'}
+                                                        <Badge variant="outline" className={cn("text-[9px] py-0 px-1.5 font-bold", allocationScope === 'standalone' ? "bg-purple-50 text-purple-700 border-purple-300" : "bg-indigo-50 text-indigo-700 border-indigo-200")}>
+                                                            {ROUTINE_TYPE_LABELS[allocationRoutineType]}
                                                         </Badge>
                                                     </div>
                                                 </div>
                                             </TableCell>
                                             <TableCell className="p-3 border-r-2 border-slate-300 align-middle">
                                                 {scopedAllocs.length === 0 ? (
-                                                    <span className="text-xs text-muted-foreground italic font-medium">কোনো বিষয় বণ্টন করা হয়নি</span>
+                                                    <span className="text-xs text-muted-foreground italic font-medium">
+                                                        {showAllClassesInTable
+                                                            ? 'এই রুটিনের জন্য এখনো কোনো বিষয় বণ্টন করা হয়নি'
+                                                            : `${classNamesMap[selectedClass]} শ্রেণির এই রুটিনে এখনো কোনো বিষয় বণ্টন করা হয়নি`}
+                                                    </span>
                                                 ) : (
                                                     <div className="flex flex-wrap gap-1.5">
                                                         {scopedAllocs.map((a, idx) => (
@@ -1165,7 +1394,7 @@ const TeacherAllocationTab = ({ staffList, routineData, academicYear, onAllocati
                                                                 <button
                                                                     type="button"
                                                                     title="মুছে ফেলুন"
-                                                                    onClick={() => handleRemoveAllocation(record.teacherName, a.className, a.subjectName, allocationScope)}
+                                                                    onClick={() => handleRemoveAllocation(record.teacherName, a.className, a.subjectName, allocationRoutineType)}
                                                                     className="text-slate-400 hover:text-rose-600 transition-colors cursor-pointer"
                                                                 >
                                                                     <Trash2 className="h-3 w-3" />
@@ -1190,10 +1419,7 @@ const TeacherAllocationTab = ({ staffList, routineData, academicYear, onAllocati
                                                 <Button
                                                     size="sm"
                                                     variant="outline"
-                                                    onClick={() => {
-                                                        setSelectedTeacher(record.teacherName);
-                                                        openSubjectPopup();
-                                                    }}
+                                                    onClick={() => openSubjectPopup(record.teacherName)}
                                                     className="h-8 px-2.5 text-xs font-bold border-indigo-300 hover:bg-indigo-50 text-indigo-800"
                                                 >
                                                     <CheckCircle2 className="h-3.5 w-3.5 mr-1 text-indigo-600" /> বিষয় বণ্টন
@@ -1408,7 +1634,8 @@ const CombinedRoutineTable = ({
     routineDays,
     onAddDay,
     onDeleteDay,
-    subjectLimitsMap
+    subjectLimitsMap,
+    allowDefaultTeacherFallback = true
 }: { 
     routineData: Record<string, Record<string, string[]>>, 
     conflicts: any, 
@@ -1425,7 +1652,8 @@ const CombinedRoutineTable = ({
     routineDays?: string[],
     onAddDay?: () => void,
     onDeleteDay?: (day: string) => void,
-    subjectLimitsMap?: Record<string, Record<string, SubjectClassLimit>>
+    subjectLimitsMap?: Record<string, Record<string, SubjectClassLimit>>,
+    allowDefaultTeacherFallback?: boolean
 }) => {
     const isEn = typeof document !== 'undefined' && document.cookie.includes('googtrans=/bn/en');
     const days = routineDays && routineDays.length > 0 ? routineDays : ["রবিবার", "সোমবার", "মঙ্গলবার", "বুধবার", "বৃহস্পতিবার"];
@@ -1452,7 +1680,10 @@ const CombinedRoutineTable = ({
         if (!tableEl || !topScrollInnerRef.current) return;
         const syncWidth = () => {
             if (topScrollInnerRef.current && tableEl) {
-                topScrollInnerRef.current.style.width = tableEl.scrollWidth + 'px';
+                const nextW = tableEl.scrollWidth + 'px';
+                if (topScrollInnerRef.current.style.width !== nextW) {
+                    topScrollInnerRef.current.style.width = nextW;
+                }
             }
         };
         syncWidth();
@@ -1658,6 +1889,7 @@ const CombinedRoutineTable = ({
                                            columns={columns}
                                            allocationsList={allocationsList}
                                            subjectLimitsMap={subjectLimitsMap}
+                                           allowDefaultTeacherFallback={allowDefaultTeacherFallback}
                                        />
                                    );
                                })}
@@ -1702,7 +1934,8 @@ const DateRoutineTable = ({
     onAddColumn,
     onDeleteColumn,
     onEditColumn,
-    subjectLimitsMap
+    subjectLimitsMap,
+    allowDefaultTeacherFallback = true
 }: {
     rows: DateRoutineRow[];
     selectedClass?: string;
@@ -1720,6 +1953,7 @@ const DateRoutineTable = ({
     onDeleteColumn?: (col: RoutineColumnConfig, index: number) => void;
     onEditColumn?: (col: RoutineColumnConfig, index: number) => void;
     subjectLimitsMap?: Record<string, Record<string, SubjectClassLimit>>;
+    allowDefaultTeacherFallback?: boolean;
 }) => {
     const isEn = typeof document !== 'undefined' && document.cookie.includes('googtrans=/bn/en');
     const allClasses = ['6', '7', '8', '9', '10'];
@@ -1791,20 +2025,42 @@ const DateRoutineTable = ({
                 });
             }
 
-            // 2. Per-class consecutive, break clash, and subject repetition
+            // 2. Per-class consecutive, break clash, subject repetition, and teacher-subject mismatch
             classes.forEach(c => {
                 const periods = row.classes?.[c] || [];
                 const subjCount = new Map<string, string[]>();
+                const classAllocs = allocationsList.filter(a => a.className === c);
                 for (let p = 0; p < periods.length; p++) {
                     const cell = periods[p];
                     if (!cell) continue;
                     const key = `${c}-${row.id}-${p}`;
                     const { subject, teacher } = parseSubjectTeacher(cell);
                     if (subject) {
-                        const norm = subjectNameNormalization[subject] || subject;
-                        const list = subjCount.get(norm) || [];
-                        list.push(key);
-                        subjCount.set(norm, list);
+                        subject.split('/').map(s => s.trim()).filter(Boolean).forEach(part => {
+                            const norm = normalizeSubjectName(part);
+                            const list = subjCount.get(norm) || [];
+                            list.push(key);
+                            subjCount.set(norm, list);
+                        });
+                    }
+                    if (subject && teacher) {
+                        const teachersInCell = teacher.split('/').map(t => t.trim()).filter(Boolean);
+                        if (classAllocs.length > 0) {
+                            teachersInCell.forEach(t => {
+                                const isAllocated = classAllocs.some(a =>
+                                    (a.teacherName === t || a.teacherName.includes(t) || t.includes(a.teacherName)) &&
+                                    subjectsMatchForClass(a.subjectName, subject, c)
+                                );
+                                if (!isAllocated) teacherSubjectMismatchClashes.add(key);
+                            });
+                        } else if (allowDefaultTeacherFallback) {
+                            const subjNorms = subject.split('/').map(s => normalizeSubjectName(s)).filter(Boolean);
+                            teachersInCell.forEach(t => {
+                                if (!teacherAllocations[t]) return;
+                                const isAllocated = subjNorms.some(sn => teacherAllocations[t][sn]?.includes(c));
+                                if (!isAllocated) teacherSubjectMismatchClashes.add(key);
+                            });
+                        }
                     }
                     if (teacher && p > 0 && periods[p - 1]) {
                         const prevT = parseSubjectTeacher(periods[p - 1]).teacher;
@@ -1830,7 +2086,7 @@ const DateRoutineTable = ({
         });
 
         return { teacherClashes, consecutiveClassClashes, breakClashes, subjectRepetitionClashes, teacherSubjectMismatchClashes };
-    }, [rows, columns, mainRoutineData, classes]);
+    }, [rows, columns, mainRoutineData, classes, allocationsList, allowDefaultTeacherFallback]);
 
     return (
         <div className="w-full space-y-3">
@@ -2022,6 +2278,7 @@ const DateRoutineTable = ({
                                                     columns={columns}
                                                     allocationsList={allocationsList}
                                                     subjectLimitsMap={subjectLimitsMap}
+                                                    allowDefaultTeacherFallback={allowDefaultTeacherFallback}
                                                 />
                                             );
                                         })}
@@ -2043,7 +2300,7 @@ const DateRoutineTable = ({
     );
 };
 
-const EditableCell = ({ 
+const EditableCell = React.memo(({ 
     content, 
     isEditMode, 
     onCellChange, 
@@ -2057,7 +2314,8 @@ const EditableCell = ({
     routineData,
     columns,
     allocationsList = [],
-    subjectLimitsMap
+    subjectLimitsMap,
+    allowDefaultTeacherFallback = true
 }: { 
     content: string, 
     isEditMode: boolean, 
@@ -2072,7 +2330,8 @@ const EditableCell = ({
     routineData?: Record<string, Record<string, string[]>>,
     columns?: RoutineColumnConfig[],
     allocationsList?: { className: string; subjectName: string; teacherName: string }[],
-    subjectLimitsMap?: Record<string, Record<string, SubjectClassLimit>>
+    subjectLimitsMap?: Record<string, Record<string, SubjectClassLimit>>,
+    allowDefaultTeacherFallback?: boolean
 }) => {
     const isEn = typeof document !== 'undefined' && document.cookie.includes('googtrans=/bn/en');
     
@@ -2121,20 +2380,20 @@ const EditableCell = ({
         }
     }, [isPopoverOpen, content]);
 
-    // 1. Build list of allocated subject-teacher pairs for this class
+    // 1. Build list of allocated subject-teacher pairs for this class ONLY when popover is opened
     const optionsForClass = useMemo(() => {
-        if (!cls) return [];
+        if (!isEditMode || !isPopoverOpen || !cls) return [];
         const list: { subject: string; teacher: string; searchExtra?: string }[] = [];
         const seen = new Set<string>();
         const allocatedByNormSub = new Map<string, string>();
         const rawAllocations: { subject: string; teacher: string }[] = [];
 
-        // From allocationsList
+        // From allocationsList (scoped to active routineType)
         if (allocationsList && allocationsList.length > 0) {
             allocationsList
                 .filter(a => a.className === cls)
                 .forEach(a => {
-                    const norm = subjectNameNormalization[a.subjectName] || a.subjectName;
+                    const norm = normalizeSubjectName(a.subjectName);
                     if (!allocatedByNormSub.has(norm)) {
                         allocatedByNormSub.set(norm, a.teacherName);
                         rawAllocations.push({ subject: a.subjectName, teacher: a.teacherName });
@@ -2142,12 +2401,12 @@ const EditableCell = ({
                 });
         }
 
-        // Only fall back to default teacherAllocations if DB allocationsList is empty
-        if (!allocationsList || allocationsList.length === 0) {
+        // Only fall back to default hardcoded teacherAllocations when allowed (main_day with zero DB allocations)
+        if ((!allocationsList || allocationsList.length === 0) && allowDefaultTeacherFallback) {
             Object.entries(teacherAllocations).forEach(([tName, subMap]) => {
                 Object.entries(subMap).forEach(([subject, classList]) => {
                     if (classList.includes(cls)) {
-                        const norm = subjectNameNormalization[subject] || subject;
+                        const norm = normalizeSubjectName(subject);
                         if (!allocatedByNormSub.has(norm)) {
                             allocatedByNormSub.set(norm, tName);
                             rawAllocations.push({ subject, teacher: tName });
@@ -2160,23 +2419,23 @@ const EditableCell = ({
         const isNineOrTen = cls === '9' || cls === '10';
         const findCombinedPair = (subName: string) => {
             if (!isNineOrTen) return null;
-            const norm = subjectNameNormalization[subName] || subName;
+            const norm = normalizeSubjectName(subName);
             return CLASS_9_10_COMBINED_PAIRS.find(p =>
-                (subjectNameNormalization[p.subjects[0]] || p.subjects[0]) === norm ||
-                (subjectNameNormalization[p.subjects[1]] || p.subjects[1]) === norm
+                normalizeSubjectName(p.subjects[0]) === norm ||
+                normalizeSubjectName(p.subjects[1]) === norm
             ) || null;
         };
 
         rawAllocations.forEach(({ subject, teacher }) => {
             const pair = findCombinedPair(subject);
             if (pair) {
-                const norm1 = subjectNameNormalization[pair.subjects[0]] || pair.subjects[0];
-                const norm2 = subjectNameNormalization[pair.subjects[1]] || pair.subjects[1];
+                const norm1 = normalizeSubjectName(pair.subjects[0]);
+                const norm2 = normalizeSubjectName(pair.subjects[1]);
                 const t1 = allocatedByNormSub.get(norm1) || '';
                 const t2 = allocatedByNormSub.get(norm2) || '';
                 const combinedSub = `${pair.shortNames[0]}/${pair.shortNames[1]}`;
                 const combinedTeacher = t1 && t2 ? (t1 === t2 ? t1 : `${t1}/${t2}`) : (t1 || t2);
-                const key = `${combinedSub}|${combinedTeacher}`;
+                const key = `${normalizeSubjectName(combinedSub)}|${combinedTeacher}`;
                 if (!seen.has(key)) {
                     seen.add(key);
                     list.push({
@@ -2186,7 +2445,7 @@ const EditableCell = ({
                     });
                 }
             } else {
-                const key = `${subject}|${teacher}`;
+                const key = `${normalizeSubjectName(subject)}|${teacher}`;
                 if (!seen.has(key)) {
                     seen.add(key);
                     list.push({ subject, teacher });
@@ -2200,9 +2459,9 @@ const EditableCell = ({
                 pList.forEach(cell => {
                     const { subject: s, teacher: t } = parseSubjectTeacher(cell);
                     if (s && t) {
-                        const norm = subjectNameNormalization[s] || s;
+                        const norm = normalizeSubjectName(s);
                         if (allocatedByNormSub.has(norm)) return;
-                        const key = `${s}|${t}`;
+                        const key = `${norm}|${t}`;
                         if (!seen.has(key)) {
                             seen.add(key);
                             list.push({ subject: s, teacher: t });
@@ -2215,12 +2474,12 @@ const EditableCell = ({
         // Add class subjects from getSubjects(cls) if not present
         const classSubjects = getSubjects(cls);
         classSubjects.forEach(s => {
-            const norm = subjectNameNormalization[s.name] || s.name;
+            const norm = normalizeSubjectName(s.name);
             if (allocatedByNormSub.has(norm)) return;
             const pair = findCombinedPair(s.name);
             if (pair) {
                 const combinedSub = `${pair.shortNames[0]}/${pair.shortNames[1]}`;
-                const hasPair = list.some(item => item.subject === combinedSub);
+                const hasPair = list.some(item => subjectsMatchForClass(item.subject, combinedSub, cls));
                 if (!hasPair) {
                     list.push({
                         subject: combinedSub,
@@ -2230,19 +2489,28 @@ const EditableCell = ({
                 }
                 return;
             }
-            const hasSub = list.some(item => item.subject === s.name || subjectNameNormalization[item.subject] === s.name);
+            const hasSub = list.some(item => normalizeSubjectName(item.subject) === norm);
             if (!hasSub) {
                 list.push({ subject: s.name, teacher: '' });
             }
         });
 
         return list;
-    }, [cls, allocationsList, routineData]);
+    }, [isEditMode, isPopoverOpen, cls, allocationsList, routineData, allowDefaultTeacherFallback]);
 
-    // 2. Evaluate rules for each option
+    // 2. Evaluate rules for each option ONLY when popover is opened
     const evaluatedOptions = useMemo(() => {
-        if (!routineData || !cls || !day || periodIdx === undefined) {
-            return optionsForClass.map(o => ({ ...o, busyInClass: '', isConsecutive: false, isBreakClash: false, subjectRepetitionCount: 0, weeklySubjectCount: 0 }));
+        if (!isEditMode || !isPopoverOpen || !routineData || !cls || !day || periodIdx === undefined) {
+            return optionsForClass.map(o => ({
+                ...o,
+                busyInClass: '',
+                isConsecutive: false,
+                isBreakClash: false,
+                subjectRepetitionCount: 0,
+                weeklySubjectCount: 0,
+                subjectLimit: undefined as number | undefined,
+                isLimitReached: false
+            }));
         }
 
         const cols = columns || DEFAULT_ROUTINE_COLUMNS;
@@ -2317,43 +2585,23 @@ const EditableCell = ({
                 }
             }
 
-            // Subject repetition today
+            // Subject repetition today (canonical NFC + alias + Class 9-10 pair aware)
             const dayRoutine = routineData[cls]?.[day] || [];
             dayRoutine.forEach((cell, idx) => {
                 if (idx !== periodIdx && cell) {
                     const { subject: s } = parseSubjectTeacher(cell);
-                    if (s === opt.subject || (subjectNameNormalization[s] || s) === (subjectNameNormalization[opt.subject] || opt.subject)) {
+                    if (subjectsMatchForClass(s, opt.subject, cls)) {
                         subjectRepetitionCount++;
                     }
                 }
             });
 
             // Weekly subject count for this class
-            let weeklySubjectCount = 0;
-            const classRoutine = routineData[cls] || {};
-            Object.values(classRoutine).forEach((pList) => {
-                (pList || []).forEach((cell) => {
-                    if (cell) {
-                        const { subject: s } = parseSubjectTeacher(cell);
-                        if (s === opt.subject || (subjectNameNormalization[s] || s) === (subjectNameNormalization[opt.subject] || opt.subject)) {
-                            weeklySubjectCount++;
-                        }
-                    }
-                });
-            });
+            const weeklySubjectCount = countWeeklySubjectInRoutine(routineData, cls, opt.subject);
 
-            // Subject limit check for this class & subject
-            const normOptSubject = subjectNameNormalization[opt.subject] || opt.subject;
+            // Subject limit check for this class & subject (canonical NFC + alias + Class 9-10 pair aware)
             const classLimits = subjectLimitsMap?.[cls || ''] || {};
-            let limitObj = classLimits[normOptSubject] || classLimits[opt.subject];
-            if (!limitObj) {
-                for (const [k, v] of Object.entries(classLimits)) {
-                    if ((subjectNameNormalization[k] || k) === normOptSubject) {
-                        limitObj = v;
-                        break;
-                    }
-                }
-            }
+            const limitObj = findSubjectLimitForClass(classLimits, opt.subject, cls);
             const subjectLimit = limitObj && limitObj.daysCount !== undefined ? limitObj.daysCount : undefined;
             const isLimitReached = subjectLimit !== undefined && subjectLimit > 0 && weeklySubjectCount >= subjectLimit;
 
@@ -2368,9 +2616,10 @@ const EditableCell = ({
                 isLimitReached
             };
         });
-    }, [optionsForClass, routineData, cls, day, periodIdx, columns, subjectLimitsMap]);
+    }, [isEditMode, isPopoverOpen, optionsForClass, routineData, cls, day, periodIdx, columns, subjectLimitsMap]);
 
     const filteredOptions = useMemo(() => {
+        if (!isEditMode || !isPopoverOpen) return [];
         if (!searchQuery.trim()) return evaluatedOptions;
         const q = searchQuery.toLowerCase();
         return evaluatedOptions.filter(o => 
@@ -2378,31 +2627,37 @@ const EditableCell = ({
             o.teacher.toLowerCase().includes(q) ||
             (o.searchExtra && o.searchExtra.toLowerCase().includes(q))
         );
-    }, [evaluatedOptions, searchQuery]);
+    }, [isEditMode, isPopoverOpen, evaluatedOptions, searchQuery]);
+
+    const triggerButton = (
+        <button
+            type="button"
+            onClick={!isPopoverOpen ? () => setIsPopoverOpen(true) : undefined}
+            className={cn(
+                "w-full h-full min-h-[46px] p-1.5 flex flex-col items-center justify-center text-center cursor-pointer transition-all rounded hover:bg-amber-100/70 group/cell border-0 bg-transparent",
+                !content && "border border-dashed border-slate-300 bg-slate-50/70 hover:bg-slate-100",
+                isConflict && "bg-red-100/90 text-red-800 font-black ring-2 ring-red-400"
+            )}
+            title={content ? `${content} (ক্লিক করে ড্রপডাউন থেকে পরিবর্তন করুন)` : "ক্লিক করে ড্রপডাউন থেকে বিষয় ও শিক্ষক নির্বাচন করুন"}
+        >
+            {content ? (
+                <div className="flex flex-col items-center leading-tight">
+                    <span className="text-[11px] font-black text-slate-900">{content.split(' - ')[0]}</span>
+                    <span className="text-[10px] font-bold text-primary mt-0.5">{content.split(' - ')[1] || ''}</span>
+                </div>
+            ) : (
+                <span className="text-[10px] font-bold text-slate-400 group-hover/cell:text-primary flex items-center gap-0.5">
+                    <Plus className="w-3 h-3 text-emerald-600 stroke-[3]" /> নির্বাচন
+                </span>
+            )}
+        </button>
+    );
 
     const cellInner = isEditMode ? (
+        isPopoverOpen ? (
         <Popover open={isPopoverOpen} onOpenChange={setIsPopoverOpen}>
             <PopoverTrigger asChild>
-                <button
-                    type="button"
-                    className={cn(
-                        "w-full h-full min-h-[46px] p-1.5 flex flex-col items-center justify-center text-center cursor-pointer transition-all rounded hover:bg-amber-100/70 group/cell border-0 bg-transparent",
-                        !content && "border border-dashed border-slate-300 bg-slate-50/70 hover:bg-slate-100",
-                        isConflict && "bg-red-100/90 text-red-800 font-black ring-2 ring-red-400"
-                    )}
-                    title={content ? `${content} (ক্লিক করে ড্রপডাউন থেকে পরিবর্তন করুন)` : "ক্লিক করে ড্রপডাউন থেকে বিষয় ও শিক্ষক নির্বাচন করুন"}
-                >
-                    {content ? (
-                        <div className="flex flex-col items-center leading-tight">
-                            <span className="text-[11px] font-black text-slate-900">{content.split(' - ')[0]}</span>
-                            <span className="text-[10px] font-bold text-primary mt-0.5">{content.split(' - ')[1] || ''}</span>
-                        </div>
-                    ) : (
-                        <span className="text-[10px] font-bold text-slate-400 group-hover/cell:text-primary flex items-center gap-0.5">
-                            <Plus className="w-3 h-3 text-emerald-600 stroke-[3]" /> নির্বাচন
-                        </span>
-                    )}
-                </button>
+                {triggerButton}
             </PopoverTrigger>
             <PopoverContent 
                 className="w-80 p-0 font-kalpurush shadow-2xl rounded-2xl border-2 border-primary/20 z-[200] bg-white" 
@@ -2446,14 +2701,16 @@ const EditableCell = ({
                     ) : (
                         filteredOptions.map((opt, idx) => {
                             const isBusy = !!opt.busyInClass;
+                            const currentSub = parseSubjectTeacher(content).subject;
+                            const isSameSubjectInCell = Boolean(currentSub && subjectsMatchForClass(currentSub, opt.subject, cls));
                             const isSelected = content === `${opt.subject} - ${opt.teacher}` || content === opt.subject;
                             return (
                                 <button
                                     key={idx}
                                     type="button"
-                                    disabled={opt.isLimitReached && !isSelected}
+                                    disabled={opt.isLimitReached && !isSameSubjectInCell}
                                     onClick={() => {
-                                        if (opt.isLimitReached && !isSelected) {
+                                        if (opt.isLimitReached && !isSameSubjectInCell) {
                                             alert(`‘${opt.subject}’ বিষয়ের সাপ্তাহিক নির্ধারিত সীমা (${toBengaliNumber(opt.subjectLimit)}টি) ইতিমধ্যে পূর্ণ হয়ে গেছে। আর নতুন ক্লাস দেওয়া যাবে না।`);
                                             return;
                                         }
@@ -2537,100 +2794,49 @@ const EditableCell = ({
                 </div>
 
                 <div className="p-2.5 bg-slate-50 border-t flex items-center gap-1.5">
-                    <Input 
-                        value={customText}
-                        onChange={(e) => setCustomText(e.target.value)}
-                        onKeyDown={(e) => {
-                            if (e.key === 'Enter' && customText.trim()) {
-                                e.preventDefault();
-                                const { subject: customSub } = parseSubjectTeacher(customText.trim());
-                                if (customSub && cls && subjectLimitsMap) {
-                                    const norm = subjectNameNormalization[customSub] || customSub;
-                                    const classLimits = subjectLimitsMap[cls] || {};
-                                    let lim = classLimits[norm] || classLimits[customSub];
-                                    if (!lim) {
-                                        for (const [k, v] of Object.entries(classLimits)) {
-                                            if ((subjectNameNormalization[k] || k) === norm) {
-                                                lim = v;
-                                                break;
-                                            }
-                                        }
-                                    }
-                                    if (lim && lim.daysCount > 0) {
-                                        let count = 0;
-                                        const classRoutine = routineData?.[cls] || {};
-                                        Object.values(classRoutine).forEach((pList) => {
-                                            (pList || []).forEach((c) => {
-                                                if (c) {
-                                                    const { subject: s } = parseSubjectTeacher(c);
-                                                    if (s === customSub || (subjectNameNormalization[s] || s) === norm) {
-                                                        count++;
-                                                    }
-                                                }
-                                            });
-                                        });
-                                        if (count >= lim.daysCount && content !== customText.trim()) {
-                                            alert(`‘${customSub}’ বিষয়ের সাপ্তাহিক নির্ধারিত সীমা (${toBengaliNumber(lim.daysCount)}টি) ইতিমধ্যে পূর্ণ হয়ে গেছে। আর নতুন ক্লাস দেওয়া যাবে না।`);
-                                            return;
-                                        }
-                                    }
-                                }
-                                onCellChange(customText.trim());
-                                setIsPopoverOpen(false);
+                    {(() => {
+                        const submitCustomCell = () => {
+                            const trimmed = customText.trim();
+                            if (!trimmed) return;
+                            const { subject: customSub } = parseSubjectTeacher(trimmed);
+                            const exceededLimit = checkSubjectLimitViolation(subjectLimitsMap, routineData, cls, customSub, content);
+                            if (exceededLimit !== null && content !== trimmed) {
+                                alert(`‘${customSub}’ বিষয়ের সাপ্তাহিক নির্ধারিত সীমা (${toBengaliNumber(exceededLimit)}টি) ইতিমধ্যে পূর্ণ হয়ে গেছে। আর নতুন ক্লাস দেওয়া যাবে না।`);
+                                return;
                             }
-                        }}
-                        placeholder="কাস্টম: বিষয় - শিক্ষক"
-                        className="h-8 text-xs font-bold bg-white"
-                    />
-                    <Button
-                        type="button"
-                        size="sm"
-                        onClick={() => {
-                            if (customText.trim()) {
-                                const { subject: customSub } = parseSubjectTeacher(customText.trim());
-                                if (customSub && cls && subjectLimitsMap) {
-                                    const norm = subjectNameNormalization[customSub] || customSub;
-                                    const classLimits = subjectLimitsMap[cls] || {};
-                                    let lim = classLimits[norm] || classLimits[customSub];
-                                    if (!lim) {
-                                        for (const [k, v] of Object.entries(classLimits)) {
-                                            if ((subjectNameNormalization[k] || k) === norm) {
-                                                lim = v;
-                                                break;
-                                            }
+                            onCellChange(trimmed);
+                            setIsPopoverOpen(false);
+                        };
+                        return (
+                            <>
+                                <Input 
+                                    value={customText}
+                                    onChange={(e) => setCustomText(e.target.value)}
+                                    onKeyDown={(e) => {
+                                        if (e.key === 'Enter' && customText.trim()) {
+                                            e.preventDefault();
+                                            submitCustomCell();
                                         }
-                                    }
-                                    if (lim && lim.daysCount > 0) {
-                                        let count = 0;
-                                        const classRoutine = routineData?.[cls] || {};
-                                        Object.values(classRoutine).forEach((pList) => {
-                                            (pList || []).forEach((c) => {
-                                                if (c) {
-                                                    const { subject: s } = parseSubjectTeacher(c);
-                                                    if (s === customSub || (subjectNameNormalization[s] || s) === norm) {
-                                                        count++;
-                                                    }
-                                                }
-                                            });
-                                        });
-                                        if (count >= lim.daysCount && content !== customText.trim()) {
-                                            alert(`‘${customSub}’ বিষয়ের সাপ্তাহিক নির্ধারিত সীমা (${toBengaliNumber(lim.daysCount)}টি) ইতিমধ্যে পূর্ণ হয়ে গেছে। আর নতুন ক্লাস দেওয়া যাবে না।`);
-                                            return;
-                                        }
-                                    }
-                                }
-                                onCellChange(customText.trim());
-                                setIsPopoverOpen(false);
-                            }
-                        }}
-                        disabled={!customText.trim()}
-                        className="h-8 px-2.5 text-xs font-bold shrink-0"
-                    >
-                        সেট
-                    </Button>
+                                    }}
+                                    placeholder="কাস্টম: বিষয় - শিক্ষক"
+                                    className="h-8 text-xs font-bold bg-white"
+                                />
+                                <Button
+                                    type="button"
+                                    size="sm"
+                                    onClick={submitCustomCell}
+                                    disabled={!customText.trim()}
+                                    className="h-8 px-2.5 text-xs font-bold shrink-0"
+                                >
+                                    সেট
+                                </Button>
+                            </>
+                        );
+                    })()}
                 </div>
             </PopoverContent>
         </Popover>
+        ) : triggerButton
     ) : (
         <div className="p-2 print:p-0.5 text-[11px] print:text-[8px] text-center leading-tight break-words font-medium">
             {displayContent || <>&nbsp;</>}
@@ -2650,24 +2856,22 @@ const EditableCell = ({
     
     return (
         <TableCell className="border-r p-0 h-auto align-middle border-green-600">
-             <TooltipProvider>
-                <Tooltip>
-                    <TooltipTrigger asChild>
-                         <div
-                            className={cn("w-full h-full transition-all", isConflict ? "bg-red-200/80" : "bg-transparent")}
-                            style={!isEditMode && !isConflict && color ? { backgroundColor: color } : {}}
-                        >
-                            {cellInner}
-                        </div>
-                    </TooltipTrigger>
-                    <TooltipContent className="bg-red-600 text-white border-none shadow-xl">
-                        <p className="font-black text-xs">{tooltipContent}</p>
-                    </TooltipContent>
-                </Tooltip>
-            </TooltipProvider>
+            <Tooltip>
+                <TooltipTrigger asChild>
+                     <div
+                        className={cn("w-full h-full transition-all", isConflict ? "bg-red-200/80" : "bg-transparent")}
+                        style={!isEditMode && !isConflict && color ? { backgroundColor: color } : {}}
+                    >
+                        {cellInner}
+                    </div>
+                </TooltipTrigger>
+                <TooltipContent className="bg-red-600 text-white border-none shadow-xl">
+                    <p className="font-black text-xs">{tooltipContent}</p>
+                </TooltipContent>
+            </Tooltip>
         </TableCell>
     );
-};
+});
 
 export default function RoutinesPage() {
     const { selectedYear, setSelectedYear, availableYears } = useAcademicYear();
@@ -2749,8 +2953,16 @@ export default function RoutinesPage() {
     const [deletingCol, setDeletingCol] = useState<RoutineColumnConfig | null>(null);
     const [deletingColIndex, setDeletingColIndex] = useState<number>(-1);
 
-    // Subject limits state
-    const [subjectLimitsMap, setSubjectLimitsMap] = useState<Record<string, Record<string, SubjectClassLimit>>>({});
+    // Subject limits state (isolated per routine type)
+    const emptyClassLimitsMap = (): Record<string, Record<string, SubjectClassLimit>> => ({ '6': {}, '7': {}, '8': {}, '9': {}, '10': {} });
+    const [subjectLimitsByType, setSubjectLimitsByType] = useState<Record<RoutineTypeKey, Record<string, Record<string, SubjectClassLimit>>>>({
+        main_day: emptyClassLimitsMap(),
+        main_date: emptyClassLimitsMap(),
+        standalone_day: emptyClassLimitsMap(),
+        standalone_date: emptyClassLimitsMap(),
+    });
+    const activeRoutineType: RoutineTypeKey = getRoutineTypeKey(routineScope, routineFormat);
+    const subjectLimitsMap = subjectLimitsByType[activeRoutineType] || {};
 
     // Routine days & dialog state for adding day
     const [routineDays, setRoutineDays] = useState<string[]>(() => {
@@ -2827,11 +3039,6 @@ export default function RoutinesPage() {
             });
             if (db) {
                 saveRoutineDays(db, selectedYear, nextDays);
-                const allClasses = ['6', '7', '8', '9', '10'];
-                allClasses.forEach(cls => {
-                    const docId = `${selectedYear}_${cls}_${dayToDelete}`;
-                    deleteDoc(doc(db, ROUTINE_COLLECTION, docId)).catch(() => {});
-                });
             }
         }
         setIsEditMode(true);
@@ -2889,17 +3096,26 @@ export default function RoutinesPage() {
 
     const [targetYear, setTargetYear] = useState('');
     const { schoolInfo } = useSchoolInfo();
-    const { user, hasPermission } = useAuth();
+    const { user, loading: authLoading, hasPermission } = useAuth();
     
     const [allStaff, setAllStaff] = useState<Staff[]>([]);
-    const [allocationsList, setAllocationsList] = useState<{ className: string; subjectName: string; teacherName: string; scope?: 'main' | 'standalone' }[]>([]);
+    const [allocationsList, setAllocationsList] = useState<{ className: string; subjectName: string; teacherName: string; scope?: 'main' | 'standalone'; routineType?: RoutineTypeKey }[]>([]);
+    const [hasDbAllocations, setHasDbAllocations] = useState(false);
+
+    const mainDayAllocationsList = useMemo(() => {
+        return allocationsList.filter(a => (a.routineType || 'main_day') === 'main_day');
+    }, [allocationsList]);
+
+    const standaloneDayAllocationsList = useMemo(() => {
+        return allocationsList.filter(a => a.routineType === 'standalone_day');
+    }, [allocationsList]);
 
     const scopedAllocationsList = useMemo(() => {
-        if (routineScope === 'standalone') {
-            return allocationsList.filter(a => a.scope === 'standalone');
-        }
-        return allocationsList.filter(a => (a.scope || 'main') === 'main');
-    }, [allocationsList, routineScope]);
+        return allocationsList.filter(a => (a.routineType || (a.scope === 'standalone' ? 'standalone_day' : 'main_day')) === activeRoutineType);
+    }, [allocationsList, activeRoutineType]);
+
+    // Legacy default fallback applies ONLY to main_day when DB has no teacher allocations
+    const allowDefaultTeacherFallback = activeRoutineType === 'main_day' && !hasDbAllocations;
 
     const canManageRoutines = hasPermission('manage:routines');
     const canViewProxy = hasPermission('view:proxy-classes');
@@ -2907,67 +3123,80 @@ export default function RoutinesPage() {
     const isAdmin = user?.role === 'admin';
 
     const fetchData = useCallback(async () => {
-        if (!db || !user) return;
+        if (!db) return;
+        if (!user) {
+            if (!authLoading) setIsLoading(false);
+            return;
+        }
         setIsLoading(true);
-        const [routinesFromDb, staffData, colsFromDb, allocationsFromDb, dateRowsFromDb, limitsFromDb, settingsFromDb, daysFromDb] = await Promise.all([
-            getFullRoutine(db, selectedYear),
-            getStaff(db),
-            getRoutineColumns(db, selectedYear),
-            getTeacherAllocations(db, selectedYear),
-            getDateRoutine(db, selectedYear),
-            getSubjectClassLimits(db, selectedYear),
-            getRoutineSettings(db, selectedYear),
-            getRoutineDays(db, selectedYear)
-        ]);
-        setAllStaff(staffData);
-        setColumns(colsFromDb);
-        setDateRoutineRows(dateRowsFromDb);
-        setSubjectLimitsMap(limitsFromDb);
-        if (Array.isArray(daysFromDb) && daysFromDb.length > 0) {
-            setRoutineDays(daysFromDb);
-        }
+        try {
+            const [routinesFromDb, staffData, colsFromDb, allocationsFromDb, dateRowsFromDb, limitsFromDb, settingsFromDb, daysFromDb] = await Promise.all([
+                getFullRoutine(db, selectedYear),
+                getStaff(db),
+                getRoutineColumns(db, selectedYear),
+                getTeacherAllocations(db, selectedYear),
+                getDateRoutine(db, selectedYear),
+                getAllSubjectClassLimitsByType(db, selectedYear),
+                getRoutineSettings(db, selectedYear),
+                getRoutineDays(db, selectedYear)
+            ]);
+            setAllStaff(staffData);
+            setColumns(colsFromDb);
+            setDateRoutineRows(dateRowsFromDb);
+            setSubjectLimitsByType(limitsFromDb);
+            if (Array.isArray(daysFromDb) && daysFromDb.length > 0) {
+                setRoutineDays(daysFromDb);
+            }
 
-        if (settingsFromDb?.preferredFormat) {
-            setRoutineFormat(settingsFromDb.preferredFormat);
-        } else if (dateRowsFromDb && dateRowsFromDb.length > 0 && routinesFromDb.length === 0) {
-            setRoutineFormat('date');
-        }
-        if (settingsFromDb?.preferredScope) {
-            setRoutineScope(settingsFromDb.preferredScope);
-        }
-        if (settingsFromDb?.lastSelectedClass) {
-            setSelectedClassFilter(settingsFromDb.lastSelectedClass);
-        }
+            if (settingsFromDb?.preferredFormat) {
+                setRoutineFormat(settingsFromDb.preferredFormat);
+            } else if (dateRowsFromDb && dateRowsFromDb.length > 0 && routinesFromDb.length === 0) {
+                setRoutineFormat('date');
+            }
+            if (settingsFromDb?.preferredScope) {
+                setRoutineScope(settingsFromDb.preferredScope);
+            }
+            if (settingsFromDb?.lastSelectedClass) {
+                setSelectedClassFilter(settingsFromDb.lastSelectedClass);
+            }
 
-        const flatAllocations: { className: string; subjectName: string; teacherName: string; scope?: 'main' | 'standalone' }[] = [];
-        allocationsFromDb.forEach(rec => {
-            rec.allocations?.forEach(a => {
-                flatAllocations.push({
-                    className: a.className,
-                    subjectName: a.subjectName,
-                    teacherName: rec.teacherName,
-                    scope: a.scope || 'main'
+            setHasDbAllocations(allocationsFromDb.length > 0);
+            const flatAllocations: { className: string; subjectName: string; teacherName: string; scope?: 'main' | 'standalone'; routineType?: RoutineTypeKey }[] = [];
+            allocationsFromDb.forEach(rec => {
+                rec.allocations?.forEach(a => {
+                    const rType = getAllocationRoutineType(a);
+                    flatAllocations.push({
+                        className: a.className,
+                        subjectName: a.subjectName,
+                        teacherName: rec.teacherName,
+                        scope: a.scope || (rType.startsWith('standalone') ? 'standalone' : 'main'),
+                        routineType: rType
+                    });
                 });
             });
-        });
-        setAllocationsList(flatAllocations);
-        
-        const numPeriods = colsFromDb.filter(c => c.type === 'period').length || 6;
-        const transformedData: Record<string, Record<string, string[]>> = {};
-        routinesFromDb.forEach(r => {
-            if (!transformedData[r.className]) {
-                transformedData[r.className] = {};
-            }
-            const periods = [...(r.periods || [])];
-            while (periods.length < numPeriods) {
-                periods.push('');
-            }
-            transformedData[r.className][r.day] = periods.slice(0, numPeriods);
-        });
-        setRoutineData(transformedData);
-        setOriginalRoutineData(transformedData);
-        setIsLoading(false);
-    }, [db, user, selectedYear]);
+            setAllocationsList(flatAllocations);
+            
+            const numPeriods = colsFromDb.filter(c => c.type === 'period').length || 6;
+            const transformedData: Record<string, Record<string, string[]>> = {};
+            routinesFromDb.forEach(r => {
+                if (!transformedData[r.className]) {
+                    transformedData[r.className] = {};
+                }
+                const periods = [...(r.periods || [])];
+                while (periods.length < numPeriods) {
+                    periods.push('');
+                }
+                transformedData[r.className][r.day] = periods.slice(0, numPeriods);
+            });
+            setRoutineData(transformedData);
+            setOriginalRoutineData(transformedData);
+        } catch (err) {
+            console.error('Failed to fetch routine data:', err);
+            toast({ variant: 'destructive', title: 'রুটিন লোড করতে সমস্যা হয়েছে' });
+        } finally {
+            setIsLoading(false);
+        }
+    }, [db, user, authLoading, selectedYear, toast]);
 
     useEffect(() => {
         setIsClient(true);
@@ -2998,16 +3227,38 @@ export default function RoutinesPage() {
         });
     }, [db, selectedYear, routineScope, selectedClassFilter]);
 
-    const { conflicts, stats, teacherColorMap } = useRoutineAnalysis(routineData, columns);
-    
-    // Allow managers and admins to see conflicts
-    const displayConflicts = (isAdmin || canManageRoutines) ? conflicts : {
+    const { conflicts, stats, teacherColorMap } = useRoutineAnalysis(
+        routineData,
+        columns,
+        routineDays,
+        mainDayAllocationsList,
+        !hasDbAllocations
+    );
+
+    const standaloneRoutineDataForAnalysis = useMemo(() => {
+        if (!standaloneRoutine || selectedClassFilter === 'all') return {};
+        return { [selectedClassFilter]: standaloneRoutine.dayData || {} };
+    }, [standaloneRoutine, selectedClassFilter]);
+
+    const { conflicts: standaloneDayConflicts } = useRoutineAnalysis(
+        standaloneRoutineDataForAnalysis,
+        activeColumns,
+        activeRoutineDays,
+        standaloneDayAllocationsList,
+        false
+    );
+
+    const emptyConflictsSet = useMemo(() => ({
         teacherClashes: new Set<string>(),
         consecutiveClassClashes: new Set<string>(),
         breakClashes: new Set<string>(),
         subjectRepetitionClashes: new Set<string>(),
         teacherSubjectMismatchClashes: new Set<string>()
-    };
+    }), []);
+    
+    // Allow managers and admins to see conflicts
+    const displayConflicts = (isAdmin || canManageRoutines) ? conflicts : emptyConflictsSet;
+    const standaloneDisplayConflicts = (isAdmin || canManageRoutines) ? standaloneDayConflicts : emptyConflictsSet;
 
     const handleCellChange = (className: string, day: string, periodIndex: number, value: string) => {
         setRoutineData(prevData => {
@@ -3348,49 +3599,56 @@ export default function RoutinesPage() {
         }
     };
 
-    const handleMakeBlank = async () => {
+    const handleMakeBlank = async (
+        target: RoutineTypeKey | 'all' = 'main_day',
+        standaloneClass: string = 'all',
+        clearLimits: boolean = false
+    ) => {
         if (!db || (!isAdmin && !canManageRoutines)) return;
         
         setIsLoading(true);
         try {
             const numPeriods = columns.filter(c => c.type === 'period').length || 6;
-            const batch = writeBatch(db);
-            const currentRoutines = await getFullRoutine(db, selectedYear);
-            const seenDocIds = new Set<string>();
-            
-            currentRoutines.forEach(r => {
-                if (!r.className || !r.day || r.id?.startsWith('columns_')) return;
-                const docId = r.id || `${selectedYear}_${r.className}_${r.day}`;
-                seenDocIds.add(docId);
-                const docRef = doc(db, ROUTINE_COLLECTION, docId);
-                batch.set(docRef, {
-                    className: r.className,
-                    day: r.day,
-                    academicYear: selectedYear,
-                    periods: Array(numPeriods).fill('')
-                }, { merge: true });
+            await clearRoutineDataByType(db, selectedYear, target, {
+                standaloneClass,
+                clearLimits,
+                daysList: routineDays,
+                numPeriods
             });
 
-            const allClasses = ['6', '7', '8', '9', '10'];
-            const allDays = ["রবিবার", "সোমবার", "মঙ্গলবার", "বুধবার", "বৃহস্পতিবার"];
-            allClasses.forEach(cls => {
-                allDays.forEach(day => {
-                    const docId = `${selectedYear}_${cls}_${day}`;
-                    if (!seenDocIds.has(docId)) {
-                        const docRef = doc(db, ROUTINE_COLLECTION, docId);
-                        batch.set(docRef, {
-                            className: cls,
-                            day,
-                            academicYear: selectedYear,
-                            periods: Array(numPeriods).fill('')
-                        }, { merge: true });
-                    }
+            if (target === 'all' || target === 'main_day') {
+                setRoutineData({});
+                setOriginalRoutineData({});
+            }
+            if (target === 'all' || target === 'main_date') {
+                setDateRoutineRows([]);
+            }
+            if (target === 'all' || target === 'standalone_day' || target === 'standalone_date') {
+                setStandaloneRoutine(prev => {
+                    if (!prev) return prev;
+                    if (standaloneClass !== 'all' && prev.className !== standaloneClass) return prev;
+                    return {
+                        ...prev,
+                        dayData: (target === 'all' || target === 'standalone_day') ? {} : prev.dayData,
+                        days: (target === 'all' || target === 'standalone_day') ? undefined : prev.days,
+                        dateRows: (target === 'all' || target === 'standalone_date') ? [] : prev.dateRows,
+                    };
                 });
-            });
+            }
 
-            await batch.commit();
-            toast({ title: `${toBengaliNumber(selectedYear)} সালের রুটিন খালি করা হয়েছে।` });
+            const label = target === 'all' ? 'সকল ধরনের রুটিন' : ROUTINE_TYPE_LABELS[target];
+            toast({
+                title: `${toBengaliNumber(selectedYear)} সালের ${label} সম্পূর্ণ খালি করা হয়েছে।${clearLimits ? ' (সাপ্তাহিক সীমাসহ)' : ''}`
+            });
             await fetchData();
+            if (target !== 'all') {
+                const [nextScope, nextFormat] = target.split('_') as [RoutineScope, RoutineFormat];
+                setRoutineScope(nextScope);
+                setRoutineFormat(nextFormat);
+                if (nextScope === 'standalone' && standaloneClass !== 'all') {
+                    setSelectedClassFilter(standaloneClass);
+                }
+            }
             setActiveSection('class-routine');
         } catch (e: any) {
             console.error(e);
@@ -3425,6 +3683,7 @@ export default function RoutinesPage() {
     if (!isClient) return null;
 
     return (
+        <TooltipProvider delayDuration={150}>
         <div className="flex min-h-screen w-full flex-col bg-[#F6F7F9] font-kalpurush">
             
             <main className="flex-1 p-3 sm:p-4 md:p-10 pb-20 print:hidden">
@@ -3806,6 +4065,7 @@ export default function RoutinesPage() {
                                                         }
                                                     }}
                                                     subjectLimitsMap={subjectLimitsMap}
+                                                    allowDefaultTeacherFallback={allowDefaultTeacherFallback}
                                                 />
                                             ) : (
                                                 <CombinedRoutineTable 
@@ -3814,13 +4074,7 @@ export default function RoutinesPage() {
                                                             ? { ...routineData, [selectedClassFilter]: standaloneRoutine.dayData || {} }
                                                             : routineData
                                                     } 
-                                                    conflicts={routineScope === 'standalone' ? {
-                                                        teacherClashes: new Set<string>(),
-                                                        consecutiveClassClashes: new Set<string>(),
-                                                        breakClashes: new Set<string>(),
-                                                        subjectRepetitionClashes: new Set<string>(),
-                                                        teacherSubjectMismatchClashes: new Set<string>()
-                                                    } : displayConflicts} 
+                                                    conflicts={routineScope === 'standalone' ? standaloneDisplayConflicts : displayConflicts} 
                                                     isEditMode={isEditMode} 
                                                     onCellChange={(cls, day, periodIdx, value) => {
                                                         if (routineScope === 'standalone') {
@@ -3847,10 +4101,10 @@ export default function RoutinesPage() {
                                                     selectedClass={selectedClassFilter}
                                                     allocationsList={scopedAllocationsList}
                                                     routineDays={activeRoutineDays}
-                                                    routineDays={activeRoutineDays}
                                                     onAddDay={() => setAddDayDialogOpen(true)}
                                                     onDeleteDay={handleDeleteDay}
                                                     subjectLimitsMap={subjectLimitsMap}
+                                                    allowDefaultTeacherFallback={allowDefaultTeacherFallback}
                                                 />
                                             )}
                                         </div>
@@ -3859,18 +4113,34 @@ export default function RoutinesPage() {
                                         <ProxyManagementTab routineData={routineData} academicYear={selectedYear} />
                                     )}
                                     {activeSection === 'allocation' && (
-                                        <TeacherAllocationTab staffList={allStaff} routineData={routineData} academicYear={selectedYear} onAllocationUpdated={fetchData} />
+                                        <TeacherAllocationTab
+                                            staffList={allStaff}
+                                            routineData={routineData}
+                                            academicYear={selectedYear}
+                                            initialScope={routineScope}
+                                            initialFormat={routineFormat}
+                                            initialClass={selectedClassFilter !== 'all' ? selectedClassFilter : '6'}
+                                            onAllocationUpdated={fetchData}
+                                        />
                                     )}
                                     {activeSection === 'subject-limits' && (
                                         <SubjectLimitsTab 
                                             routineData={routineData} 
                                             academicYear={selectedYear} 
                                             columns={activeColumns}
-                                            currentLimitsMap={subjectLimitsMap}
-                                            onLimitsUpdated={(updated) => setSubjectLimitsMap(updated)}
+                                            limitsByType={subjectLimitsByType}
+                                            onLimitsUpdated={(rType, updated) => {
+                                                setSubjectLimitsByType(prev => ({
+                                                    ...prev,
+                                                    [rType]: updated
+                                                }));
+                                            }}
                                             routineDays={activeRoutineDays}
                                             dateRoutineRows={dateRoutineRows}
                                             standaloneRoutine={standaloneRoutine}
+                                            initialScope={routineScope}
+                                            initialFormat={routineFormat}
+                                            initialClass={selectedClassFilter !== 'all' ? selectedClassFilter : '6'}
                                             onNavigateToRoutine={(scope, format, cls) => {
                                                 setRoutineScope(scope);
                                                 setRoutineFormat(format);
@@ -3909,7 +4179,13 @@ export default function RoutinesPage() {
                                         />
                                     )}
                                     {activeSection === 'blank-routine' && (
-                                        <BlankRoutineTab onReset={handleMakeBlank} selectedYear={selectedYear} isProcessing={isLoading} />
+                                        <BlankRoutineTab
+                                            onReset={handleMakeBlank}
+                                            selectedYear={selectedYear}
+                                            isProcessing={isLoading}
+                                            defaultRoutineType={activeRoutineType}
+                                            defaultStandaloneClass={selectedClassFilter}
+                                        />
                                     )}
                                     {activeSection === 'statistics' && (
                                         <RoutineStatistics stats={stats} />
@@ -4287,11 +4563,13 @@ export default function RoutinesPage() {
                                                     mainRoutineData={mappedDayData}
                                                     onDateChange={() => {}}
                                                     onCellChange={() => {}}
+                                                    subjectLimitsMap={subjectLimitsMap}
+                                                    allowDefaultTeacherFallback={allowDefaultTeacherFallback}
                                                 />
                                             ) : (
                                                 <CombinedRoutineTable 
                                                     routineData={mappedDayData} 
-                                                    conflicts={displayConflicts} 
+                                                    conflicts={routineScope === 'standalone' ? standaloneDisplayConflicts : displayConflicts} 
                                                     isEditMode={false} 
                                                     onCellChange={() => {}} 
                                                     teacherColorMap={teacherColorMap} 
@@ -4300,6 +4578,8 @@ export default function RoutinesPage() {
                                                     selectedClass={selectedClassFilter}
                                                     allocationsList={scopedAllocationsList}
                                                     routineDays={activeRoutineDays}
+                                                    subjectLimitsMap={subjectLimitsMap}
+                                                    allowDefaultTeacherFallback={allowDefaultTeacherFallback}
                                                 />
                                             )}
                                         </div>
@@ -4384,6 +4664,7 @@ export default function RoutinesPage() {
                 );
             })()}
         </div>
+        </TooltipProvider>
     );
 }
 
@@ -4441,43 +4722,117 @@ function CopyRoutineTab({ onCopy, targetYear, setTargetYear, availableYears, sel
     );
 }
 
-function BlankRoutineTab({ onReset, selectedYear, isProcessing }: any) {
+function BlankRoutineTab({
+    onReset,
+    selectedYear,
+    isProcessing,
+    defaultRoutineType = 'main_day',
+    defaultStandaloneClass = 'all'
+}: {
+    onReset: (target: RoutineTypeKey | 'all', standaloneClass: string, clearLimits: boolean) => void;
+    selectedYear: string;
+    isProcessing: boolean;
+    defaultRoutineType?: RoutineTypeKey;
+    defaultStandaloneClass?: string;
+}) {
+    const [targetType, setTargetType] = useState<RoutineTypeKey | 'all'>(defaultRoutineType);
+    const [standaloneClass, setStandaloneClass] = useState<string>(defaultStandaloneClass || 'all');
+    const [clearLimits, setClearLimits] = useState<boolean>(false);
+
+    const targetLabel = targetType === 'all' ? 'সকল ধরনের রুটিন' : ROUTINE_TYPE_LABELS[targetType];
+    const showStandaloneClassSelector = targetType === 'standalone_day' || targetType === 'standalone_date' || targetType === 'all';
+
     return (
         <Card className="border-2 border-rose-100 bg-rose-50/20 rounded-3xl overflow-hidden shadow-lg animate-in zoom-in-95 duration-500">
             <CardHeader className="bg-rose-100/50 pb-6">
                 <CardTitle className="text-xl font-black text-rose-900 flex items-center gap-2">
                     <FilePlus className="h-6 w-6" /> ফাঁকা রুটিন (Reset)
                 </CardTitle>
-                <CardDescription className="text-rose-800 font-bold">বর্তমান বছরের রুটিন পুরোপুরি পরিষ্কার করার সুবিধা</CardDescription>
+                <CardDescription className="text-rose-800 font-bold">
+                    কোন ধরনের রুটিন সম্পূর্ণ খালি ও পরিষ্কার করতে চান তা নির্বাচন করুন
+                </CardDescription>
             </CardHeader>
-            <CardContent className="p-6 pb-8 space-y-5 text-center">
-                <div className="bg-white p-6 rounded-2xl border-2 border-rose-200 shadow-sm flex flex-col items-center gap-3">
-                    <div className="p-4 bg-rose-100 rounded-full">
-                        <AlertTriangle className="h-12 w-12 text-rose-600 animate-pulse" />
+            <CardContent className="p-6 pb-8 space-y-5">
+                <div className="bg-white p-5 rounded-2xl border-2 border-rose-200 shadow-sm space-y-4">
+                    <div className="flex flex-col items-center gap-2 text-center pb-2">
+                        <div className="p-3.5 bg-rose-100 rounded-full">
+                            <AlertTriangle className="h-9 w-9 text-rose-600 animate-pulse" />
+                        </div>
+                        <h4 className="text-lg font-black text-rose-950">{toBengaliNumber(selectedYear)} সালের কোন রুটিনটি খালি করতে চান?</h4>
+                        <p className="text-xs font-bold text-muted-foreground max-w-md">
+                            রুটিন মুছে ফেলার পর স্বয়ংক্রিয়ভাবে কোনো পূর্বনির্ধারিত বা ডিফল্ট রুটিন আর ফিরে আসবে না।
+                        </p>
                     </div>
-                    <h4 className="text-xl font-black text-rose-950">{toBengaliNumber(selectedYear)} সালের রুটিন মুছতে চান?</h4>
-                    <p className="text-sm font-bold text-muted-foreground max-sm">
-                        এটি এই বছরের সকল শ্রেণির সকল দিনের রুটিন ডাটা মুছে ফেলবে। এই কাজটি আর ফিরিয়ে আনা যাবে না।
-                    </p>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2 border-t">
+                        <div className="space-y-1.5">
+                            <Label className="text-xs font-black text-rose-900">রুটিনের ধরন নির্বাচন করুন</Label>
+                            <Select value={targetType} onValueChange={(v) => setTargetType(v as RoutineTypeKey | 'all')}>
+                                <SelectTrigger className="h-11 font-bold bg-rose-50/40 border-rose-200">
+                                    <SelectValue placeholder="রুটিনের ধরন বাছাই করুন" />
+                                </SelectTrigger>
+                                <SelectContent className="font-kalpurush">
+                                    <SelectItem value="main_day" className="font-bold">মেইন রুটিন — বার হিসেবে</SelectItem>
+                                    <SelectItem value="main_date" className="font-bold">মেইন রুটিন — তারিখ হিসেবে</SelectItem>
+                                    <SelectItem value="standalone_day" className="font-bold">স্বতন্ত্র শ্রেণি রুটিন — বার হিসেবে</SelectItem>
+                                    <SelectItem value="standalone_date" className="font-bold">স্বতন্ত্র শ্রেণি রুটিন — তারিখ হিসেবে</SelectItem>
+                                    <SelectItem value="all" className="font-black text-rose-700">সকল ধরনের রুটিন (একসাথে সব)</SelectItem>
+                                </SelectContent>
+                            </Select>
+                        </div>
+
+                        {showStandaloneClassSelector && (
+                            <div className="space-y-1.5">
+                                <Label className="text-xs font-black text-rose-900">স্বতন্ত্র রুটিনের শ্রেণি</Label>
+                                <Select value={standaloneClass} onValueChange={setStandaloneClass}>
+                                    <SelectTrigger className="h-11 font-bold bg-rose-50/40 border-rose-200">
+                                        <SelectValue placeholder="শ্রেণি নির্বাচন করুন" />
+                                    </SelectTrigger>
+                                    <SelectContent className="font-kalpurush">
+                                        <SelectItem value="all" className="font-black">সকল শ্রেণি (৬ষ্ঠ - ১০ম)</SelectItem>
+                                        <SelectItem value="6" className="font-bold">৬ষ্ঠ শ্রেণি</SelectItem>
+                                        <SelectItem value="7" className="font-bold">৭ম শ্রেণি</SelectItem>
+                                        <SelectItem value="8" className="font-bold">৮ম শ্রেণি</SelectItem>
+                                        <SelectItem value="9" className="font-bold">৯ম শ্রেণি</SelectItem>
+                                        <SelectItem value="10" className="font-bold">১০ম শ্রেণি</SelectItem>
+                                    </SelectContent>
+                                </Select>
+                            </div>
+                        )}
+                    </div>
+
+                    <label className="flex items-center gap-2.5 p-3 rounded-xl border border-rose-200 bg-rose-50/40 cursor-pointer select-none">
+                        <input
+                            type="checkbox"
+                            checked={clearLimits}
+                            onChange={(e) => setClearLimits(e.target.checked)}
+                            className="h-4 w-4 accent-rose-600 rounded cursor-pointer"
+                        />
+                        <span className="text-xs sm:text-sm font-black text-rose-900">
+                            নির্বাচিত রুটিনের সেভ করা সাপ্তাহিক বিষয় সীমাও (Subject Limits) মুছে ফেলুন
+                        </span>
+                    </label>
                 </div>
 
                 <AlertDialog>
                     <AlertDialogTrigger asChild>
                         <Button disabled={isProcessing} variant="destructive" className="w-full h-14 text-lg font-black shadow-xl">
                             {isProcessing ? <Loader2 className="animate-spin mr-2 h-4 w-4" /> : <Trash2 className="mr-2" />}
-                            রুটিন পুরোপুরি মুছুন
+                            {targetLabel} খালি করুন
                         </Button>
                     </AlertDialogTrigger>
                     <AlertDialogContent className="font-kalpurush">
                         <AlertDialogHeader>
                             <AlertDialogTitle className="text-2xl font-black text-rose-700">আপনি কি নিশ্চিত?</AlertDialogTitle>
                             <AlertDialogDescription className="text-base font-bold">
-                                এটি {toBengaliNumber(selectedYear)} সালের সম্পূর্ণ রুটিন ডাটা ডিলিট করে দিবে। আপনি কি রুটিনটি রিসেট করতে চান?
+                                এটি {toBengaliNumber(selectedYear)} সালের <strong>{targetLabel}</strong>
+                                {showStandaloneClassSelector && standaloneClass !== 'all' ? ` (${classNamesMap[standaloneClass] || standaloneClass} শ্রেণি)` : ''} সম্পূর্ণ মুছে খালি করে দিবে
+                                {clearLimits ? ' এবং এর সাপ্তাহিক বিষয় সীমাগুলোও রিসেট করবে' : ''}। আপনি কি এগিয়ে যেতে চান?
                             </AlertDialogDescription>
                         </AlertDialogHeader>
                         <AlertDialogFooter className="gap-2">
                             <AlertDialogCancel className="font-bold">বাতিল</AlertDialogCancel>
-                            <AlertDialogAction onClick={onReset} className="bg-rose-600 hover:bg-rose-700 font-black">হ্যাঁ, মুছুন</AlertDialogAction>
+                            <AlertDialogAction onClick={() => onReset(targetType, standaloneClass, clearLimits)} className="bg-rose-600 hover:bg-rose-700 font-black">হ্যাঁ, মুছুন</AlertDialogAction>
                         </AlertDialogFooter>
                     </AlertDialogContent>
                 </AlertDialog>

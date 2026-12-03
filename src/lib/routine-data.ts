@@ -5,6 +5,7 @@ import {
   getDoc,
   getDocs,
   setDoc,
+  deleteDoc,
   query,
   where,
   Firestore,
@@ -142,12 +143,34 @@ export const getFullRoutine = async (db: Firestore, academicYear: string): Promi
   const q = query(collection(db, ROUTINE_COLLECTION), where("academicYear", "==", academicYear));
   try {
     const querySnapshot = await getDocs(q);
-    if (querySnapshot.empty) {
-      // If no routine is found for the year, create it from hardcoded data
-      return await createInitialRoutine(db, academicYear);
+    const settingsDoc = querySnapshot.docs.find(d => d.id === `settings_${academicYear}`);
+    const wasReset = settingsDoc?.data()?.mainDayReset === true;
+
+    if (querySnapshot.empty && !wasReset) {
+      // Also check localStorage flag in case settings doc isn't created yet
+      let localReset = false;
+      if (typeof window !== 'undefined') {
+        try {
+          const raw = localStorage.getItem(`routine_settings_${academicYear}`);
+          if (raw && JSON.parse(raw)?.mainDayReset === true) localReset = true;
+        } catch {}
+      }
+      if (!localReset) {
+        return await createInitialRoutine(db, academicYear);
+      }
+      return [];
     }
     return querySnapshot.docs
-      .filter(d => !d.id.startsWith('columns_') && !d.id.startsWith('date_') && !d.id.startsWith('standalone_') && d.data().className && d.data().day)
+      .filter(d =>
+        !d.id.startsWith('columns_') &&
+        !d.id.startsWith('date_') &&
+        !d.id.startsWith('standalone_') &&
+        !d.id.startsWith('limits_') &&
+        !d.id.startsWith('settings_') &&
+        !d.id.startsWith('days_') &&
+        d.data().className &&
+        d.data().day
+      )
       .map(doc => ({ id: doc.id, ...doc.data() } as ClassRoutine));
   } catch (e: any) {
     console.error("Error getting full routine:", e);
@@ -301,11 +324,35 @@ export const saveRoutineDays = async (db: Firestore, academicYear: string, days:
     }
 };
 
+// Routine scope + format composite key
+export type RoutineScope = 'main' | 'standalone';
+export type RoutineFormat = 'day' | 'date';
+export type RoutineTypeKey = 'main_day' | 'main_date' | 'standalone_day' | 'standalone_date';
+
+export const ALL_ROUTINE_TYPES: RoutineTypeKey[] = [
+    'main_day',
+    'main_date',
+    'standalone_day',
+    'standalone_date',
+];
+
+export const getRoutineTypeKey = (scope: RoutineScope, format: RoutineFormat): RoutineTypeKey => {
+    return `${scope}_${format}` as RoutineTypeKey;
+};
+
+export const ROUTINE_TYPE_LABELS: Record<RoutineTypeKey, string> = {
+    main_day: 'মেইন রুটিন (বার হিসেবে)',
+    main_date: 'মেইন রুটিন (তারিখ হিসেবে)',
+    standalone_day: 'স্বতন্ত্র শ্রেণি রুটিন (বার হিসেবে)',
+    standalone_date: 'স্বতন্ত্র শ্রেণি রুটিন (তারিখ হিসেবে)',
+};
+
 export interface RoutineSettings {
     academicYear?: string;
     preferredFormat?: 'day' | 'date';
     preferredScope?: 'main' | 'standalone';
     lastSelectedClass?: string;
+    mainDayReset?: boolean;
 }
 
 export const getRoutineSettings = async (db: Firestore, academicYear: string): Promise<RoutineSettings> => {
@@ -340,19 +387,28 @@ export const getRoutineSettings = async (db: Firestore, academicYear: string): P
     return settings;
 };
 
+const stripUndefined = <T extends Record<string, any>>(obj: T): Partial<T> => {
+    const out: Record<string, any> = {};
+    Object.entries(obj).forEach(([k, v]) => {
+        if (v !== undefined) out[k] = v;
+    });
+    return out as Partial<T>;
+};
+
 export const saveRoutineSettings = async (db: Firestore, academicYear: string, settings: RoutineSettings): Promise<void> => {
+    const cleanSettings = stripUndefined(settings);
     const localKey = `routine_settings_${academicYear}`;
     if (typeof window !== 'undefined') {
         try {
             const current = localStorage.getItem(localKey);
-            const merged = { ...(current ? JSON.parse(current) : {}), ...settings };
+            const merged = { ...(current ? JSON.parse(current) : {}), ...cleanSettings };
             localStorage.setItem(localKey, JSON.stringify(merged));
         } catch {}
     }
     if (!db) return;
     try {
         const docRef = doc(db, ROUTINE_COLLECTION, `settings_${academicYear}`);
-        await setDoc(docRef, { ...settings, academicYear, updatedAt: serverTimestamp() }, { merge: true });
+        await setDoc(docRef, { ...cleanSettings, academicYear, updatedAt: serverTimestamp() }, { merge: true });
     } catch (e) {
         console.warn("Failed to save routine settings:", e);
     }
@@ -416,14 +472,15 @@ export const getStandaloneRoutine = async (db: Firestore, academicYear: string, 
 };
 
 export const saveStandaloneRoutine = async (db: Firestore, data: StandaloneClassRoutine): Promise<void> => {
+    const cleanData = stripUndefined(data);
     const localKey = `standalone_routine_${data.academicYear}_${data.className}`;
     if (typeof window !== 'undefined') {
-        try { localStorage.setItem(localKey, JSON.stringify(data)); } catch {}
+        try { localStorage.setItem(localKey, JSON.stringify(cleanData)); } catch {}
     }
     if (!db) return;
     const docRef = doc(db, ROUTINE_COLLECTION, `standalone_${data.academicYear}_${data.className}`);
     await setDoc(docRef, {
-        ...data,
+        ...cleanData,
         type: 'standalone_routine',
         updatedAt: serverTimestamp()
     });
@@ -445,35 +502,40 @@ export interface SubjectClassLimitsDoc {
 export const getSubjectClassLimits = async (
     db: Firestore, 
     academicYear: string, 
-    className?: string
+    className?: string,
+    routineType: RoutineTypeKey = 'main_day'
 ): Promise<Record<string, Record<string, SubjectClassLimit>>> => {
     const result: Record<string, Record<string, SubjectClassLimit>> = {};
     const classes = className ? [className] : ['6', '7', '8', '9', '10'];
     
     for (const cls of classes) {
-        const localKey = `subject_limits_${academicYear}_${cls}`;
+        const localKey = `subject_limits_${academicYear}_${routineType}_${cls}`;
         let loaded = false;
         if (db) {
             try {
-                const docRef = doc(db, ROUTINE_COLLECTION, `limits_${academicYear}_${cls}`);
+                const docRef = doc(db, ROUTINE_COLLECTION, `limits_${academicYear}_${routineType}_${cls}`);
                 const snap = await getDoc(docRef);
-                if (snap.exists()) {
-                    const data = snap.data();
-                    if (data && data.limits) {
-                        result[cls] = data.limits;
+                if (snap.exists() && snap.data()?.limits) {
+                    result[cls] = snap.data().limits;
+                    loaded = true;
+                    if (typeof window !== 'undefined') {
+                        try { localStorage.setItem(localKey, JSON.stringify(result[cls])); } catch {}
+                    }
+                } else if (routineType === 'main_day') {
+                    // Legacy fallback ONLY for main_day so existing saved main limits are preserved
+                    const legacySnap = await getDoc(doc(db, ROUTINE_COLLECTION, `limits_${academicYear}_${cls}`));
+                    if (legacySnap.exists() && legacySnap.data()?.limits) {
+                        result[cls] = legacySnap.data().limits;
                         loaded = true;
-                        if (typeof window !== 'undefined') {
-                            try { localStorage.setItem(localKey, JSON.stringify(data.limits)); } catch {}
-                        }
                     }
                 }
             } catch (e) {
-                console.warn(`Failed to fetch limits for class ${cls} from Firestore:`, e);
+                console.warn(`Failed to fetch limits for class ${cls} (${routineType}) from Firestore:`, e);
             }
         }
         if (!loaded && typeof window !== 'undefined') {
             try {
-                const raw = localStorage.getItem(localKey);
+                const raw = localStorage.getItem(localKey) || (routineType === 'main_day' ? localStorage.getItem(`subject_limits_${academicYear}_${cls}`) : null);
                 if (raw) {
                     result[cls] = JSON.parse(raw);
                 }
@@ -486,23 +548,223 @@ export const getSubjectClassLimits = async (
     return result;
 };
 
+/**
+ * Fetches subject limits for ALL 4 routine types cleanly in a single Firestore query.
+ */
+export const getAllSubjectClassLimitsByType = async (
+    db: Firestore,
+    academicYear: string
+): Promise<Record<RoutineTypeKey, Record<string, Record<string, SubjectClassLimit>>>> => {
+    const emptyBucket = (): Record<string, Record<string, SubjectClassLimit>> => ({
+        '6': {}, '7': {}, '8': {}, '9': {}, '10': {}
+    });
+    const byType: Record<RoutineTypeKey, Record<string, Record<string, SubjectClassLimit>>> = {
+        main_day: emptyBucket(),
+        main_date: emptyBucket(),
+        standalone_day: emptyBucket(),
+        standalone_date: emptyBucket(),
+    };
+
+    const legacyMain: Record<string, Record<string, SubjectClassLimit>> = {};
+    const hasScopedMainDay = new Set<string>();
+
+    if (db) {
+        try {
+            const q = query(collection(db, ROUTINE_COLLECTION), where('academicYear', '==', academicYear));
+            const snap = await getDocs(q);
+            snap.docs.forEach(d => {
+                if (!d.id.startsWith('limits_')) return;
+                const data = d.data();
+                if (!data || !data.limits || !data.className) return;
+                const cls = String(data.className);
+                const rType = data.routineType as RoutineTypeKey | undefined;
+                if (rType && ALL_ROUTINE_TYPES.includes(rType)) {
+                    byType[rType][cls] = data.limits;
+                    if (rType === 'main_day') hasScopedMainDay.add(cls);
+                    if (typeof window !== 'undefined') {
+                        try { localStorage.setItem(`subject_limits_${academicYear}_${rType}_${cls}`, JSON.stringify(data.limits)); } catch {}
+                    }
+                } else {
+                    // Legacy unscoped doc: limits_${year}_${cls}
+                    legacyMain[cls] = data.limits;
+                }
+            });
+        } catch (e) {
+            console.warn('Failed to load subject limits by type:', e);
+        }
+    }
+
+    // Populate from localStorage if missing and apply legacy fallback ONLY for main_day
+    const classes = ['6', '7', '8', '9', '10'];
+    for (const rType of ALL_ROUTINE_TYPES) {
+        for (const cls of classes) {
+            const hasDb = Object.keys(byType[rType][cls] || {}).length > 0;
+            if (!hasDb && typeof window !== 'undefined') {
+                try {
+                    const raw = localStorage.getItem(`subject_limits_${academicYear}_${rType}_${cls}`);
+                    if (raw) {
+                        byType[rType][cls] = JSON.parse(raw);
+                    }
+                } catch {}
+            }
+            if (rType === 'main_day' && !hasScopedMainDay.has(cls) && Object.keys(byType.main_day[cls] || {}).length === 0) {
+                if (legacyMain[cls]) {
+                    byType.main_day[cls] = legacyMain[cls];
+                } else if (typeof window !== 'undefined') {
+                    try {
+                        const rawLegacy = localStorage.getItem(`subject_limits_${academicYear}_${cls}`);
+                        if (rawLegacy) byType.main_day[cls] = JSON.parse(rawLegacy);
+                    } catch {}
+                }
+            }
+        }
+    }
+
+    return byType;
+};
+
 export const saveSubjectClassLimits = async (
     db: Firestore, 
     academicYear: string, 
     className: string, 
-    limits: Record<string, SubjectClassLimit>
+    limits: Record<string, SubjectClassLimit>,
+    routineType: RoutineTypeKey = 'main_day'
 ): Promise<void> => {
-    const localKey = `subject_limits_${academicYear}_${className}`;
+    const localKey = `subject_limits_${academicYear}_${routineType}_${className}`;
     if (typeof window !== 'undefined') {
         try { localStorage.setItem(localKey, JSON.stringify(limits)); } catch {}
     }
     if (!db) return;
-    const docRef = doc(db, ROUTINE_COLLECTION, `limits_${academicYear}_${className}`);
+    const docRef = doc(db, ROUTINE_COLLECTION, `limits_${academicYear}_${routineType}_${className}`);
     await setDoc(docRef, {
         className,
         academicYear,
+        routineType,
         limits,
         type: 'subject_class_limits',
         updatedAt: serverTimestamp()
-    }, { merge: true });
+    });
+};
+
+/**
+ * Clears routine data for a specific routine type (or 'all'), updating both Firestore and localStorage,
+ * and optionally clearing the corresponding subject limits so deleted routines never leave ghost data.
+ */
+export const clearRoutineDataByType = async (
+    db: Firestore,
+    academicYear: string,
+    target: RoutineTypeKey | 'all',
+    options?: {
+        standaloneClass?: string; // 'all' or '6'|'7'|'8'|'9'|'10'
+        clearLimits?: boolean;
+        daysList?: string[];
+        numPeriods?: number;
+    }
+): Promise<void> => {
+    const allClasses = ['6', '7', '8', '9', '10'];
+    const defaultDays = options?.daysList && options.daysList.length > 0
+        ? options.daysList
+        : ["রবিবার", "সোমবার", "মঙ্গলবার", "বুধবার", "বৃহস্পতিবার"];
+    const numPeriods = options?.numPeriods || 6;
+    const targetStandaloneClasses = (options?.standaloneClass && options.standaloneClass !== 'all')
+        ? [options.standaloneClass]
+        : allClasses;
+
+    const typesToClear: RoutineTypeKey[] = target === 'all' ? ALL_ROUTINE_TYPES : [target];
+
+    // 1. Main Day Routine
+    if (typesToClear.includes('main_day')) {
+        await saveRoutineSettings(db, academicYear, { mainDayReset: true });
+        if (db) {
+            const batch = writeBatch(db);
+            const q = query(collection(db, ROUTINE_COLLECTION), where('academicYear', '==', academicYear));
+            const snap = await getDocs(q);
+            const seenIds = new Set<string>();
+            snap.docs.forEach(d => {
+                if (
+                    !d.id.startsWith('columns_') &&
+                    !d.id.startsWith('date_') &&
+                    !d.id.startsWith('standalone_') &&
+                    !d.id.startsWith('limits_') &&
+                    !d.id.startsWith('settings_') &&
+                    !d.id.startsWith('days_') &&
+                    d.data()?.className &&
+                    d.data()?.day
+                ) {
+                    seenIds.add(d.id);
+                    batch.set(doc(db, ROUTINE_COLLECTION, d.id), {
+                        academicYear,
+                        className: d.data().className,
+                        day: d.data().day,
+                        periods: Array(numPeriods).fill('')
+                    });
+                }
+            });
+            allClasses.forEach(cls => {
+                defaultDays.forEach(day => {
+                    const docId = `${academicYear}_${cls}_${day}`;
+                    if (!seenIds.has(docId)) {
+                        batch.set(doc(db, ROUTINE_COLLECTION, docId), {
+                            academicYear,
+                            className: cls,
+                            day,
+                            periods: Array(numPeriods).fill('')
+                        });
+                    }
+                });
+            });
+            await batch.commit();
+        }
+    }
+
+    // 2. Main Date Routine
+    if (typesToClear.includes('main_date')) {
+        await saveDateRoutine(db, academicYear, []);
+    }
+
+    // 3. Standalone Day & Date Routines
+    const clearStandaloneDay = typesToClear.includes('standalone_day');
+    const clearStandaloneDate = typesToClear.includes('standalone_date');
+    if (clearStandaloneDay || clearStandaloneDate) {
+        for (const cls of targetStandaloneClasses) {
+            const current = await getStandaloneRoutine(db, academicYear, cls);
+            const next: StandaloneClassRoutine = {
+                ...current,
+                className: cls,
+                academicYear,
+                dayData: clearStandaloneDay ? {} : (current.dayData || {}),
+                dateRows: clearStandaloneDate ? [] : (current.dateRows || []),
+            };
+            if (clearStandaloneDay || !current.days) {
+                delete next.days;
+            } else {
+                next.days = current.days;
+            }
+            if (!next.preferredFormat) {
+                delete next.preferredFormat;
+            }
+            await saveStandaloneRoutine(db, next);
+        }
+    }
+
+    // 4. Optional Subject Limits clear for selected types/classes
+    if (options?.clearLimits) {
+        for (const rType of typesToClear) {
+            const clsList = (rType === 'standalone_day' || rType === 'standalone_date') ? targetStandaloneClasses : allClasses;
+            for (const cls of clsList) {
+                if (typeof window !== 'undefined') {
+                    try {
+                        localStorage.removeItem(`subject_limits_${academicYear}_${rType}_${cls}`);
+                        if (rType === 'main_day') localStorage.removeItem(`subject_limits_${academicYear}_${cls}`);
+                    } catch {}
+                }
+                if (db) {
+                    await deleteDoc(doc(db, ROUTINE_COLLECTION, `limits_${academicYear}_${rType}_${cls}`)).catch(() => {});
+                    if (rType === 'main_day') {
+                        await deleteDoc(doc(db, ROUTINE_COLLECTION, `limits_${academicYear}_${cls}`)).catch(() => {});
+                    }
+                }
+            }
+        }
+    }
 };
