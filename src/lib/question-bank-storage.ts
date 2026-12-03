@@ -2,6 +2,7 @@
 
 import { getFirestore, doc, getDoc, setDoc, deleteDoc, Firestore } from 'firebase/firestore';
 import { getFirebaseApp } from '@/firebase/config';
+import { ensureSequentialSerials } from '@/lib/question-bank-serials';
 
 export interface BankQuestion {
   id: string;
@@ -58,8 +59,12 @@ export function getBankQuestions(): BankQuestion[] {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    const list = Array.isArray(parsed) ? parsed : [];
+    const rawList = Array.isArray(parsed) ? parsed : [];
+    const { list, changed } = ensureSequentialSerials(rawList);
     memoryCache = list;
+    if (changed) {
+      saveLocalBankQuestions(list);
+    }
     return [...list];
   } catch (err) {
     console.warn('Failed to read question bank from localStorage:', err);
@@ -166,16 +171,16 @@ export async function fetchBankQuestionsFromFirestore(providedDb?: Firestore | n
     }
   }
 
-  const unifiedList = Array.from(mergedMap.values());
+  const { list: unifiedList, changed: serialsRepaired } = ensureSequentialSerials(Array.from(mergedMap.values()));
   saveLocalBankQuestions(unifiedList);
 
-  // If local had items not yet on the central server (e.g. 140 questions from PC), POST them to /api/question-bank!
-  if (typeof window !== 'undefined' && (pendingLocalItems.length > 0 || (serverList.length === 0 && unifiedList.length > 0))) {
+  // If local had items not yet on the central server (e.g. 140 questions from PC), or serials were repaired, POST to /api/question-bank!
+  if (typeof window !== 'undefined' && (pendingLocalItems.length > 0 || serialsRepaired || (serverList.length === 0 && unifiedList.length > 0))) {
     try {
       await fetch('/api/question-bank', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ questions: pendingLocalItems.length > 0 ? pendingLocalItems : unifiedList })
+        body: JSON.stringify({ questions: serialsRepaired ? unifiedList : (pendingLocalItems.length > 0 ? pendingLocalItems : unifiedList) })
       });
       console.log(`[QuestionBank] Successfully synced ${unifiedList.length} questions to /api/question-bank!`);
     } catch (e) {
@@ -200,7 +205,7 @@ export async function fetchBankQuestionsFromFirestore(providedDb?: Firestore | n
             }
           }
           if (updatedFromFirestore) {
-            const finalUnified = Array.from(mergedMap.values());
+            const { list: finalUnified } = ensureSequentialSerials(Array.from(mergedMap.values()));
             saveLocalBankQuestions(finalUnified);
             return finalUnified;
           }
@@ -237,10 +242,12 @@ export function addQuestionsToBank(
 ): { addedCount: number; savedItems: BankQuestion[] } {
   if (typeof window === 'undefined') return { addedCount: 0, savedItems: [] };
   
-  const existing = getBankQuestions();
+  const { list: existing } = ensureSequentialSerials(getBankQuestions());
   const savedItems: BankQuestion[] = [];
+  const baseTimestamp = Date.now();
 
-  for (const item of newItems) {
+  for (let idx = 0; idx < newItems.length; idx++) {
+    const item = newItems[idx];
     const cleanClass = String(item.classId || '10').trim();
     const cleanSubj = item.subject?.trim() || 'সাধারণ';
     const cleanChap = item.chapter?.trim() || 'সাধারণ অধ্যায়';
@@ -248,36 +255,6 @@ export function addQuestionsToBank(
     const cleanContent = item.content?.trim();
 
     if (!cleanContent) continue;
-
-    // Filter existing questions that share the EXACT same class, subject, chapter, and type
-    const matchingExisting = existing.filter(q => 
-      String(q.classId).trim() === cleanClass &&
-      normalizeText(q.subject) === normalizeText(cleanSubj) &&
-      normalizeText(q.chapter) === normalizeText(cleanChap) &&
-      q.type === cleanType
-    );
-
-    // Find highest serial number currently recorded for this specific group
-    const maxSerial = matchingExisting.reduce((max, q) => Math.max(max, q.serialNo || 0), 0);
-    const newSerial = maxSerial + 1;
-
-    const newQuestion: BankQuestion = {
-      id: 'qb_' + Date.now().toString(36) + '_' + Math.random().toString(36).substr(2, 7),
-      classId: cleanClass,
-      subject: cleanSubj,
-      chapter: cleanChap,
-      type: cleanType,
-      content: cleanContent,
-      options: item.options || [],
-      ...(item.imageUrl ? { imageUrl: item.imageUrl } : {}),
-      serialNo: newSerial,
-      createdAt: new Date().toISOString(),
-      source: item.source || 'ai',
-      ...(item.board?.trim() ? { board: item.board.trim() } : {}),
-      ...(item.year?.trim() ? { year: item.year.trim() } : {}),
-      marks: item.marks || (cleanType === 'creative' ? 10 : cleanType === 'short' ? 2 : 1),
-      syncedToCloud: true
-    };
 
     // Dedup: skip if same type+subject+chapter+class and first 60 chars of content match
     const contentKey = normalizeText(cleanContent).substring(0, 60);
@@ -293,7 +270,36 @@ export function addQuestionsToBank(
       continue;
     }
 
-        existing.push(newQuestion);
+    // Filter existing questions that share the same class, subject, and type (across all chapters)
+    const matchingExisting = existing.filter(q => 
+      String(q.classId).trim() === cleanClass &&
+      normalizeText(q.subject) === normalizeText(cleanSubj) &&
+      q.type === cleanType
+    );
+
+    // Find highest serial number currently recorded for this class + subject + type
+    const maxSerial = matchingExisting.reduce((max, q) => Math.max(max, Number(q.serialNo) || 0), 0);
+    const newSerial = maxSerial + 1;
+
+    const newQuestion: BankQuestion = {
+      id: 'qb_' + baseTimestamp.toString(36) + '_' + Math.random().toString(36).substr(2, 7),
+      classId: cleanClass,
+      subject: cleanSubj,
+      chapter: cleanChap,
+      type: cleanType,
+      content: cleanContent,
+      options: item.options || [],
+      ...(item.imageUrl ? { imageUrl: item.imageUrl } : {}),
+      serialNo: newSerial,
+      createdAt: new Date(baseTimestamp + idx).toISOString(),
+      source: item.source || 'ai',
+      ...(item.board?.trim() ? { board: item.board.trim() } : {}),
+      ...(item.year?.trim() ? { year: item.year.trim() } : {}),
+      marks: item.marks || (cleanType === 'creative' ? 10 : cleanType === 'short' ? 2 : 1),
+      syncedToCloud: true
+    };
+
+    existing.push(newQuestion);
     savedItems.push(newQuestion);
   }
 

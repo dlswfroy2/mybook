@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import fs from 'fs';
 import path from 'path';
+import { ensureSequentialSerials, getSerialGroupKey } from '@/lib/question-bank-serials';
 
 const DATA_DIR = path.join(process.cwd(), 'data');
 const FILE_PATH = path.join(DATA_DIR, 'question-bank.json');
@@ -39,7 +40,11 @@ function saveStoredQuestions(questions: any[]): boolean {
 
 // GET: Return all questions from central server
 export async function GET() {
-  const questions = getStoredQuestions();
+  const rawQuestions = getStoredQuestions();
+  const { list: questions, changed } = ensureSequentialSerials(rawQuestions);
+  if (changed) {
+    saveStoredQuestions(questions);
+  }
   return NextResponse.json({
     success: true,
     total: questions.length,
@@ -51,17 +56,21 @@ export async function GET() {
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
-    const existing = getStoredQuestions();
+    const { list: existing } = ensureSequentialSerials(getStoredQuestions());
     const mergedMap = new Map<string, any>();
+    const maxSerialByGroup = new Map<string, number>();
 
-    // 1. Add existing
+    // 1. Add existing and track highest serialNo per (classId + subject + type)
     for (const q of existing) {
       if (q && q.id) {
         mergedMap.set(q.id, q);
+        const gKey = getSerialGroupKey(q);
+        const prevMax = maxSerialByGroup.get(gKey) || 0;
+        maxSerialByGroup.set(gKey, Math.max(prevMax, Number(q.serialNo) || 0));
       }
     }
 
-    // 2. Add incoming items
+    // 2. Add incoming items, guaranteeing sequential serialNo after the server's last serial
     const incoming: any[] = Array.isArray(body?.questions) 
       ? body.questions 
       : Array.isArray(body?.items) 
@@ -72,11 +81,18 @@ export async function POST(req: NextRequest) {
 
     for (const inQ of incoming) {
       if (inQ && inQ.id && inQ.content) {
-        mergedMap.set(inQ.id, inQ);
+        if (mergedMap.has(inQ.id)) {
+          mergedMap.set(inQ.id, inQ);
+        } else {
+          const gKey = getSerialGroupKey(inQ);
+          const nextSerial = (maxSerialByGroup.get(gKey) || 0) + 1;
+          maxSerialByGroup.set(gKey, nextSerial);
+          mergedMap.set(inQ.id, { ...inQ, serialNo: nextSerial });
+        }
       }
     }
 
-    const unified = Array.from(mergedMap.values());
+    const { list: unified } = ensureSequentialSerials(Array.from(mergedMap.values()));
     saveStoredQuestions(unified);
 
     return NextResponse.json({

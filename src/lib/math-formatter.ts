@@ -7,6 +7,13 @@ import katex from 'katex';
 export function formatMathToHtml(text: string): string {
   if (!text) return '';
 
+  const tokens: string[] = [];
+  const stashToken = (html: string) => {
+    const idx = tokens.length;
+    tokens.push(html);
+    return `\uE000${idx}\uE001`;
+  };
+
   // 1. Clean markdown headers and bold
   text = text.replace(/\*\*([^*]+?)\*\*/g, '<strong>$1</strong>');
   text = text.replace(/(^|[^\*])\*([^\*]+?)\*([^\*]|$)/g, '$1<strong>$2</strong>$3');
@@ -14,10 +21,13 @@ export function formatMathToHtml(text: string): string {
   // 2. Unbalanced / Escaped bracket fixes
   text = text.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
 
+  // Helper for 2-level nested braces inside LaTeX commands
+  const B2 = String.raw`\{(?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*\}`;
+
   // 3. Convert $$ ... $$ (display math)
   text = text.replace(/\$\$([\s\S]+?)\$\$/g, (_, math) => {
     try {
-      return katex.renderToString(math.trim(), { throwOnError: false, displayMode: true, output: 'html' });
+      return stashToken(katex.renderToString(math.trim(), { throwOnError: false, displayMode: true, output: 'html' }));
     } catch {
       return `$$${math}$$`;
     }
@@ -26,7 +36,7 @@ export function formatMathToHtml(text: string): string {
   // 4. Convert $ ... $ (inline math)
   text = text.replace(/\$([^$\n]+?)\$/g, (_, math) => {
     try {
-      return katex.renderToString(math.trim(), { throwOnError: false, displayMode: false, output: 'html' });
+      return stashToken(katex.renderToString(math.trim(), { throwOnError: false, displayMode: false, output: 'html' }));
     } catch {
       return `$${math}$`;
     }
@@ -35,54 +45,44 @@ export function formatMathToHtml(text: string): string {
   // 5. Convert \[ ... \] and \( ... \)
   text = text.replace(/\\\[([\s\S]+?)\\\]/g, (_, math) => {
     try {
-      return katex.renderToString(math.trim(), { throwOnError: false, displayMode: true, output: 'html' });
+      return stashToken(katex.renderToString(math.trim(), { throwOnError: false, displayMode: true, output: 'html' }));
     } catch {
       return math;
     }
   });
   text = text.replace(/\\\(([\s\S]+?)\\\)/g, (_, math) => {
     try {
-      return katex.renderToString(math.trim(), { throwOnError: false, displayMode: false, output: 'html' });
+      return stashToken(katex.renderToString(math.trim(), { throwOnError: false, displayMode: false, output: 'html' }));
     } catch {
       return math;
     }
   });
 
-  // 6. Standalone \sqrt expressions
-  const sqrtChainedRegex = /\\sqrt(?:\[[^\]]+\])?\{[^}]+\}(?:\s*(?:\\cdot|\\times|\+|-|\/|\*|=)\s*\\sqrt(?:\[[^\]]+\])?\{[^}]+\})*/g;
-  text = text.replace(sqrtChainedRegex, (math) => {
+  // 6. Standalone \log, \frac, and \sqrt expressions in a single left-to-right pass
+  //    so nested commands like \log_{\sqrt{5}} 125, \frac{\sqrt{5}}{2}, or \sqrt{\frac{1}{2}}
+  //    render once as a whole and never get double-rendered by KaTeX.
+  const logPattern = String.raw`\\log(?:_(?:${B2}|[a-zA-Z0-9]+))?(?:\s*(?:\([^)]+\)|${B2}|[a-zA-Z0-9]+))?`;
+  const fracPattern = String.raw`\\frac\s*${B2}\s*${B2}`;
+  const sqrtUnitPattern = String.raw`\\sqrt(?:\[[^\]]+\])?\s*${B2}`;
+  const sqrtChainedPattern = String.raw`${sqrtUnitPattern}(?:\s*(?:\\cdot|\\times|\+|-|\/|\*|=)\s*${sqrtUnitPattern})*`;
+  const combinedLatexRegex = new RegExp(`(${logPattern}|${fracPattern}|${sqrtChainedPattern})`, 'g');
+
+  text = text.replace(combinedLatexRegex, (math) => {
     try {
-      return katex.renderToString(math.trim(), { throwOnError: false, displayMode: false, output: 'html' });
+      return stashToken(katex.renderToString(math.trim(), { throwOnError: false, displayMode: false, output: 'html' }));
     } catch {
       return math;
     }
   });
 
-  // 7. Standalone \frac{...}{...}
-  text = text.replace(/\\frac\{((?:[^{}]|\{[^{}]*\})*)\}\s*\{((?:[^{}]|\{[^{}]*\})*)\}/g, (match, num, den) => {
-    try {
-      return katex.renderToString(`\\frac{${num}}{${den}}`, { throwOnError: false, displayMode: false, output: 'html' });
-    } catch {
-      return `<span class="math-frac"><span class="math-num">${num}</span><span class="math-den">${den}</span></span>`;
-    }
-  });
-
-  // 8. Standalone \log expressions: \log_x 400
-  const logRegex = /\\log(?:_[a-zA-Z0-9]+|_\{[^}]+\})?(?:\s*(?:\([^)]+\)|[a-zA-Z0-9]+))?/g;
-  text = text.replace(logRegex, (match) => {
-    try {
-      return katex.renderToString(match.trim(), { throwOnError: false, displayMode: false, output: 'html' });
-    } catch {
-      return match;
-    }
-  });
-
-  // 9. Recurring decimals (পৌনঃপুনিক) outside math tags: \dot{5} -> 5̇
+  // 7. Recurring decimals (পৌনঃপুনিক) outside math tags: \dot{5} -> 5̇
   text = text.replace(/\\dot\{([^}]+)\}/g, (_, inner) => {
-    return `<span style="display:inline-block;position:relative;text-align:center;padding-top:2px;"><span style="position:absolute;top:-0.45em;left:0;right:0;font-size:1.1em;line-height:1;text-align:center;">•</span>${inner}</span>`;
+    return stashToken(
+      `<span style="display:inline-block;position:relative;text-align:center;padding-top:2px;"><span style="position:absolute;top:-0.45em;left:0;right:0;font-size:1.1em;line-height:1;text-align:center;">•</span>${inner}</span>`
+    );
   });
 
-  // 10. Chemistry & Physics formulas outside math tags
+  // 8. Chemistry & Physics formulas outside math tags
   // Chemical subscript numbers: H_2O, CO_2, H_2SO_4, CaCO_3
   text = text.replace(/([A-Z][a-z]?)_\{?(\d+)\}?/g, '$1<sub>$2</sub>');
   // Chemical and atomic ions: Fe^{2+}, Na^+, Cl^-, SO_4^{2-}
@@ -138,6 +138,7 @@ export function formatMathToHtml(text: string): string {
     .replace(/\\infty/g, ' ∞ ')
     .replace(/\\therefore/g, ' ∴ ')
     .replace(/\\because/g, ' ∵ ')
+    .replace(/\^\{?\s*(?:\\circ|\\degree)\s*\}?/g, '°')
     .replace(/\\circ/g, '°')
     .replace(/\\degree/g, '°')
     .replace(/\\angle/g, '∠')
@@ -160,6 +161,9 @@ export function formatMathToHtml(text: string): string {
     };
     return p1.split('').map((c: string) => superMap[c] || c).join('');
   });
+
+  // 10. Restore tokenized KaTeX / HTML spans
+  text = text.replace(/\uE000(\d+)\uE001/g, (_, idx) => tokens[Number(idx)] ?? '');
 
   return text;
 }

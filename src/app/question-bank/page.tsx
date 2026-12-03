@@ -2423,8 +2423,7 @@ export default function QuestionBankPage() {
       </Dialog>
 
       <style dangerouslySetInnerHTML={{ __html: `
-        .bank-table-cell .math-rendered { max-width: 100%; overflow-wrap: anywhere; word-break: break-word; }
-        .bank-table-cell .math-rendered .katex { white-space: normal !important; max-width: 100%; }
+        .bank-table-cell .math-rendered { max-width: 100%; overflow-x: auto; overflow-y: hidden; overflow-wrap: anywhere; word-break: break-word; }
         .math-rendered .katex { font-size: 1.05em; line-height: 1.2; text-indent: 0; }
         .math-rendered .katex-display { margin: 0.5em 0; overflow-x: auto; overflow-y: hidden; }
         .math-rendered .math-frac { display: inline-flex; flex-direction: column; vertical-align: middle; text-align: center; font-size: 0.88em; margin: 0 2px; }
