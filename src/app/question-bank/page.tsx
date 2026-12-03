@@ -396,7 +396,7 @@ function renderMcqFormatted(
     <div className="w-full min-w-0">
       {/* Question stem */}
       <div 
-        className="font-medium text-justify my-0.5 math-rendered break-words"
+        className="font-medium text-justify my-0.5 math-rendered break-words [overflow-wrap:anywhere]"
         dangerouslySetInnerHTML={{ __html: formatMathToHtml(stem) }}
       />
       {imageUrl && (
@@ -410,7 +410,7 @@ function renderMcqFormatted(
           <div key={i} className={cn("flex items-start gap-1 math-rendered min-w-0", isNowrap && "whitespace-nowrap")}>
             <span className="font-bold shrink-0">{opt.letter}</span>
             <span 
-              className={cn("flex-1 text-left min-w-0 break-words", isNowrap && "whitespace-nowrap")}
+              className={cn("flex-1 text-left min-w-0 break-words [overflow-wrap:anywhere]", isNowrap && "whitespace-nowrap")}
               dangerouslySetInnerHTML={{ __html: formatMathToHtml(opt.text) }}
             />
           </div>
@@ -1773,20 +1773,17 @@ export default function QuestionBankPage() {
         {/* TABLE 1: বহুনির্বাচনী প্রশ্ন (MCQ TABLE)                     */}
         {/* ────────────────────────────────────────────────────────── */}
         {(activeTab === 'all' || activeTab === 'mcq') && mcqQuestions.length > 0 && (
-          <div
-            className="bg-white rounded-lg shadow-sm border-2 border-black overflow-x-auto w-full"
-            style={{ WebkitOverflowScrolling: 'touch', touchAction: 'pan-x pan-y' }}
-          >
-            <table className="w-full min-w-full border-collapse text-black">
+          <div className="bg-white rounded-lg shadow-sm border-2 border-black overflow-hidden w-full">
+            <table className="w-full table-fixed border-collapse text-black">
               <thead>
                 <tr className="border-b-2 border-black bg-slate-100">
-                  <th className="w-12 sm:w-[10%] text-center font-black text-xs sm:text-sm py-2.5 px-1.5 sm:px-2 border-r-2 border-black">
+                  <th className="w-11 sm:w-20 md:w-24 text-center font-black text-[11px] sm:text-sm py-2.5 px-1 sm:px-2 border-r-2 border-black">
                     ক্রমিক নং
                   </th>
-                  <th className="text-center font-black text-xs sm:text-sm py-2.5 px-3 sm:px-4 border-r-2 border-black">
+                  <th className="text-center font-black text-xs sm:text-sm py-2.5 px-2 sm:px-4 border-r-2 border-black">
                     বহুনির্বাচনী প্রশ্ন ({toBengaliNumber(mcqQuestions.length)}টি)
                   </th>
-                  <th className="w-20 sm:w-[15%] text-center font-black text-xs sm:text-sm py-2.5 px-1.5 sm:px-2">
+                  <th className="w-[68px] sm:w-28 md:w-36 text-center font-black text-[11px] sm:text-sm py-2.5 px-1 sm:px-2 leading-tight">
                     <button
                       type="button"
                       onClick={() => handleSelectAllType(mcqQuestions)}
@@ -1811,12 +1808,12 @@ export default function QuestionBankPage() {
                       )}
                     >
                       {/* Column 1: Serial No */}
-                      <td className="text-center font-bold text-sm sm:text-base py-3 px-1.5 sm:px-2 border-r-2 border-black align-top">
+                      <td className="text-center font-bold text-xs sm:text-base py-3 px-1 sm:px-2 border-r-2 border-black align-top">
                         {toBengaliNumber(q.serialNo)}।
                       </td>
 
                       {/* Column 2: Question Content with formatted options */}
-                      <td className="py-3 px-2.5 sm:px-4 border-r-2 border-black align-top text-xs sm:text-sm leading-relaxed min-w-0">
+                      <td className="py-3 px-2 sm:px-4 border-r-2 border-black align-top text-xs sm:text-sm leading-relaxed min-w-0 bank-table-cell">
                         <div className="font-medium text-slate-900 math-rendered min-w-0">
                           {renderMcqFormatted(q.content, q.options, q.imageUrl, { isPreviewTable: true })}
                         </div>
@@ -1824,7 +1821,7 @@ export default function QuestionBankPage() {
                       </td>
 
                       {/* Column 3: Checkbox */}
-                      <td className="text-center py-3 px-1.5 sm:px-2 align-middle">
+                      <td className="text-center py-3 px-1 sm:px-2 align-middle">
                         <div className="flex justify-center items-center">
                           <input
                             type="checkbox"
@@ -1847,20 +1844,17 @@ export default function QuestionBankPage() {
         {/* TABLE 2: সৃজনশীল প্রশ্ন (CREATIVE TABLE)                    */}
         {/* ────────────────────────────────────────────────────────── */}
         {(activeTab === 'all' || activeTab === 'creative') && creativeQuestions.length > 0 && (
-          <div
-            className="bg-white rounded-lg shadow-sm border-2 border-black overflow-x-auto w-full"
-            style={{ WebkitOverflowScrolling: 'touch', touchAction: 'pan-x pan-y' }}
-          >
-            <table className="w-full min-w-full border-collapse text-black">
+          <div className="bg-white rounded-lg shadow-sm border-2 border-black overflow-hidden w-full">
+            <table className="w-full table-fixed border-collapse text-black">
               <thead>
                 <tr className="border-b-2 border-black bg-slate-100">
-                  <th className="w-12 sm:w-[10%] text-center font-black text-xs sm:text-sm py-2.5 px-1.5 sm:px-2 border-r-2 border-black">
+                  <th className="w-11 sm:w-20 md:w-24 text-center font-black text-[11px] sm:text-sm py-2.5 px-1 sm:px-2 border-r-2 border-black">
                     ক্রমিক নং
                   </th>
-                  <th className="text-center font-black text-xs sm:text-sm py-2.5 px-3 sm:px-4 border-r-2 border-black">
+                  <th className="text-center font-black text-xs sm:text-sm py-2.5 px-2 sm:px-4 border-r-2 border-black">
                     সৃজনশীল প্রশ্ন ({toBengaliNumber(creativeQuestions.length)}টি)
                   </th>
-                  <th className="w-20 sm:w-[15%] text-center font-black text-xs sm:text-sm py-2.5 px-1.5 sm:px-2">
+                  <th className="w-[68px] sm:w-28 md:w-36 text-center font-black text-[11px] sm:text-sm py-2.5 px-1 sm:px-2 leading-tight">
                     <button
                       type="button"
                       onClick={() => handleSelectAllType(creativeQuestions)}
@@ -1885,12 +1879,12 @@ export default function QuestionBankPage() {
                       )}
                     >
                       {/* Column 1: Serial No */}
-                      <td className="text-center font-bold text-sm sm:text-base py-3 px-1.5 sm:px-2 border-r-2 border-black align-top">
+                      <td className="text-center font-bold text-xs sm:text-base py-3 px-1 sm:px-2 border-r-2 border-black align-top">
                         {toBengaliNumber(q.serialNo)}।
                       </td>
 
                       {/* Column 2: Question Content */}
-                      <td className="py-2.5 px-2.5 sm:px-4 border-r-2 border-black align-top text-xs sm:text-sm leading-relaxed min-w-0">
+                      <td className="py-2.5 px-2 sm:px-4 border-r-2 border-black align-top text-xs sm:text-sm leading-relaxed min-w-0 bank-table-cell">
                         <div className="font-medium text-slate-900 min-w-0">
                           {renderCreativeWithDiagram(q.content, selectedSubject, q.imageUrl)}
                         </div>
@@ -1898,7 +1892,7 @@ export default function QuestionBankPage() {
                       </td>
 
                       {/* Column 3: Checkbox */}
-                      <td className="text-center py-3 px-1.5 sm:px-2 align-middle">
+                      <td className="text-center py-3 px-1 sm:px-2 align-middle">
                         <div className="flex justify-center items-center">
                           <input
                             type="checkbox"
@@ -1921,20 +1915,17 @@ export default function QuestionBankPage() {
         {/* TABLE 3: সংক্ষিপ্ত প্রশ্ন (SHORT QUESTIONS TABLE)             */}
         {/* ────────────────────────────────────────────────────────── */}
         {(activeTab === 'all' || activeTab === 'short') && shortQuestions.length > 0 && (
-          <div
-            className="bg-white rounded-lg shadow-sm border-2 border-black overflow-x-auto w-full"
-            style={{ WebkitOverflowScrolling: 'touch', touchAction: 'pan-x pan-y' }}
-          >
-            <table className="w-full min-w-full border-collapse text-black">
+          <div className="bg-white rounded-lg shadow-sm border-2 border-black overflow-hidden w-full">
+            <table className="w-full table-fixed border-collapse text-black">
               <thead>
                 <tr className="border-b-2 border-black bg-slate-100">
-                  <th className="w-12 sm:w-[10%] text-center font-black text-xs sm:text-sm py-2.5 px-1.5 sm:px-2 border-r-2 border-black">
+                  <th className="w-11 sm:w-20 md:w-24 text-center font-black text-[11px] sm:text-sm py-2.5 px-1 sm:px-2 border-r-2 border-black">
                     ক্রমিক নং
                   </th>
-                  <th className="text-center font-black text-xs sm:text-sm py-2.5 px-3 sm:px-4 border-r-2 border-black">
+                  <th className="text-center font-black text-xs sm:text-sm py-2.5 px-2 sm:px-4 border-r-2 border-black">
                     সংক্ষিপ্ত প্রশ্ন ({toBengaliNumber(shortQuestions.length)}টি)
                   </th>
-                  <th className="w-20 sm:w-[15%] text-center font-black text-xs sm:text-sm py-2.5 px-1.5 sm:px-2">
+                  <th className="w-[68px] sm:w-28 md:w-36 text-center font-black text-[11px] sm:text-sm py-2.5 px-1 sm:px-2 leading-tight">
                     <button
                       type="button"
                       onClick={() => handleSelectAllType(shortQuestions)}
@@ -1959,12 +1950,12 @@ export default function QuestionBankPage() {
                       )}
                     >
                       {/* Column 1: Serial No */}
-                      <td className="text-center font-bold text-sm sm:text-base py-3 px-1.5 sm:px-2 border-r-2 border-black align-top">
+                      <td className="text-center font-bold text-xs sm:text-base py-3 px-1 sm:px-2 border-r-2 border-black align-top">
                         {toBengaliNumber(q.serialNo)}।
                       </td>
 
                       {/* Column 2: Question Content */}
-                      <td className="py-2.5 px-2.5 sm:px-4 border-r-2 border-black align-top text-xs sm:text-sm leading-relaxed min-w-0">
+                      <td className="py-2.5 px-2 sm:px-4 border-r-2 border-black align-top text-xs sm:text-sm leading-relaxed min-w-0 bank-table-cell">
                         <div 
                           className="font-medium text-slate-900 math-rendered space-y-0.5 min-w-0"
                           dangerouslySetInnerHTML={{ __html: formatContentWithBoardMarks(q.content, { isShortQuestion: true }) }}
@@ -1978,7 +1969,7 @@ export default function QuestionBankPage() {
                       </td>
 
                       {/* Column 3: Checkbox */}
-                      <td className="text-center py-3 px-1.5 sm:px-2 align-middle">
+                      <td className="text-center py-3 px-1 sm:px-2 align-middle">
                         <div className="flex justify-center items-center">
                           <input
                             type="checkbox"
@@ -2432,6 +2423,8 @@ export default function QuestionBankPage() {
       </Dialog>
 
       <style dangerouslySetInnerHTML={{ __html: `
+        .bank-table-cell .math-rendered { max-width: 100%; overflow-wrap: anywhere; word-break: break-word; }
+        .bank-table-cell .math-rendered .katex { white-space: normal !important; max-width: 100%; }
         .math-rendered .katex { font-size: 1.05em; line-height: 1.2; text-indent: 0; }
         .math-rendered .katex-display { margin: 0.5em 0; overflow-x: auto; overflow-y: hidden; }
         .math-rendered .math-frac { display: inline-flex; flex-direction: column; vertical-align: middle; text-align: center; font-size: 0.88em; margin: 0 2px; }
