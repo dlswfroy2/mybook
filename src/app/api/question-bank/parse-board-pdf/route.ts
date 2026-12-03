@@ -13,11 +13,12 @@ export async function POST(req: NextRequest) {
       classId,
       subject,
       chapters,
+      fixedChapter,
     } = body || {};
 
     if (!Array.isArray(mediaDataUris) || mediaDataUris.length === 0) {
       return NextResponse.json(
-        { success: false, error: 'কোনো PDF বা পৃষ্ঠার ডাটা পাওয়া যায়নি।' },
+        { success: false, error: 'কোনো PDF বা ছবির ডাটা পাওয়া যায়নি।' },
         { status: 400 }
       );
     }
@@ -36,6 +37,7 @@ export async function POST(req: NextRequest) {
       classId: String(classId),
       subject: String(subject),
       chapters: Array.isArray(chapters) ? chapters : undefined,
+      fixedChapter: typeof fixedChapter === 'string' && fixedChapter.trim() ? fixedChapter.trim() : undefined,
     });
 
     return NextResponse.json({

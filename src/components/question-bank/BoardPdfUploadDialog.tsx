@@ -99,7 +99,8 @@ export function BoardPdfUploadDialog({
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [step, setStep] = useState<'upload' | 'review'>('upload');
-  const [pdfFile, setPdfFile] = useState<File | null>(null);
+  const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
+  const [uploadMode, setUploadMode] = useState<'none' | 'pdf' | 'images'>('none');
   const [totalPages, setTotalPages] = useState<number>(0);
   const [startPage, setStartPage] = useState<string>('1');
   const [endPage, setEndPage] = useState<string>('1');
@@ -110,6 +111,7 @@ export function BoardPdfUploadDialog({
   const [customYear, setCustomYear] = useState<string>('');
   const [classId, setClassId] = useState<string>(initialClassId || '10');
   const [subject, setSubject] = useState<string>(initialSubject || 'গণিত');
+  const [selectedChapter, setSelectedChapter] = useState<string>('auto');
 
   const [isParsing, setIsParsing] = useState(false);
   const [progressText, setProgressText] = useState('');
@@ -149,15 +151,32 @@ export function BoardPdfUploadDialog({
     return foundKey ? map[foundKey] : ['সাধারণ অধ্যায়'];
   }, [classId, subject]);
 
+  useEffect(() => {
+    if (selectedChapter !== 'auto' && !availableChapters.includes(selectedChapter)) {
+      setSelectedChapter('auto');
+    }
+  }, [availableChapters, selectedChapter]);
+
   const resolvedBoard = board === 'অন্যান্য' ? (customBoard.trim() || 'বোর্ড পরীক্ষা') : board;
   const resolvedYear = year === 'অন্যান্য' ? customYear.trim() : year;
 
+  const isPdfFile = (file: File) =>
+    file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
+
+  const isImageFile = (file: File) =>
+    file.type === 'image/jpeg' ||
+    file.type === 'image/jpg' ||
+    file.type === 'image/png' ||
+    /\.(jpe?g|png)$/i.test(file.name);
+
   const resetDialog = () => {
     setStep('upload');
-    setPdfFile(null);
+    setSelectedFiles([]);
+    setUploadMode('none');
     setTotalPages(0);
     setStartPage('1');
     setEndPage('1');
+    setSelectedChapter('auto');
     setReviewList([]);
     setRenderedPageImages([]);
     setCropTarget(null);
@@ -167,30 +186,76 @@ export function BoardPdfUploadDialog({
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
-  const handleFileChange = async (file: File | null) => {
-    if (!file) return;
-    if (file.type !== 'application/pdf' && !file.name.toLowerCase().endsWith('.pdf')) {
-      toast({ variant: 'destructive', title: 'শুধুমাত্র PDF ফাইল আপলোড করুন' });
+  const handleFileChange = async (fileList: FileList | null) => {
+    if (!fileList || fileList.length === 0) return;
+    const files = Array.from(fileList);
+    const pdfs = files.filter(isPdfFile);
+    const images = files.filter(isImageFile);
+
+    if (pdfs.length === 0 && images.length === 0) {
+      toast({ variant: 'destructive', title: 'শুধুমাত্র PDF, JPG বা PNG ফাইল আপলোড করুন' });
       return;
     }
-    setPdfFile(file);
-    setTotalPages(0);
 
-    try {
-      const pdfjsLib = await import('pdfjs-dist');
-      pdfjsLib.GlobalWorkerOptions.workerSrc = '/pdf.worker.min.mjs';
-      const arrayBuf = await file.arrayBuffer();
-      const pdfDoc = await pdfjsLib.getDocument({ data: arrayBuf }).promise;
-      const pages = pdfDoc.numPages || 1;
-      setTotalPages(pages);
-      setStartPage('1');
-      setEndPage(String(pages));
-    } catch (err) {
-      console.warn('Could not read page count via pdfjs-dist, fallback will be used:', err);
-      setTotalPages(1);
-      setStartPage('1');
-      setEndPage('1');
+    if (pdfs.length > 0) {
+      const pdf = pdfs[0];
+      setSelectedFiles([pdf]);
+      setUploadMode('pdf');
+      setTotalPages(0);
+
+      try {
+        const pdfjsLib = await import('pdfjs-dist');
+        pdfjsLib.GlobalWorkerOptions.workerSrc = '/pdf.worker.min.mjs';
+        const arrayBuf = await pdf.arrayBuffer();
+        const pdfDoc = await pdfjsLib.getDocument({ data: arrayBuf }).promise;
+        const pages = pdfDoc.numPages || 1;
+        setTotalPages(pages);
+        setStartPage('1');
+        setEndPage(String(pages));
+      } catch (err) {
+        console.warn('Could not read page count via pdfjs-dist, fallback will be used:', err);
+        setTotalPages(1);
+        setStartPage('1');
+        setEndPage('1');
+      }
+      return;
     }
+
+    setSelectedFiles(images);
+    setUploadMode('images');
+    setTotalPages(images.length);
+    setStartPage('1');
+    setEndPage(String(images.length));
+  };
+
+  const normalizeImageFileToDataUri = async (file: File): Promise<string> => {
+    const rawUri = await fileToBase64(file);
+    return new Promise((resolve) => {
+      const img = new Image();
+      img.onload = () => {
+        const w = img.naturalWidth || img.width;
+        const h = img.naturalHeight || img.height;
+        const maxDim = 2000;
+        const scale = Math.max(w, h) > maxDim ? maxDim / Math.max(w, h) : 1;
+        const dw = Math.max(1, Math.round(w * scale));
+        const dh = Math.max(1, Math.round(h * scale));
+
+        const canvas = document.createElement('canvas');
+        canvas.width = dw;
+        canvas.height = dh;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(rawUri);
+          return;
+        }
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, dw, dh);
+        ctx.drawImage(img, 0, 0, dw, dh);
+        resolve(canvas.toDataURL('image/jpeg', 0.9));
+      };
+      img.onerror = () => resolve(rawUri);
+      img.src = rawUri;
+    });
   };
 
   const renderPdfPagesToImages = async (file: File, fromPage: number, toPage: number): Promise<string[]> => {
@@ -233,25 +298,32 @@ export function BoardPdfUploadDialog({
     });
 
   const handleAnalyzePdf = async () => {
-    if (!pdfFile) {
-      toast({ variant: 'destructive', title: 'প্রথমে একটি বোর্ড প্রশ্ন PDF সিলেক্ট করুন' });
+    if (selectedFiles.length === 0) {
+      toast({ variant: 'destructive', title: 'প্রথমে একটি বোর্ড প্রশ্ন PDF অথবা JPG/PNG ছবি সিলেক্ট করুন' });
       return;
     }
 
     setIsParsing(true);
     setProgressPercent(5);
-    setProgressText('PDF ফাইল প্রস্তুত করা হচ্ছে...');
+    setProgressText(uploadMode === 'images' ? 'ছবি প্রস্তুত করা হচ্ছে...' : 'PDF ফাইল প্রস্তুত করা হচ্ছে...');
 
     try {
       const sPage = Math.max(1, parseInt(startPage, 10) || 1);
       const ePage = Math.max(sPage, Math.min(totalPages || sPage, parseInt(endPage, 10) || totalPages || sPage));
+      const fixedChap = selectedChapter !== 'auto' ? selectedChapter : undefined;
 
       let pageImages: string[] = [];
-      try {
-        setProgressText(`পৃষ্ঠা ${toBengaliNumber(sPage)} থেকে ${toBengaliNumber(ePage)} ইমেজে রূপান্তর হচ্ছে...`);
-        pageImages = await renderPdfPagesToImages(pdfFile, sPage, ePage);
-      } catch (renderErr) {
-        console.warn('PDF canvas rendering fallback:', renderErr);
+      if (uploadMode === 'images') {
+        const slicedFiles = selectedFiles.slice(sPage - 1, ePage);
+        setProgressText(`ছবি (${toBengaliNumber(slicedFiles.length)}টি) প্রস্তুত করা হচ্ছে...`);
+        pageImages = await Promise.all(slicedFiles.map(normalizeImageFileToDataUri));
+      } else {
+        try {
+          setProgressText(`পৃষ্ঠা ${toBengaliNumber(sPage)} থেকে ${toBengaliNumber(ePage)} ইমেজে রূপান্তর হচ্ছে...`);
+          pageImages = await renderPdfPagesToImages(selectedFiles[0], sPage, ePage);
+        } catch (renderErr) {
+          console.warn('PDF canvas rendering fallback:', renderErr);
+        }
       }
 
       const collected: ReviewBoardQuestion[] = [];
@@ -269,9 +341,11 @@ export function BoardPdfUploadDialog({
           if (seenKeys.has(key)) continue;
           seenKeys.add(key);
 
-          const matchedChap = validChaps.includes(item.chapter)
-            ? item.chapter
-            : validChaps[0] || item.chapter || 'সাধারণ অধ্যায়';
+          const matchedChap = fixedChap
+            ? fixedChap
+            : validChaps.includes(item.chapter)
+              ? item.chapter
+              : validChaps[0] || item.chapter || 'সাধারণ অধ্যায়';
 
           let croppedImageUrl: string | undefined;
           let sourcePageIndex = batchOffset;
@@ -302,7 +376,7 @@ export function BoardPdfUploadDialog({
       };
 
       if (pageImages.length > 0) {
-        const BATCH_SIZE = 2;
+        const BATCH_SIZE = 1;
         const totalBatches = Math.ceil(pageImages.length / BATCH_SIZE);
 
         for (let i = 0; i < pageImages.length; i += BATCH_SIZE) {
@@ -312,7 +386,7 @@ export function BoardPdfUploadDialog({
           const pTo = Math.min(ePage, sPage + i + batch.length - 1);
 
           setProgressText(
-            `AI প্রশ্ন, অধ্যায় ও চিত্র বিশ্লেষণ করছে (পৃষ্ঠা ${toBengaliNumber(pFrom)}–${toBengaliNumber(pTo)})...`
+            `AI প্রশ্ন, অধ্যায় ও চিত্র বিশ্লেষণ করছে (${uploadMode === 'images' ? 'ছবি' : 'পৃষ্ঠা'} ${toBengaliNumber(pFrom)}${pTo > pFrom ? `–${toBengaliNumber(pTo)}` : ''})...`
           );
           setProgressPercent(Math.min(95, Math.round((batchIndex / totalBatches) * 85) + 10));
 
@@ -326,13 +400,14 @@ export function BoardPdfUploadDialog({
               classId,
               subject: effectiveSubject,
               chapters: availableChapters,
+              ...(fixedChap ? { fixedChapter: fixedChap } : {}),
             }),
           });
           const data = await res.json();
           if (!res.ok || !data?.success) {
-            throw new Error(data?.error || 'PDF বিশ্লেষণ ব্যর্থ হয়েছে');
+            throw new Error(data?.error || 'ফাইল বিশ্লেষণ ব্যর্থ হয়েছে');
           }
-          if (data?.detectedSubject && data.detectedSubject !== effectiveSubject) {
+          if (!fixedChap && data?.detectedSubject && data.detectedSubject !== effectiveSubject) {
             effectiveSubject = data.detectedSubject;
             setSubject(data.detectedSubject);
           }
@@ -342,12 +417,13 @@ export function BoardPdfUploadDialog({
         }
       } else {
         // Fallback: send raw PDF if file size is reasonable (<= 10MB)
-        if (pdfFile.size > 10 * 1024 * 1024) {
+        const primaryPdf = selectedFiles[0];
+        if (primaryPdf.size > 10 * 1024 * 1024) {
           throw new Error('ফাইলটি ১০ MB-এর বেশি এবং পৃষ্ঠা রেন্ডার করা যায়নি। অনুগ্রহ করে ছোট PDF ব্যবহার করুন।');
         }
         setProgressText('সরাসরি PDF বিশ্লেষণ করা হচ্ছে...');
         setProgressPercent(55);
-        const pdfUri = await fileToBase64(pdfFile);
+        const pdfUri = await fileToBase64(primaryPdf);
         const res = await fetch('/api/question-bank/parse-board-pdf', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -358,13 +434,14 @@ export function BoardPdfUploadDialog({
             classId,
             subject: effectiveSubject,
             chapters: availableChapters,
+            ...(fixedChap ? { fixedChapter: fixedChap } : {}),
           }),
         });
         const data = await res.json();
         if (!res.ok || !data?.success) {
           throw new Error(data?.error || 'PDF বিশ্লেষণ ব্যর্থ হয়েছে');
         }
-        if (data?.detectedSubject && data.detectedSubject !== effectiveSubject) {
+        if (!fixedChap && data?.detectedSubject && data.detectedSubject !== effectiveSubject) {
           effectiveSubject = data.detectedSubject;
           setSubject(data.detectedSubject);
         }
@@ -449,7 +526,9 @@ export function BoardPdfUploadDialog({
       const res = addQuestionsToBank(payload, db);
       toast({
         title: `প্রশ্ন ব্যাংকে ${toBengaliNumber(res.addedCount)}টি বোর্ড প্রশ্ন সংরক্ষিত হয়েছে!`,
-        description: `${resolvedBoard}${resolvedYear ? ` - ${resolvedYear}` : ''} (${subject}) স্বয়ংক্রিয়ভাবে নিজ নিজ অধ্যায়ে যুক্ত হয়েছে।`,
+        description: selectedChapter !== 'auto'
+          ? `${resolvedBoard}${resolvedYear ? ` - ${resolvedYear}` : ''} (${subject}) → "${selectedChapter}" অধ্যায়ে যুক্ত হয়েছে।`
+          : `${resolvedBoard}${resolvedYear ? ` - ${resolvedYear}` : ''} (${subject}) স্বয়ংক্রিয়ভাবে নিজ নিজ অধ্যায়ে যুক্ত হয়েছে।`,
       });
       onSaved({ classId, subject, addedCount: res.addedCount });
       resetDialog();
@@ -473,7 +552,7 @@ export function BoardPdfUploadDialog({
         <DialogHeader className="px-6 py-4 bg-gradient-to-r from-indigo-50 to-purple-50 border-b border-indigo-100 shrink-0">
           <DialogTitle className="text-lg font-black flex items-center gap-2 text-indigo-950">
             <FileUp className="w-5 h-5 text-indigo-600" />
-            বোর্ড প্রশ্ন PDF আপলোড ও স্বয়ংক্রিয় অধ্যায়ভিত্তিক সংরক্ষণ
+            বোর্ড প্রশ্ন PDF / ছবি (JPG, PNG) আপলোড
           </DialogTitle>
           <p className="text-xs font-bold text-slate-600">
             অপ্রয়োজনীয় হেডার/নির্দেশনা বাদ দিয়ে সৃজনশীল, বহুনির্বাচনী ও সংক্ষিপ্ত প্রশ্ন আলাদা করে সঠিক অধ্যায়ে সেভ করুন
@@ -482,12 +561,12 @@ export function BoardPdfUploadDialog({
 
         {step === 'upload' ? (
           <div className="p-6 space-y-5 overflow-y-auto flex-1">
-            {/* Step 1: PDF Drop / File Picker */}
+            {/* Step 1: PDF / JPG / PNG Drop / File Picker */}
             <div
               onClick={() => !isParsing && fileInputRef.current?.click()}
               className={cn(
                 'border-2 border-dashed rounded-2xl p-6 text-center cursor-pointer transition-all',
-                pdfFile
+                selectedFiles.length > 0
                   ? 'border-emerald-400 bg-emerald-50/50'
                   : 'border-indigo-300 bg-indigo-50/30 hover:bg-indigo-50/70'
               )}
@@ -495,28 +574,33 @@ export function BoardPdfUploadDialog({
               <input
                 ref={fileInputRef}
                 type="file"
-                accept="application/pdf,.pdf"
+                multiple
+                accept="application/pdf,.pdf,image/jpeg,image/png,.jpg,.jpeg,.png"
                 className="hidden"
-                onChange={(e) => handleFileChange(e.target.files?.[0] || null)}
+                onChange={(e) => handleFileChange(e.target.files)}
               />
               <div className="flex flex-col items-center gap-2">
-                <div className={cn('p-3 rounded-full', pdfFile ? 'bg-emerald-100 text-emerald-700' : 'bg-indigo-100 text-indigo-700')}>
-                  {pdfFile ? <CheckCircle2 className="w-7 h-7" /> : <FileUp className="w-7 h-7" />}
+                <div className={cn('p-3 rounded-full', selectedFiles.length > 0 ? 'bg-emerald-100 text-emerald-700' : 'bg-indigo-100 text-indigo-700')}>
+                  {selectedFiles.length > 0 ? <CheckCircle2 className="w-7 h-7" /> : <FileUp className="w-7 h-7" />}
                 </div>
-                {pdfFile ? (
+                {selectedFiles.length > 0 ? (
                   <>
-                    <p className="text-sm font-black text-emerald-900">{pdfFile.name}</p>
-                    <p className="text-xs font-bold text-emerald-700">
-                      সাইজ: {(pdfFile.size / (1024 * 1024)).toFixed(2)} MB
-                      {totalPages > 0 ? ` • মোট পৃষ্ঠা: ${toBengaliNumber(totalPages)}টি` : ''}
+                    <p className="text-sm font-black text-emerald-900">
+                      {selectedFiles.length === 1
+                        ? selectedFiles[0].name
+                        : `${toBengaliNumber(selectedFiles.length)}টি ছবি নির্বাচিত (${selectedFiles.map(f => f.name).slice(0, 2).join(', ')}${selectedFiles.length > 2 ? '...' : ''})`}
                     </p>
-                    <span className="text-[11px] font-bold text-indigo-600 underline">অন্য PDF বদলাতে ক্লিক করুন</span>
+                    <p className="text-xs font-bold text-emerald-700">
+                      মোট সাইজ: {(selectedFiles.reduce((sum, f) => sum + f.size, 0) / (1024 * 1024)).toFixed(2)} MB
+                      {totalPages > 0 ? ` • মোট ${uploadMode === 'images' ? 'ছবি' : 'পৃষ্ঠা'}: ${toBengaliNumber(totalPages)}টি` : ''}
+                    </p>
+                    <span className="text-[11px] font-bold text-indigo-600 underline">অন্য PDF বা ছবি বদলাতে ক্লিক করুন</span>
                   </>
                 ) : (
                   <>
-                    <p className="text-sm font-black text-indigo-950">বোর্ড প্রশ্নের PDF ফাইল নির্বাচন করুন</p>
+                    <p className="text-sm font-black text-indigo-950">বোর্ড প্রশ্নের PDF অথবা JPG / PNG ছবি নির্বাচন করুন</p>
                     <p className="text-xs font-bold text-slate-500">
-                      যেকোনো বোর্ডের বাংলা/ইংরেজি বা গণিতের প্রশ্নপত্র PDF (বিজয় বা ইউনিকোড ফন্ট) সাপোর্ট করে
+                      যেকোনো বোর্ডের PDF ফাইল অথবা এক বা একাধিক JPG/PNG ছবি আপলোড সাপোর্ট করে
                     </p>
                   </>
                 )}
@@ -592,6 +676,31 @@ export function BoardPdfUploadDialog({
                   <SelectContent>
                     {availableSubjects.map(s => (
                       <SelectItem key={s} value={s} className="font-bold text-xs">{s}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+
+              {/* Optional Specific Chapter Selection */}
+              <div className="space-y-1.5 sm:col-span-2 lg:col-span-4">
+                <label className="text-xs font-black text-slate-700 flex items-center justify-between gap-2">
+                  <span>নির্দিষ্ট অধ্যায় নির্বাচন (ঐচ্ছিক)</span>
+                  <span className="text-[11px] font-bold text-slate-500">
+                    {selectedChapter === 'auto'
+                      ? 'সিলেক্ট না থাকলে প্রশ্নগুলো স্বয়ংক্রিয়ভাবে নিজ নিজ অধ্যায়ে যুক্ত হবে'
+                      : 'সব প্রশ্ন নির্বাচিত এই অধ্যায়ে যুক্ত হবে'}
+                  </span>
+                </label>
+                <Select value={selectedChapter} onValueChange={setSelectedChapter} disabled={isParsing}>
+                  <SelectTrigger className="bg-white h-9 font-bold text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="auto" className="font-bold text-xs text-indigo-700">
+                      ★ স্বয়ংক্রিয় অধ্যায় (সিলেক্ট না থাকলে আগের নিয়মেই যুক্ত হবে)
+                    </SelectItem>
+                    {availableChapters.map(ch => (
+                      <SelectItem key={ch} value={ch} className="font-bold text-xs">{ch}</SelectItem>
                     ))}
                   </SelectContent>
                 </Select>
@@ -851,17 +960,17 @@ export function BoardPdfUploadDialog({
               <Button
                 type="button"
                 onClick={handleAnalyzePdf}
-                disabled={!pdfFile || isParsing}
+                disabled={selectedFiles.length === 0 || isParsing}
                 className="bg-indigo-600 hover:bg-indigo-700 text-white font-black text-xs px-5 gap-1.5"
               >
                 {isParsing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
-                {isParsing ? 'বিশ্লেষণ হচ্ছে...' : 'PDF যাচাই ও প্রশ্ন আলাদা করুন'}
+                {isParsing ? 'বিশ্লেষণ হচ্ছে...' : 'ফাইল যাচাই ও প্রশ্ন আলাদা করুন'}
               </Button>
             </>
           ) : (
             <>
               <Button type="button" variant="outline" onClick={() => setStep('upload')} disabled={isSaving} className="font-bold text-xs">
-                নতুন PDF
+                নতুন ফাইল
               </Button>
               <Button
                 type="button"

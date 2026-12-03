@@ -8,6 +8,7 @@ export interface ParseBoardPdfBatchInput {
   classId: string;
   subject: string;
   chapters?: string[];
+  fixedChapter?: string;
 }
 
 export interface DiagramBoundingBox {
@@ -139,6 +140,21 @@ function normalizeCreativeSubQuestions(raw: string): string {
     .join('\n');
 }
 
+function splitInlineMcqOptions(text: string): string[] {
+  const splitRegex = /(?:^|\s+)(?:\(([ক-ঘa-d])\)|([ক-ঘa-d])[.)।])\s*/gi;
+  const matches = [...text.matchAll(splitRegex)];
+  if (matches.length < 2) return [];
+  const extracted: string[] = [];
+  for (let i = 0; i < matches.length; i++) {
+    const cur = matches[i];
+    const start = (cur.index || 0) + cur[0].length;
+    const end = i + 1 < matches.length ? matches[i + 1].index : text.length;
+    const val = text.slice(start, end).trim();
+    if (val) extracted.push(val);
+  }
+  return extracted;
+}
+
 function extractMcqStemAndOptions(rawContent: string, rawOptions?: string[]): { stem: string; options: string[] } {
   const cleanOpt = (s: string) =>
     s
@@ -146,30 +162,50 @@ function extractMcqStemAndOptions(rawContent: string, rawOptions?: string[]): { 
       .replace(/[\[(]\s*[^\]\n)]*(?:বোর্ড|Board)[^\]\n)]*[\])]/gi, '')
       .trim();
 
-  if (Array.isArray(rawOptions) && rawOptions.length >= 4) {
-    return {
-      stem: cleanQuestionBody(rawContent),
-      options: rawOptions.slice(0, 4).map(cleanOpt),
-    };
+  if (Array.isArray(rawOptions) && rawOptions.length > 0) {
+    const expanded: string[] = [];
+    for (const item of rawOptions) {
+      const str = String(item || '').trim();
+      if (!str) continue;
+      const inlineParts = splitInlineMcqOptions(str);
+      if (inlineParts.length >= 2) {
+        expanded.push(...inlineParts.map(cleanOpt).filter(Boolean));
+      } else {
+        const cleanedItem = cleanOpt(str);
+        if (cleanedItem) expanded.push(cleanedItem);
+      }
+    }
+    if (expanded.length >= 4) {
+      return {
+        stem: cleanQuestionBody(rawContent),
+        options: expanded.slice(0, 4),
+      };
+    }
+    if (expanded.length > 0) {
+      const cleanedStem = cleanQuestionBody(rawContent);
+      const fromStem = extractMcqStemAndOptions(cleanedStem, undefined);
+      if (fromStem.options.length >= 4) {
+        return fromStem;
+      }
+      return {
+        stem: cleanedStem,
+        options: expanded,
+      };
+    }
   }
 
   const cleaned = cleanQuestionBody(rawContent);
-  const marker = /(?:^|\n|\s)(?:\(|)([কaA])(?:[.)]|\))\s+/;
+  const marker = /(?:^|\n|\s)(?:\(([কaA])\)|([কaA])[.)।])\s*/;
   const firstMatch = cleaned.match(marker);
   if (firstMatch && firstMatch.index !== undefined) {
     const stem = cleaned.slice(0, firstMatch.index).trim();
     const optsPart = cleaned.slice(firstMatch.index).trim();
-    const splitRegex = /(?:^|\s+)(?:\(|)([ক-ঘa-d])(?:[.)]|\))\s*/gi;
-    const matches = [...optsPart.matchAll(splitRegex)];
-    if (matches.length >= 4) {
-      const options: string[] = [];
-      for (let i = 0; i < 4; i++) {
-        const cur = matches[i];
-        const start = (cur.index || 0) + cur[0].length;
-        const end = i + 1 < matches.length ? matches[i + 1].index : optsPart.length;
-        options.push(cleanOpt(optsPart.slice(start, end)));
-      }
-      return { stem, options };
+    const parts = splitInlineMcqOptions(optsPart).map(cleanOpt).filter(Boolean);
+    if (parts.length >= 4) {
+      return { stem, options: parts.slice(0, 4) };
+    }
+    if (parts.length >= 2) {
+      return { stem, options: parts };
     }
   }
 
@@ -271,7 +307,7 @@ function extractJsonPayload(rawText: string): { detectedSubject?: string; questi
 }
 
 export async function parseBoardPdfBatch(input: ParseBoardPdfBatchInput): Promise<ParseBoardPdfBatchOutput> {
-  const { mediaDataUris, board, year, classId, subject, chapters } = input;
+  const { mediaDataUris, board, year, classId, subject, chapters, fixedChapter } = input;
   if (!mediaDataUris || mediaDataUris.length === 0) {
     return { questions: [] };
   }
@@ -283,8 +319,9 @@ export async function parseBoardPdfBatch(input: ParseBoardPdfBatchInput): Promis
     .map(subName => `- **${subName}**: ${(clsSubjectMap[subName] || []).join(' | ')}`)
     .join('\n');
 
-  const chaptersInstruction =
-    allSubjectsInClass.length > 0
+  const chaptersInstruction = fixedChapter
+    ? `ব্যবহারকারী নির্দিষ্ট অধ্যায় নির্বাচন করেছেন: "${fixedChapter}"। প্রতিটি প্রশ্নের "chapter" ফিল্ডে অবশ্যই হুবহু "${fixedChapter}" বসাবেন।`
+    : allSubjectsInClass.length > 0
       ? `প্রথমে ডকুমেন্টের হেডার ও প্রশ্ন দেখে আসল বিষয়টি শনাক্ত করুন ("detectedSubject" ফিল্ডে নিচের বিষয়গুলোর মধ্য থেকে সঠিক নামটি দিন: ${allSubjectsInClass.join(', ')})। এরপর প্রতিটি প্রশ্নের "chapter" ফিল্ডে ঐ বিষয়ের নিচের অফিশিয়াল তালিকা থেকে হুবহু সবচেয়ে উপযুক্ত অধ্যায়ের নাম বসান:\n${allChaptersSummary}`
       : officialChapters.length > 0
         ? `নিচে এই বিষয়ের অফিশিয়াল অধ্যায় তালিকা দেওয়া হলো। প্রতিটি প্রশ্নের "chapter" ফিল্ডে তালিকা থেকে হুবহু সবচেয়ে উপযুক্ত অধ্যায়ের নাম বসাতে হবে:\n${officialChapters.map((c, i) => `${i + 1}. ${c}`).join('\n')}`
@@ -307,7 +344,7 @@ ${chaptersInstruction}
    - প্রশ্নের ভেতরে থাকা অতিরিক্ত বোর্ড-সাল ট্যাগ যেমন "[ঢাকা বোর্ড-২০২৪]" এবং শুরুর নম্বর ("১।", "২.") বাদ দিন।
 ২. **কেবল ৩টি ধরনে ভাগ করুন**:
    - \`"creative"\` (সৃজনশীল): উদ্দীপক (যদি কোনো ছক/সারণি থাকে তবে সুন্দর টেক্সট আকারে রাখুন) + \`ক.\`, \`খ.\`, \`গ.\`, \`ঘ.\` (গণিত হলে ক, খ, গ) প্রতিটি উপ-প্রশ্ন নতুন লাইনে লিখুন।
-   - \`"mcq"\` (বহুনির্বাচনী): মূল প্রশ্নটি \`"content"\`-এ এবং ৪টি অপশন \`"options"\` অ্যারেতে ["অপশন ক", "অপশন খ", "অপশন গ", "অপশন ঘ"] আকারে দিন (অপশনের শুরুতে "(ক)" বা "ক." লিখবেন না)। বহুপদী সমাপ্তিসূচক (i, ii, iii) বা অভিন্ন তথ্যভিত্তিক উদ্দীপক থাকলে \`"content"\`-এ রাখুন।
+   - \`"mcq"\` (বহুনির্বাচনী): মূল প্রশ্নটি \`"content"\`-এ এবং **অবশ্যই ৪টি অপশনই** (ক, খ, গ, ঘ — কোনোটিই বাদ না দিয়ে) \`"options"\` অ্যারেতে ["অপশন ক", "অপশন খ", "অপশন গ", "অপশন ঘ"] আকারে দিন (অপশনের শুরুতে "(ক)" বা "ক." লিখবেন না)। সতর্কতা: প্রশ্নপত্রে অপশনগুলো অনেক সময় এক লাইনে পাশাপাশি \`(ক) ... (খ) ... (গ) ... (ঘ) ...\` অথবা ২×২ গ্রিডে (\`(ক) ... (খ) ...\` নিচে \`(গ) ... (ঘ) ...\`) থাকে — ডানদিকের (খ) ও (ঘ) অপশন কখনোই বাদ দিবেন না। বহুপদী সমাপ্তিসূচক (i, ii, iii) বা অভিন্ন তথ্যভিত্তিক উদ্দীপক থাকলে \`"content"\`-এ রাখুন।
    - \`"short"\` (সংক্ষিপ্ত): সংক্ষিপ্ত প্রশ্নগুলো \`"content"\`-এ লিখুন।
 ৩. **বানান, বাংলা ও গাণিতিক প্রতীক (অত্যন্ত সতর্কতা)**:
    - কখনোই হিন্দি/দেবনাগরী অক্ষর (যেমন बि) ব্যবহার করবেন না; শুধু খাঁটি বাংলা ইউনিকোড ব্যবহার করুন। ওয়াটারমার্কের কারণে বাংলা বানান বিকৃত করবেন না (যেমন: "হুকের সূত্র", "বিভব শক্তি", "সরণের অনুপাত", "1 C", "2য় মোটর")।
@@ -395,7 +432,7 @@ ${chaptersInstruction}
           prompt: promptParts,
           config: {
             responseMimeType: 'application/json',
-            maxOutputTokens: 8192,
+            maxOutputTokens: 16384,
             temperature: 0.1,
           },
         });
@@ -403,7 +440,9 @@ ${chaptersInstruction}
         if (!text) continue;
 
         const parsedJson = extractJsonPayload(text);
-        const resolvedSubject = resolveOfficialSubject(parsedJson?.detectedSubject, classId, subject);
+        const resolvedSubject = fixedChapter
+          ? subject
+          : resolveOfficialSubject(parsedJson?.detectedSubject, classId, subject);
         const targetChapters = getChaptersList(classId, resolvedSubject, resolvedSubject === subject ? chapters : undefined);
         const rawList = Array.isArray(parsedJson?.questions) ? parsedJson.questions : [];
         const normalized: ParsedBoardQuestion[] = [];
@@ -418,7 +457,7 @@ ${chaptersInstruction}
               ? 'short'
               : 'creative';
 
-          const chapter = snapChapterToOfficial(item.chapter, targetChapters);
+          const chapter = fixedChapter || snapChapterToOfficial(item.chapter, targetChapters);
           const diagramBox = parseDiagramBox(item.diagramBox);
 
           if (qType === 'mcq') {

@@ -267,55 +267,85 @@ function formatContentWithBoardMarks(
  *     * STRICT RULE: Never 3 lines!
  *     * Ensures (ক) aligns under (ক), (খ) under (খ), etc.
  */
-function renderMcqFormatted(content: string, rawOptions?: string[], imageUrl?: string) {
+function splitInlineMcqOptionsFromText(text: string): string[] {
+  const splitRegex = /(?:^|\s+)(?:\(([ক-ঘa-d])\)|([ক-ঘa-d])[.)।])\s*/gi;
+  const matches = [...text.matchAll(splitRegex)];
+  if (matches.length < 2) return [];
+  const extracted: string[] = [];
+  for (let i = 0; i < matches.length; i++) {
+    const cur = matches[i];
+    const start = (cur.index || 0) + cur[0].length;
+    const end = i + 1 < matches.length ? matches[i + 1].index : text.length;
+    const val = text.slice(start, end).trim();
+    if (val) extracted.push(val);
+  }
+  return extracted;
+}
+
+function renderMcqFormatted(
+  content: string,
+  rawOptions?: string[],
+  imageUrl?: string,
+  renderOpts?: { isPreviewTable?: boolean }
+) {
   // Strip duplicate leading serial like "১। " or "1. " from start
   let cleaned = content.replace(/^[০-৯0-9]+[।.)]\s*/, '').trim();
 
   let stem = cleaned;
   let options: Array<{ letter: string; text: string }> = [];
+  const letters = ['(ক)', '(খ)', '(গ)', '(ঘ)'];
+  const cleanOptText = (opt: string) => opt.replace(/^\(?[ক-ঘa-d]\)?[.)।]?\s*/i, '').trim();
 
-  if (rawOptions && rawOptions.length >= 4) {
-    const letters = ['(ক)', '(খ)', '(গ)', '(ঘ)'];
-    options = rawOptions.slice(0, 4).map((opt, i) => ({
-      letter: letters[i],
-      text: opt.replace(/^\(?[ক-ঘa-d]\)?[.)]\s*/i, '').trim()
-    }));
-  } else {
-    // Check if options are inside cleaned text
-    const marker = /(?:^|\n|\s)(?:\(|)([কaA])(?:[\.\)]|\))\s+/;
+  if (rawOptions && rawOptions.length > 0) {
+    const expanded: string[] = [];
+    for (const raw of rawOptions) {
+      const s = String(raw || '').trim();
+      if (!s) continue;
+      const inline = splitInlineMcqOptionsFromText(s);
+      if (inline.length >= 2) {
+        expanded.push(...inline.map(cleanOptText).filter(Boolean));
+      } else {
+        const c = cleanOptText(s);
+        if (c) expanded.push(c);
+      }
+    }
+    if (expanded.length >= 2) {
+      options = expanded.slice(0, 4).map((text, i) => ({
+        letter: letters[i] || `(${i + 1})`,
+        text,
+      }));
+    }
+  }
+
+  if (options.length < 4) {
+    // Also check if options are embedded inside cleaned text
+    const marker = /(?:^|\n|\s)(?:\(([কaA])\)|([কaA])[.)।])\s*/;
     const match = cleaned.match(marker);
     if (match && match.index !== undefined) {
-      stem = cleaned.slice(0, match.index).trim();
+      const candidateStem = cleaned.slice(0, match.index).trim();
       const optionsPart = cleaned.slice(match.index).trim();
-
-      const splitRegex = /(?:^|\s+)(?:\(|)([ক-ঘa-d])(?:[\.\)]|\))\s*/gi;
-      const matches = [...optionsPart.matchAll(splitRegex)];
-      if (matches.length >= 4) {
-        const letters = ['(ক)', '(খ)', '(গ)', '(ঘ)'];
-        for (let i = 0; i < 4; i++) {
-          const cur = matches[i];
-          const start = cur.index + cur[0].length;
-          const end = (i + 1 < matches.length) ? matches[i + 1].index : optionsPart.length;
-          options.push({
-            letter: letters[i],
-            text: optionsPart.slice(start, end).trim()
-          });
-        }
+      const parts = splitInlineMcqOptionsFromText(optionsPart).map(cleanOptText).filter(Boolean);
+      if (parts.length >= Math.max(2, options.length)) {
+        stem = candidateStem;
+        options = parts.slice(0, 4).map((text, i) => ({
+          letter: letters[i] || `(${i + 1})`,
+          text,
+        }));
       }
     }
   }
 
-  // If we could not extract 4 distinct options, fallback to standard markdown renderer
-  if (options.length !== 4) {
+  // If we could not extract at least 2 distinct options, fallback to standard markdown renderer
+  if (options.length < 2) {
     return (
       <div className="space-y-1">
         <div 
-          className="leading-relaxed text-justify my-0.5 math-rendered"
+          className="leading-relaxed text-justify my-0.5 math-rendered break-words"
           dangerouslySetInnerHTML={{ __html: formatMathToHtml(cleaned) }}
         />
         {imageUrl && (
           <div className="my-1.5 flex justify-center break-inside-avoid">
-            <img src={imageUrl} alt="প্রশ্নের চিত্র" className="max-w-[92%] max-h-36 print:max-h-28 object-contain" />
+            <img src={imageUrl} alt="প্রশ্নের চিত্র" className="max-w-full max-h-36 print:max-h-28 object-contain" />
           </div>
         )}
       </div>
@@ -334,44 +364,53 @@ function renderMcqFormatted(content: string, rawOptions?: string[], imageUrl?: s
   const maxLen = Math.max(...cleanOptionLengths);
   const totalLen = cleanOptionLengths.reduce((a, b) => a + b, 0);
 
-  // Strict Board Standard Layout selection:
-  // - 1 line (4 columns across): ONLY if ALL 4 options are very short digits/symbols (<= 4 chars, e.g. N, Z, 0, 1)
-  // - 2 lines (2 columns each: row 1 (ক, খ), row 2 (গ, ঘ)): medium options up to 15 chars (e.g. দুই প্রকার, তিন প্রকার, ধনাত্মক সংখ্যা)
-  // - 4 lines (1 column each: 1 option per line): longer sentences or phrases
-  // STRICT RULE: Never wrap text to a second line within an option!
+  const isPreview = Boolean(renderOpts?.isPreviewTable);
   let gridClass = 'grid-cols-4';
   let isNowrap = false;
 
-  if (maxLen <= 4 && totalLen <= 16) {
-    gridClass = 'grid-cols-4'; // 1 Line (4 options across)
-    isNowrap = true;
-  } else if (maxLen <= 16 && totalLen <= 60) {
-    gridClass = 'grid-cols-2'; // 2 Lines (2 options per row: row 1 (ক, খ), row 2 (গ, ঘ))
-    isNowrap = true;
-  } else {
-    gridClass = 'grid-cols-1'; // 4 Lines (1 option per row)
+  if (isPreview) {
+    // In interactive Question Bank table: allow clean wrapping so options never clip off-screen on mobile
+    if (maxLen <= 5 && totalLen <= 20) {
+      gridClass = 'grid-cols-2 sm:grid-cols-4';
+    } else if (maxLen <= 18 && totalLen <= 72) {
+      gridClass = 'grid-cols-1 sm:grid-cols-2';
+    } else {
+      gridClass = 'grid-cols-1';
+    }
     isNowrap = false;
+  } else {
+    // Strict Board Standard Layout selection for Print View:
+    if (maxLen <= 4 && totalLen <= 16) {
+      gridClass = 'grid-cols-4'; // 1 Line (4 options across)
+      isNowrap = true;
+    } else if (maxLen <= 16 && totalLen <= 60) {
+      gridClass = 'grid-cols-2'; // 2 Lines (2 options per row: row 1 (ক, খ), row 2 (গ, ঘ))
+      isNowrap = true;
+    } else {
+      gridClass = 'grid-cols-1'; // 4 Lines (1 option per line)
+      isNowrap = false;
+    }
   }
 
   return (
-    <div className="w-full">
+    <div className="w-full min-w-0">
       {/* Question stem */}
       <div 
-        className="font-medium text-justify my-0.5 math-rendered"
+        className="font-medium text-justify my-0.5 math-rendered break-words"
         dangerouslySetInnerHTML={{ __html: formatMathToHtml(stem) }}
       />
       {imageUrl && (
         <div className="my-1.5 flex justify-center break-inside-avoid">
-          <img src={imageUrl} alt="প্রশ্নের চিত্র" className="max-w-[92%] max-h-36 print:max-h-28 object-contain" />
+          <img src={imageUrl} alt="প্রশ্নের চিত্র" className="max-w-full sm:max-w-[92%] max-h-36 print:max-h-28 object-contain" />
         </div>
       )}
-      {/* 4 options in exact mathematical grid */}
-      <div className={cn("grid gap-x-3 gap-y-0.5 mt-1 text-slate-900 select-none", gridClass)}>
+      {/* Options grid */}
+      <div className={cn("grid gap-x-3 gap-y-1 mt-1 text-slate-900 select-none min-w-0", gridClass)}>
         {options.map((opt, i) => (
-          <div key={i} className={cn("flex items-start gap-1 math-rendered", isNowrap && "whitespace-nowrap")}>
+          <div key={i} className={cn("flex items-start gap-1 math-rendered min-w-0", isNowrap && "whitespace-nowrap")}>
             <span className="font-bold shrink-0">{opt.letter}</span>
             <span 
-              className={cn("flex-1 text-left", isNowrap && "whitespace-nowrap")}
+              className={cn("flex-1 text-left min-w-0 break-words", isNowrap && "whitespace-nowrap")}
               dangerouslySetInnerHTML={{ __html: formatMathToHtml(opt.text) }}
             />
           </div>
@@ -437,6 +476,7 @@ export default function QuestionBankPage() {
   const [selectedClass, setSelectedClass] = useState<string>('9');
   const [selectedSubject, setSelectedSubject] = useState<string>('গণিত');
   const [selectedChapter, setSelectedChapter] = useState<string>('all');
+  const [selectedBoardFilter, setSelectedBoardFilter] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
 
   // Interactive Tab: 'all' | 'creative' | 'mcq' | 'short'
@@ -580,6 +620,58 @@ export default function QuestionBankPage() {
     return list;
   }, [selectedClass, selectedSubject, questions]);
 
+  // Available Board & Year combinations for the selected class, subject (and optional chapter)
+  const availableBoardFilterOptions = useMemo(() => {
+    const scoped = questions.filter(q => {
+      if (selectedClass && String(q.classId) !== String(selectedClass)) return false;
+      if (selectedSubject && normalizeText(q.subject) !== normalizeText(selectedSubject)) return false;
+      if (selectedChapter !== 'all' && !isSameChapter(q.chapter, selectedChapter)) return false;
+      return true;
+    });
+
+    const pairMap = new Map<string, { label: string; board: string; year: string; count: number }>();
+    const boardMap = new Map<string, { board: string; count: number }>();
+    const yearMap = new Map<string, { year: string; count: number }>();
+
+    scoped.forEach(q => {
+      const b = (q.board || '').trim();
+      const y = (q.year || '').trim();
+      if (b || y) {
+        const pairKey = `pair::${b}||${y}`;
+        const label = `${b || 'বোর্ড পরীক্ষা'}${y ? ` - ${y}` : ''}`;
+        const existingPair = pairMap.get(pairKey);
+        if (existingPair) existingPair.count += 1;
+        else pairMap.set(pairKey, { label, board: b, year: y, count: 1 });
+      }
+      if (b) {
+        const bKey = `board::${b}`;
+        const existingB = boardMap.get(bKey);
+        if (existingB) existingB.count += 1;
+        else boardMap.set(bKey, { board: b, count: 1 });
+      }
+      if (y) {
+        const yKey = `year::${y}`;
+        const existingY = yearMap.get(yKey);
+        if (existingY) existingY.count += 1;
+        else yearMap.set(yKey, { year: y, count: 1 });
+      }
+    });
+
+    const pairs = Array.from(pairMap.entries())
+      .map(([value, info]) => ({ value, ...info }))
+      .sort((a, b) => b.year.localeCompare(a.year) || a.board.localeCompare(b.board));
+
+    const boards = Array.from(boardMap.entries())
+      .map(([value, info]) => ({ value, ...info }))
+      .sort((a, b) => a.board.localeCompare(b.board));
+
+    const years = Array.from(yearMap.entries())
+      .map(([value, info]) => ({ value, ...info }))
+      .sort((a, b) => b.year.localeCompare(a.year));
+
+    return { pairs, boards, years };
+  }, [questions, selectedClass, selectedSubject, selectedChapter]);
+
   // Set default subject if not available
   useEffect(() => {
     if (availableSubjects.length > 0 && !availableSubjects.includes(selectedSubject)) {
@@ -587,12 +679,29 @@ export default function QuestionBankPage() {
     }
   }, [availableSubjects, selectedSubject]);
 
-  // Filtered Questions with robust chapter matching
+  // Filtered Questions with robust chapter, board & year matching
   const filteredQuestions = useMemo(() => {
     return questions.filter(q => {
       if (selectedClass && String(q.classId) !== String(selectedClass)) return false;
       if (selectedSubject && normalizeText(q.subject) !== normalizeText(selectedSubject)) return false;
       if (selectedChapter !== 'all' && !isSameChapter(q.chapter, selectedChapter)) return false;
+      if (selectedBoardFilter !== 'all') {
+        const qBoard = (q.board || '').trim();
+        const qYear = (q.year || '').trim();
+        if (selectedBoardFilter.startsWith('pair::')) {
+          const [, rest] = selectedBoardFilter.split('pair::');
+          const [targetBoard = '', targetYear = ''] = rest.split('||');
+          if (normalizeText(qBoard) !== normalizeText(targetBoard) || normalizeText(qYear) !== normalizeText(targetYear)) {
+            return false;
+          }
+        } else if (selectedBoardFilter.startsWith('board::')) {
+          const targetBoard = selectedBoardFilter.slice('board::'.length);
+          if (normalizeText(qBoard) !== normalizeText(targetBoard)) return false;
+        } else if (selectedBoardFilter.startsWith('year::')) {
+          const targetYear = selectedBoardFilter.slice('year::'.length);
+          if (normalizeText(qYear) !== normalizeText(targetYear)) return false;
+        }
+      }
       if (searchQuery.trim()) {
         const query = searchQuery.toLowerCase();
         const matchContent = q.content.toLowerCase().includes(query);
@@ -603,7 +712,7 @@ export default function QuestionBankPage() {
       }
       return true;
     });
-  }, [questions, selectedClass, selectedSubject, selectedChapter, searchQuery]);
+  }, [questions, selectedClass, selectedSubject, selectedChapter, selectedBoardFilter, searchQuery]);
 
   // Partitioned by type
   const mcqQuestions = useMemo(() => {
@@ -1406,7 +1515,7 @@ export default function QuestionBankPage() {
               onClick={() => setBoardPdfModalOpen(true)}
               className="font-black text-xs text-purple-800 bg-purple-50 border-purple-300 hover:bg-purple-100 h-8 gap-1.5 shadow-2xs"
             >
-              <FileUp className="w-3.5 h-3.5 text-purple-600" /> বোর্ড প্রশ্ন PDF আপলোড
+              <FileUp className="w-3.5 h-3.5 text-purple-600" /> বোর্ড প্রশ্ন PDF / ছবি আপলোড
             </Button>
             <Button
               variant="outline"
@@ -1432,13 +1541,13 @@ export default function QuestionBankPage() {
         {/* Filter Controls Card */}
         <Card className="border border-slate-200 shadow-xs bg-white">
           <CardContent className="p-3 sm:p-5">
-            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3 items-end">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end">
               {/* 1. Class Select */}
               <div className="space-y-1">
                 <label className="text-xs font-bold text-slate-700 flex items-center gap-1">
                   <BookOpen className="w-3.5 h-3.5 text-indigo-600" /> শ্রেণি নির্বাচন
                 </label>
-                <Select value={selectedClass} onValueChange={(v) => { setSelectedClass(v); setSelectedChapter('all'); }}>
+                <Select value={selectedClass} onValueChange={(v) => { setSelectedClass(v); setSelectedChapter('all'); setSelectedBoardFilter('all'); }}>
                   <SelectTrigger className="h-9 text-xs font-bold"><SelectValue /></SelectTrigger>
                   <SelectContent>
                     {CLASSES.map(c => (
@@ -1455,7 +1564,7 @@ export default function QuestionBankPage() {
                 <label className="text-xs font-bold text-slate-700 flex items-center gap-1">
                   <Layers className="w-3.5 h-3.5 text-indigo-600" /> বিষয় নির্বাচন
                 </label>
-                <Select value={selectedSubject} onValueChange={(v) => { setSelectedSubject(v); setSelectedChapter('all'); }}>
+                <Select value={selectedSubject} onValueChange={(v) => { setSelectedSubject(v); setSelectedChapter('all'); setSelectedBoardFilter('all'); }}>
                   <SelectTrigger className="h-9 text-xs font-bold"><SelectValue /></SelectTrigger>
                   <SelectContent>
                     {availableSubjects.map(s => (
@@ -1472,7 +1581,7 @@ export default function QuestionBankPage() {
                 <label className="text-xs font-bold text-slate-700 flex items-center gap-1">
                   <Filter className="w-3.5 h-3.5 text-indigo-600" /> অধ্যায় নির্বাচন
                 </label>
-                <Select value={selectedChapter} onValueChange={setSelectedChapter}>
+                <Select value={selectedChapter} onValueChange={(v) => { setSelectedChapter(v); setSelectedBoardFilter('all'); }}>
                   <SelectTrigger className="h-9 text-xs font-bold"><SelectValue /></SelectTrigger>
                   <SelectContent>
                     <SelectItem value="all" className="text-xs font-bold text-indigo-700">
@@ -1487,8 +1596,38 @@ export default function QuestionBankPage() {
                 </Select>
               </div>
 
-              {/* 4. Search Filter */}
+              {/* 4. Board & Year Filter Select */}
               <div className="space-y-1">
+                <label className="text-xs font-bold text-slate-700 flex items-center gap-1">
+                  <Sparkles className="w-3.5 h-3.5 text-amber-600" /> বোর্ড ও সাল নির্বাচন
+                </label>
+                <Select value={selectedBoardFilter} onValueChange={setSelectedBoardFilter}>
+                  <SelectTrigger className="h-9 text-xs font-bold"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all" className="text-xs font-bold text-indigo-700">
+                      ★ সকল বোর্ড ও সাল
+                    </SelectItem>
+                    {availableBoardFilterOptions.pairs.map(item => (
+                      <SelectItem key={item.value} value={item.value} className="text-xs font-bold">
+                        📌 {item.label} ({toBengaliNumber(item.count)}টি)
+                      </SelectItem>
+                    ))}
+                    {availableBoardFilterOptions.boards.length > 0 && availableBoardFilterOptions.boards.map(b => (
+                      <SelectItem key={b.value} value={b.value} className="text-xs font-bold text-slate-700">
+                        🏛️ শুধু {b.board} (সব সাল • {toBengaliNumber(b.count)}টি)
+                      </SelectItem>
+                    ))}
+                    {availableBoardFilterOptions.years.length > 0 && availableBoardFilterOptions.years.map(y => (
+                      <SelectItem key={y.value} value={y.value} className="text-xs font-bold text-slate-700">
+                        📅 শুধু {y.year} সাল (সব বোর্ড • {toBengaliNumber(y.count)}টি)
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+
+              {/* 5. Search Filter */}
+              <div className="space-y-1 sm:col-span-2 lg:col-span-1">
                 <label className="text-xs font-bold text-slate-700 flex items-center gap-1">
                   <Search className="w-3.5 h-3.5 text-indigo-600" /> প্রশ্ন বা কি-ওয়ার্ড খুঁজুন
                 </label>
@@ -1621,7 +1760,7 @@ export default function QuestionBankPage() {
             </p>
             <div className="pt-2 flex flex-wrap justify-center gap-3">
               <Button onClick={() => setBoardPdfModalOpen(true)} className="font-black text-xs gap-1.5 bg-purple-600 hover:bg-purple-700 text-white">
-                <FileUp className="w-3.5 h-3.5" /> বোর্ড প্রশ্ন PDF আপলোড করুন
+                <FileUp className="w-3.5 h-3.5" /> বোর্ড প্রশ্ন PDF / ছবি আপলোড করুন
               </Button>
               <Button onClick={() => setAddModalOpen(true)} className="font-bold text-xs gap-1.5 bg-indigo-600 hover:bg-indigo-700 text-white">
                 <Plus className="w-3.5 h-3.5" /> নতুন প্রশ্ন লিখুন
@@ -1634,17 +1773,20 @@ export default function QuestionBankPage() {
         {/* TABLE 1: বহুনির্বাচনী প্রশ্ন (MCQ TABLE)                     */}
         {/* ────────────────────────────────────────────────────────── */}
         {(activeTab === 'all' || activeTab === 'mcq') && mcqQuestions.length > 0 && (
-          <div className="bg-white rounded-lg shadow-sm border-2 border-black overflow-hidden">
-            <table className="w-full border-collapse text-black">
+          <div
+            className="bg-white rounded-lg shadow-sm border-2 border-black overflow-x-auto w-full"
+            style={{ WebkitOverflowScrolling: 'touch', touchAction: 'pan-x pan-y' }}
+          >
+            <table className="w-full min-w-full border-collapse text-black">
               <thead>
                 <tr className="border-b-2 border-black bg-slate-100">
-                  <th className="w-[12%] text-center font-black text-xs sm:text-sm py-2.5 px-2 border-r-2 border-black">
+                  <th className="w-12 sm:w-[10%] text-center font-black text-xs sm:text-sm py-2.5 px-1.5 sm:px-2 border-r-2 border-black">
                     ক্রমিক নং
                   </th>
-                  <th className="text-center font-black text-xs sm:text-sm py-2.5 px-4 border-r-2 border-black flex-1">
+                  <th className="text-center font-black text-xs sm:text-sm py-2.5 px-3 sm:px-4 border-r-2 border-black">
                     বহুনির্বাচনী প্রশ্ন ({toBengaliNumber(mcqQuestions.length)}টি)
                   </th>
-                  <th className="w-[18%] sm:w-[15%] text-center font-black text-xs sm:text-sm py-2.5 px-2">
+                  <th className="w-20 sm:w-[15%] text-center font-black text-xs sm:text-sm py-2.5 px-1.5 sm:px-2">
                     <button
                       type="button"
                       onClick={() => handleSelectAllType(mcqQuestions)}
@@ -1669,20 +1811,20 @@ export default function QuestionBankPage() {
                       )}
                     >
                       {/* Column 1: Serial No */}
-                      <td className="text-center font-bold text-sm sm:text-base py-3 px-2 border-r-2 border-black align-top">
+                      <td className="text-center font-bold text-sm sm:text-base py-3 px-1.5 sm:px-2 border-r-2 border-black align-top">
                         {toBengaliNumber(q.serialNo)}।
                       </td>
 
                       {/* Column 2: Question Content with formatted options */}
-                      <td className="py-3 px-3 sm:px-4 border-r-2 border-black align-top text-xs sm:text-sm leading-relaxed">
-                        <div className="font-medium text-slate-900 math-rendered">
-                          {renderMcqFormatted(q.content, q.options, q.imageUrl)}
+                      <td className="py-3 px-2.5 sm:px-4 border-r-2 border-black align-top text-xs sm:text-sm leading-relaxed min-w-0">
+                        <div className="font-medium text-slate-900 math-rendered min-w-0">
+                          {renderMcqFormatted(q.content, q.options, q.imageUrl, { isPreviewTable: true })}
                         </div>
                         {renderQuestionMetaFooter(q)}
                       </td>
 
                       {/* Column 3: Checkbox */}
-                      <td className="text-center py-3 px-2 align-middle">
+                      <td className="text-center py-3 px-1.5 sm:px-2 align-middle">
                         <div className="flex justify-center items-center">
                           <input
                             type="checkbox"
@@ -1705,17 +1847,20 @@ export default function QuestionBankPage() {
         {/* TABLE 2: সৃজনশীল প্রশ্ন (CREATIVE TABLE)                    */}
         {/* ────────────────────────────────────────────────────────── */}
         {(activeTab === 'all' || activeTab === 'creative') && creativeQuestions.length > 0 && (
-          <div className="bg-white rounded-lg shadow-sm border-2 border-black overflow-hidden">
-            <table className="w-full border-collapse text-black">
+          <div
+            className="bg-white rounded-lg shadow-sm border-2 border-black overflow-x-auto w-full"
+            style={{ WebkitOverflowScrolling: 'touch', touchAction: 'pan-x pan-y' }}
+          >
+            <table className="w-full min-w-full border-collapse text-black">
               <thead>
                 <tr className="border-b-2 border-black bg-slate-100">
-                  <th className="w-[12%] text-center font-black text-xs sm:text-sm py-2.5 px-2 border-r-2 border-black">
+                  <th className="w-12 sm:w-[10%] text-center font-black text-xs sm:text-sm py-2.5 px-1.5 sm:px-2 border-r-2 border-black">
                     ক্রমিক নং
                   </th>
-                  <th className="text-center font-black text-xs sm:text-sm py-2.5 px-4 border-r-2 border-black flex-1">
+                  <th className="text-center font-black text-xs sm:text-sm py-2.5 px-3 sm:px-4 border-r-2 border-black">
                     সৃজনশীল প্রশ্ন ({toBengaliNumber(creativeQuestions.length)}টি)
                   </th>
-                  <th className="w-[18%] sm:w-[15%] text-center font-black text-xs sm:text-sm py-2.5 px-2">
+                  <th className="w-20 sm:w-[15%] text-center font-black text-xs sm:text-sm py-2.5 px-1.5 sm:px-2">
                     <button
                       type="button"
                       onClick={() => handleSelectAllType(creativeQuestions)}
@@ -1740,20 +1885,20 @@ export default function QuestionBankPage() {
                       )}
                     >
                       {/* Column 1: Serial No */}
-                      <td className="text-center font-bold text-sm sm:text-base py-3 px-2 border-r-2 border-black align-top">
+                      <td className="text-center font-bold text-sm sm:text-base py-3 px-1.5 sm:px-2 border-r-2 border-black align-top">
                         {toBengaliNumber(q.serialNo)}।
                       </td>
 
                       {/* Column 2: Question Content */}
-                      <td className="py-2.5 px-3 sm:px-4 border-r-2 border-black align-top text-xs sm:text-sm leading-relaxed">
-                        <div className="font-medium text-slate-900">
+                      <td className="py-2.5 px-2.5 sm:px-4 border-r-2 border-black align-top text-xs sm:text-sm leading-relaxed min-w-0">
+                        <div className="font-medium text-slate-900 min-w-0">
                           {renderCreativeWithDiagram(q.content, selectedSubject, q.imageUrl)}
                         </div>
                         {renderQuestionMetaFooter(q)}
                       </td>
 
                       {/* Column 3: Checkbox */}
-                      <td className="text-center py-3 px-2 align-middle">
+                      <td className="text-center py-3 px-1.5 sm:px-2 align-middle">
                         <div className="flex justify-center items-center">
                           <input
                             type="checkbox"
@@ -1776,17 +1921,20 @@ export default function QuestionBankPage() {
         {/* TABLE 3: সংক্ষিপ্ত প্রশ্ন (SHORT QUESTIONS TABLE)             */}
         {/* ────────────────────────────────────────────────────────── */}
         {(activeTab === 'all' || activeTab === 'short') && shortQuestions.length > 0 && (
-          <div className="bg-white rounded-lg shadow-sm border-2 border-black overflow-hidden">
-            <table className="w-full border-collapse text-black">
+          <div
+            className="bg-white rounded-lg shadow-sm border-2 border-black overflow-x-auto w-full"
+            style={{ WebkitOverflowScrolling: 'touch', touchAction: 'pan-x pan-y' }}
+          >
+            <table className="w-full min-w-full border-collapse text-black">
               <thead>
                 <tr className="border-b-2 border-black bg-slate-100">
-                  <th className="w-[12%] text-center font-black text-xs sm:text-sm py-2.5 px-2 border-r-2 border-black">
+                  <th className="w-12 sm:w-[10%] text-center font-black text-xs sm:text-sm py-2.5 px-1.5 sm:px-2 border-r-2 border-black">
                     ক্রমিক নং
                   </th>
-                  <th className="text-center font-black text-xs sm:text-sm py-2.5 px-4 border-r-2 border-black flex-1">
+                  <th className="text-center font-black text-xs sm:text-sm py-2.5 px-3 sm:px-4 border-r-2 border-black">
                     সংক্ষিপ্ত প্রশ্ন ({toBengaliNumber(shortQuestions.length)}টি)
                   </th>
-                  <th className="w-[18%] sm:w-[15%] text-center font-black text-xs sm:text-sm py-2.5 px-2">
+                  <th className="w-20 sm:w-[15%] text-center font-black text-xs sm:text-sm py-2.5 px-1.5 sm:px-2">
                     <button
                       type="button"
                       onClick={() => handleSelectAllType(shortQuestions)}
@@ -1811,26 +1959,26 @@ export default function QuestionBankPage() {
                       )}
                     >
                       {/* Column 1: Serial No */}
-                      <td className="text-center font-bold text-sm sm:text-base py-3 px-2 border-r-2 border-black align-top">
+                      <td className="text-center font-bold text-sm sm:text-base py-3 px-1.5 sm:px-2 border-r-2 border-black align-top">
                         {toBengaliNumber(q.serialNo)}।
                       </td>
 
                       {/* Column 2: Question Content */}
-                      <td className="py-2.5 px-3 sm:px-4 border-r-2 border-black align-top text-xs sm:text-sm leading-relaxed">
+                      <td className="py-2.5 px-2.5 sm:px-4 border-r-2 border-black align-top text-xs sm:text-sm leading-relaxed min-w-0">
                         <div 
-                          className="font-medium text-slate-900 math-rendered space-y-0.5"
+                          className="font-medium text-slate-900 math-rendered space-y-0.5 min-w-0"
                           dangerouslySetInnerHTML={{ __html: formatContentWithBoardMarks(q.content, { isShortQuestion: true }) }}
                         />
                         {q.imageUrl && (
                           <div className="my-1.5 flex justify-center">
-                            <img src={q.imageUrl} alt="প্রশ্নের চিত্র" className="max-w-[92%] max-h-36 object-contain" />
+                            <img src={q.imageUrl} alt="প্রশ্নের চিত্র" className="max-w-full sm:max-w-[92%] max-h-36 object-contain" />
                           </div>
                         )}
                         {renderQuestionMetaFooter(q)}
                       </td>
 
                       {/* Column 3: Checkbox */}
-                      <td className="text-center py-3 px-2 align-middle">
+                      <td className="text-center py-3 px-1.5 sm:px-2 align-middle">
                         <div className="flex justify-center items-center">
                           <input
                             type="checkbox"

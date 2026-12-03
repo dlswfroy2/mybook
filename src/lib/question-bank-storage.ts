@@ -25,6 +25,9 @@ const STORAGE_KEY = 'topgrade_question_bank_v1';
 // Central server document stored in the permitted 'questions' Firestore collection
 const CENTRAL_DOC_ID = 'central_question_bank_items';
 
+// In-memory cache preserves full questions (including diagram imageUrl) even when localStorage hits quota
+let memoryCache: BankQuestion[] | null = null;
+
 export function normalizeText(str?: string): string {
   if (!str) return '';
   return str.trim().toLowerCase().replace(/\s+/g, ' ');
@@ -50,26 +53,47 @@ export function getQuestionBankDb(providedDb?: Firestore | null): Firestore | nu
  */
 export function getBankQuestions(): BankQuestion[] {
   if (typeof window === 'undefined') return [];
+  if (memoryCache !== null) return [...memoryCache];
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
+    const list = Array.isArray(parsed) ? parsed : [];
+    memoryCache = list;
+    return [...list];
   } catch (err) {
-    console.error('Failed to read question bank from localStorage', err);
+    console.warn('Failed to read question bank from localStorage:', err);
     return [];
   }
 }
 
 /**
- * Save questions into localStorage cache.
+ * Save questions into memory cache and localStorage cache (gracefully stripping large diagrams on quota limit).
  */
 function saveLocalBankQuestions(list: BankQuestion[]) {
   if (typeof window === 'undefined') return;
+  memoryCache = [...list];
+
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(list));
+    return;
+  } catch {
+    // Quota exceeded with inline base64 diagrams; retry with text-only cache (full diagrams persist on /api/question-bank)
+  }
+
+  try {
+    const lightweight = list.map(({ imageUrl, ...rest }) => rest);
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(lightweight));
+    return;
+  } catch {
+    // Still over browser quota (e.g. shared origin storage full); keep recent items in localStorage, full list stays in memoryCache & server
+  }
+
+  try {
+    const recentLightweight = list.slice(-150).map(({ imageUrl, ...rest }) => rest);
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(recentLightweight));
   } catch (err) {
-    console.error('Failed to write question bank to localStorage', err);
+    console.warn('[QuestionBank] localStorage cache skipped due to browser storage quota; server & memory cache remain active.', err);
   }
 }
 
@@ -131,12 +155,13 @@ export async function fetchBankQuestionsFromFirestore(providedDb?: Firestore | n
     }
   }
 
-  let hasPendingLocalUpload = false;
+  const pendingLocalItems: BankQuestion[] = [];
   for (const lq of localList) {
     if (lq && lq.id && lq.content) {
       if (!mergedMap.has(lq.id)) {
-        mergedMap.set(lq.id, { ...lq, syncedToCloud: true });
-        hasPendingLocalUpload = true;
+        const syncedItem = { ...lq, syncedToCloud: true };
+        mergedMap.set(lq.id, syncedItem);
+        pendingLocalItems.push(syncedItem);
       }
     }
   }
@@ -145,12 +170,12 @@ export async function fetchBankQuestionsFromFirestore(providedDb?: Firestore | n
   saveLocalBankQuestions(unifiedList);
 
   // If local had items not yet on the central server (e.g. 140 questions from PC), POST them to /api/question-bank!
-  if (typeof window !== 'undefined' && (hasPendingLocalUpload || (serverList.length === 0 && unifiedList.length > 0))) {
+  if (typeof window !== 'undefined' && (pendingLocalItems.length > 0 || (serverList.length === 0 && unifiedList.length > 0))) {
     try {
       await fetch('/api/question-bank', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ questions: unifiedList })
+        body: JSON.stringify({ questions: pendingLocalItems.length > 0 ? pendingLocalItems : unifiedList })
       });
       console.log(`[QuestionBank] Successfully synced ${unifiedList.length} questions to /api/question-bank!`);
     } catch (e) {
@@ -274,12 +299,12 @@ export function addQuestionsToBank(
 
   saveLocalBankQuestions(existing);
 
-  // Sync to Central Server API (/api/question-bank)
+  // Sync only newly added items to Central Server API (/api/question-bank merges them with existing server items)
   if (typeof window !== 'undefined' && savedItems.length > 0) {
     fetch('/api/question-bank', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ questions: existing })
+      body: JSON.stringify({ questions: savedItems })
     }).catch(e => console.warn('POST /api/question-bank error:', e));
   }
 
@@ -325,6 +350,7 @@ export function deleteQuestionFromBank(id: string, providedDb?: Firestore | null
 export function clearQuestionsFromBank(filters?: { classId?: string; subject?: string; chapter?: string }): void {
   if (typeof window === 'undefined') return;
   if (!filters || (!filters.classId && !filters.subject && !filters.chapter)) {
+    memoryCache = [];
     localStorage.removeItem(STORAGE_KEY);
     return;
   }
