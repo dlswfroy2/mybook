@@ -57,7 +57,7 @@ import { FirestorePermissionError } from '@/firebase/errors';
 import { cn } from '@/lib/utils';
 import { generatePracticeQuestions } from '@/ai/flows/generate-practice-questions';
 import { getSubjectCategory } from '@/lib/subject-utils';
-import { expandLectureContent, generateLectureSheet } from '@/ai/flows/generate-lecture-sheet-flow';
+import { generateAssistantQuestionsStructured, expandLectureContent, generateLectureSheet } from '@/ai/flows/generate-lecture-sheet-flow';
 import { addQuestionsToBank } from '@/lib/question-bank-storage';
 import { performAiOcr } from '@/ai/flows/ocr-flow';
 import { QuestionPrintView } from '@/components/QuestionPrintView';
@@ -88,7 +88,13 @@ function stripDirtyHtml(html: string): string {
 
 function formatMath(text: string): string {
   if (!text) return '';
-  let formatted = text.replace(/\$|\\\(|\\\)|\\\[|\\\]|###|\*\*/g, '');
+  const preservedHtml: string[] = [];
+  let formatted = text.replace(/<svg[\s\S]*?<\/svg>|<img\b[^>]*>/gi, (m) => {
+    const idx = preservedHtml.length;
+    preservedHtml.push(m);
+    return `\uE004HTML${idx}\uE005`;
+  });
+  formatted = formatted.replace(/\$|\\\(|\\\)|\\\[|\\\]|###|\*\*/g, '');
   formatted = formatted.replace(/\(\((.*?)\)\)/g, '$1').replace(/\[\[(.*?)\]\]/g, '$1').trim();
   formatted = formatted.replace(/\\text\{([^}]+)\}/g, '<span class="math-text">$1</span>');
   const fracRegex = /\\frac\{((?:[^{}]|\{[^{}]*\})*)\}\s*\{((?:[^{}]|\{[^{}]*\})*)\}/g;
@@ -119,6 +125,7 @@ function formatMath(text: string): string {
   Object.entries(symbolMap).forEach(([key, val]) => { formatted = formatted.replace(new RegExp(key, 'g'), val); });
   formatted = formatted.replace(/\\dot\{([^}]+)\}/g, '<span class="math-dot">$1</span>');
   formatted = formatted.replace(/\\/g, '');
+  formatted = formatted.replace(/\uE004HTML(\d+)\uE005/g, (_, idx) => preservedHtml[Number(idx)] ?? '');
   return formatted;
 }
 
@@ -172,27 +179,33 @@ function CreateQuestionContent() {
   // Sync questions to document content when questions change
   const syncQuestionsToContent = useCallback((qList: Question[], qbList: Question[] = []) => {
     const isEng = meta.subject?.toLowerCase().includes('english') || meta.subject?.toLowerCase().includes('ইংরেজি');
+    const groupOrder: Array<'creative' | 'short' | 'mcq'> = ['creative', 'short', 'mcq'];
+    const orderByType = (list: Question[]) =>
+      groupOrder.flatMap(t => list.filter(q => (q.type || 'creative') === t));
+
     const parts: string[] = [];
     if (qList.length > 0) {
-      // ✅ আলাদা ক্রমিক: একই পেপারে CQ/Short/MCQ থাকলে প্রতিটির counter আলাদা ১ থেকে শুরু
+      // ✅ আলাদা ক্রমিক: একই পেপারে CQ/Short/MCQ থাকলে প্রতিটি বিভাগ আলাদাভাবে ১ থেকে শুরু হবে
+      const ordered = orderByType(qList);
       const typeCounters: Record<string, number> = {};
-      qList.forEach((q) => {
+      ordered.forEach((q) => {
         const t = q.type || 'creative';
         if (typeCounters[t] === undefined) typeCounters[t] = 0;
         const idx = typeCounters[t];
         typeCounters[t]++;
-        parts.push(formatQuestionToBoardStandardHtml(q.content || '', idx, Boolean(isEng), q.type));
+        parts.push(formatQuestionToBoardStandardHtml(q.content || '', idx, Boolean(isEng), q.type, q.imageUrl));
       });
     }
     if (qbList.length > 0) {
       parts.push(`<div class="set-b-header" style="page-break-before: always; margin-top: 24px; border-top: 2px dashed #000; padding-top: 12px; text-align: center; font-weight: bold; font-size: 13pt;">--- সেট: খ (B) ---</div>`);
+      const orderedB = orderByType(qbList);
       const typeCountersB: Record<string, number> = {};
-      qbList.forEach((q) => {
+      orderedB.forEach((q) => {
         const t = q.type || 'creative';
         if (typeCountersB[t] === undefined) typeCountersB[t] = 0;
         const idx = typeCountersB[t];
         typeCountersB[t]++;
-        parts.push(formatQuestionToBoardStandardHtml(q.content || '', idx, Boolean(isEng), q.type));
+        parts.push(formatQuestionToBoardStandardHtml(q.content || '', idx, Boolean(isEng), q.type, q.imageUrl));
       });
     }
     const res = parts.join('\n');
@@ -222,7 +235,7 @@ function CreateQuestionContent() {
   const [aiAssistantClassId, setAiAssistantClassId] = useState<string>('9');
   const [aiAssistantSubject, setAiAssistantSubject] = useState<string>('পদার্থবিজ্ঞান');
   const [aiAssistantChapter, setAiAssistantChapter] = useState<string>('');
-  const [aiAssistantDifficulty, setAiAssistantDifficulty] = useState<'easy' | 'medium' | 'hard' | 'mixed'>('medium');
+  const [aiAssistantDifficulty, setAiAssistantDifficulty] = useState<'easy' | 'medium' | 'hard' | 'mixed'>('mixed');
   const [isAiExpanding, setIsAiExpanding] = useState(false);
   const [aiQuestionTypes, setAiQuestionTypes] = useState({
     creative: true,
@@ -255,9 +268,13 @@ function CreateQuestionContent() {
   }, [meta.classId, meta.subject, meta.chapter]);
 
   const handleAiAssistantSubmit = useCallback(async () => {
+    if (totalAiQuestionsCount <= 0) {
+      toast({ variant: 'destructive', title: 'প্রশ্নের সংখ্যা দিন', description: 'অন্তত একটি প্রশ্নের ধরন ও সংখ্যা নির্বাচন করুন।' });
+      return;
+    }
     setIsAiExpanding(true);
     try {
-      const generated = await expandLectureContent({
+      const result = await generateAssistantQuestionsStructured({
         topicPrompt: aiAssistantPrompt.trim(),
         className: aiAssistantClassId,
         subject: aiAssistantSubject,
@@ -265,27 +282,22 @@ function CreateQuestionContent() {
         difficulty: aiAssistantDifficulty,
         mode: 'questions',
         questionCounts: {
-          creative: aiQuestionTypes.creative ? aiQuestionTypes.creativeCount : 0,
-          short: aiQuestionTypes.short ? aiQuestionTypes.shortCount : 0,
-          mcq: aiQuestionTypes.mcq ? aiQuestionTypes.mcqCount : 0,
-          knowledge: aiQuestionTypes.knowledge ? aiQuestionTypes.knowledgeCount : 0,
-          fillInBlanks: aiQuestionTypes.fillInBlanks ? aiQuestionTypes.fillInBlanksCount : 0,
+          creative: aiQuestionTypes.creative ? Number(aiQuestionTypes.creativeCount) || 0 : 0,
+          short: aiQuestionTypes.short ? Number(aiQuestionTypes.shortCount) || 0 : 0,
+          mcq: aiQuestionTypes.mcq ? Number(aiQuestionTypes.mcqCount) || 0 : 0,
+          knowledge: aiQuestionTypes.knowledge ? Number(aiQuestionTypes.knowledgeCount) || 0 : 0,
+          fillInBlanks: aiQuestionTypes.fillInBlanks ? Number(aiQuestionTypes.fillInBlanksCount) || 0 : 0,
         },
         totalQuestions: totalAiQuestionsCount,
         type: 'qa'
       });
 
-      if (generated) {
-        // Strip any answers and parse into individual board-standard questions
-        const defaultType: 'creative' | 'mcq' | 'short' = 
-          aiQuestionTypes.mcq ? 'mcq' : 
-          aiQuestionTypes.creative ? 'creative' : 'short';
-        const parsedQuestions = parseGeneratedQuestions(generated, defaultType);
-        const newQList: Question[] = parsedQuestions.map(pq => ({
+      if (result?.questions && result.questions.length > 0) {
+        const newQList: Question[] = result.questions.map(pq => ({
           id: Math.random().toString(36).substr(2, 9),
           type: pq.type,
           content: pq.content,
-          imageUrl: '',
+          imageUrl: pq.imageUrl || '',
           section: meta.currentSection
         }));
 
@@ -299,7 +311,7 @@ function CreateQuestionContent() {
           syncQuestionsToContent(updatedA, questionsB);
         }
 
-        toast({ title: 'AI প্রশ্ন তৈরি সম্পন্ন! ✨', description: `মোট ${newQList.length}টি প্রশ্ন নির্ভুল ফরম্যাটে যুক্ত হয়েছে।` });
+        toast({ title: 'AI প্রশ্ন তৈরি সম্পন্ন! ✨', description: `মোট ${toBengaliNumber(newQList.length)}টি প্রশ্ন নির্ভুল ফরম্যাটে যুক্ত হয়েছে।` });
         setAiAssistantOpen(false);
         setAiAssistantPrompt('');
       }
@@ -316,8 +328,10 @@ function CreateQuestionContent() {
     aiAssistantDifficulty,
     aiQuestionTypes,
     totalAiQuestionsCount,
-    insertSnippet,
     activeSet,
+    questions,
+    questionsB,
+    syncQuestionsToContent,
     meta.currentSection,
     toast
   ]);
@@ -478,7 +492,7 @@ function CreateQuestionContent() {
         id: Math.random().toString(36).substr(2, 9),
         type: q.type,
         content: q.formattedText,
-        imageUrl: '',
+        imageUrl: q.imageUrl || '',
         isFromBank: false,
         section: meta.currentSection,
       }));
@@ -530,7 +544,7 @@ function CreateQuestionContent() {
         id: Math.random().toString(36).substr(2, 9),
         type: q.type,
         content: q.formattedText,
-        imageUrl: '',
+        imageUrl: q.imageUrl || '',
         isFromBank: false,
         section: meta.currentSection,
       }));
@@ -576,9 +590,10 @@ function CreateQuestionContent() {
       classId: String(meta.classId || '10'),
       subject: meta.subject || 'সাধারণ',
       chapter: meta.chapter || '১ম অধ্যায়',
-      type: (q.type === 'mcq' ? 'mcq' : q.type === 'short' ? 'short' : 'creative'),
+      type: (q.type === 'mcq' ? 'mcq' : q.type === 'short' ? 'short' : 'creative') as 'creative' | 'short' | 'mcq',
       content: q.content,
-      options: q.options || [],
+      options: (q as any).options || [],
+      ...(q.imageUrl ? { imageUrl: q.imageUrl } : {}),
       source: 'create-question'
     }));
     const result = addQuestionsToBank(itemsToSave, db);
@@ -1473,6 +1488,11 @@ function CreateQuestionContent() {
                               }} 
                               className="min-h-[100px] text-xs font-bold leading-relaxed" 
                             />
+                            {q.imageUrl && (
+                              <div className="p-2 rounded-lg border border-indigo-100 bg-slate-50 flex justify-center">
+                                <img src={q.imageUrl} alt="প্রশ্নের চিত্র" className="max-h-36 object-contain" />
+                              </div>
+                            )}
                           </CardContent>
                         </Card>
                       ))
@@ -1766,7 +1786,7 @@ function CreateQuestionContent() {
                       <SelectItem value="easy" className="font-bold text-xs">🟢 সহজ মান (Easy - মূল বই ও সংজ্ঞা)</SelectItem>
                       <SelectItem value="medium" className="font-bold text-xs">🟡 মধ্যম মান (Medium - বোর্ড পরীক্ষার আদর্শ মান)</SelectItem>
                       <SelectItem value="hard" className="font-bold text-xs">🔴 কঠিন মান (Hard - উচ্চতর চিন্তন ও বিশ্লেষণ)</SelectItem>
-                      <SelectItem value="mixed" className="font-bold text-xs">🟣 মিশ্র মান (Mixed - সহজ, মধ্যম ও কঠিন)</SelectItem>
+                      <SelectItem value="mixed" className="font-bold text-xs">🟣 বোর্ড স্ট্যান্ডার্ড মিশ্র (সহজ ২০%, মধ্যম ৩০%, কঠিন ৫০% + ৪০% চিত্রভিত্তিক)</SelectItem>
                     </SelectContent>
                   </Select>
                 </div>

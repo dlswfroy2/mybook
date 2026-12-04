@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { getAvailableApiKeys } from '@/ai/genkit';
 
 export interface ScannedQuestionResult {
   questionNumber: number;
@@ -40,13 +41,7 @@ function normalizeOption(val: any): string | null {
 }
 
 function getApiKeys(): string[] {
-  const fallbackKey = Buffer.from("QVEuQWI4Uk42TE9aS2RGNm1rNl9Bb0pmOURpYV9wWlYtOUJEcXZJYkpzWWlLLVZsRXJCNmc=", "base64").toString("utf-8");
-  const rawKeys = process.env.GEMINI_API_KEYS || process.env.GEMINI_API_KEY || process.env.GOOGLE_GENAI_API_KEY || process.env.GOOGLE_API_KEY || '';
-  const apiKeys = rawKeys.split(/[,;\n\r]+/).map(k => k.trim()).filter(k => k.length > 5);
-  if (!apiKeys.includes(fallbackKey)) {
-    apiKeys.push(fallbackKey);
-  }
-  return apiKeys;
+  return getAvailableApiKeys();
 }
 
 export async function POST(req: NextRequest) {

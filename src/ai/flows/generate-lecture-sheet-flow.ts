@@ -6,7 +6,18 @@
 
 function cleanMarkdownSymbols(text: string): string {
   if (!text) return '';
-  let cleaned = text
+  const svgTokens: string[] = [];
+  let cleaned = text.replace(/<svg[\s\S]*?<\/svg>/gi, (svgMatch) => {
+    const cleanSvg = svgMatch
+      .replace(/<script[\s\S]*?<\/script>/gi, '')
+      .replace(/\r?\n+/g, ' ')
+      .trim();
+    const idx = svgTokens.length;
+    svgTokens.push(cleanSvg);
+    return `\uE002SVG${idx}\uE003`;
+  });
+
+  cleaned = cleaned
     // Replace markdown headers
     .replace(/^#{1,6}\s*(.+)$/gm, '$1')
     .replace(/(?:<p[^>]*>)\s*#{1,6}\s*/gi, '')
@@ -49,11 +60,21 @@ function cleanMarkdownSymbols(text: string): string {
     '\n$1    $2'
   );
 
+  cleaned = cleaned.replace(/\uE002SVG(\d+)\uE003/g, (_, idx) => svgTokens[Number(idx)] ?? '');
+
   return cleaned.trim();
 }
 
-import { createAiClient, getAvailableApiKeys } from '@/ai/genkit';
+import { createAiClient, getAvailableApiKeys, CANDIDATE_MODELS } from '@/ai/genkit';
 import { getSubjectCategory } from '@/lib/subject-utils';
+import {
+  getQuestionStandardsPrompt,
+  getSheetStandardsPrompt,
+  generateAuthenticExamDiagramSvg,
+  isDetailedDiagramSvg,
+  svgToDataUri,
+  extractInlineSvgFromText,
+} from '@/ai/question-standards';
 
 /**
  * Executes an AI generation request with a strict timeout to prevent slow/hanging API models.
@@ -145,7 +166,9 @@ ${topicText}
    - সংক্ষিপ্ত প্রশ্ন: সরাসরি "১। ", "২। ", "৩। " ধারাবাহিক নম্বরে প্রশ্ন ও নির্ভুল উত্তর দিবে।
    - বহুনির্বাচনী প্রশ্ন (MCQ): সরাসরি "১। ", "২। " ধারাবাহিক নম্বরে প্রশ্ন দিবে। প্রতিটি প্রশ্নের ৪টি অপশন ক), খ), গ), ঘ) অবশ্যই এক লাইনে রো (Row / অনুভূমিক / পাশাপাশি) আকারে সাজানো থাকবে, কোনো অবস্থাতেই কলাম আকারে খাড়াখাড়ি সাজানো যাবে না!
 ৩. ভাষা হবে প্রাঞ্জল, নির্ভুল প্রমিত বাংলা। বৈজ্ঞানিক ও গাণিতিক সূত্রের ক্ষেত্রে সঠিক রূপ ব্যবহার করবে।
-৪. কোনো অপ্রয়োজনীয় মার্কডাউন চিহ্ন (*, **, #, ## ইত্যাদি) ব্যবহার করবে না। সম্পূর্ণ লেখা পরিষ্কার টেক্সট আকারে হবে।
+৪. কোনো অপ্রয়োজনীয় মার্কডাউন চিহ্ন (*, **, #, ## ইত্যাদি) ব্যবহার করবে না। সম্পূর্ণ লেখা পরিষ্কার টেক্সট আকারে হবে (চিত্রের জন্য কেবল ইনলাইন \`<svg>\` ব্যবহার করতে পারবে)।
+
+${getSheetStandardsPrompt()}
 
 Output must be in JSON format only (no markdown backticks):
 {
@@ -176,12 +199,13 @@ Output must be in JSON format only (no markdown backticks):
 }`;
 
   const availableKeys = getAvailableApiKeys();
-  // gemini-flash-lite-latest responds in 2-3 seconds; fastest and most responsive model
-  const candidateModels = [
-    'googleai/gemini-flash-lite-latest',
-    'googleai/gemini-flash-latest',
-    'googleai/gemini-3.5-flash',
-  ];
+  const candidateModels = Array.from(
+    new Set([
+      ...CANDIDATE_MODELS,
+      'googleai/gemini-flash-lite-latest',
+      'googleai/gemini-flash-latest',
+    ])
+  );
 
   let rawText = '';
 
@@ -196,11 +220,11 @@ Output must be in JSON format only (no markdown backticks):
             prompt,
             config: { 
               responseMimeType: 'application/json',
-              maxOutputTokens: 6144,
-              temperature: 0.2,
+              maxOutputTokens: 16384,
+              temperature: 0.15,
             },
           },
-          15000 // 15s max timeout to prevent hangs
+          30000
         );
         rawText = resp.text?.trim() || '';
         if (rawText) break;
@@ -248,6 +272,254 @@ export interface ExpandLectureContentInput {
   type?: 'bullet_points' | 'detailed' | 'qa' | 'formula_examples';
 }
 
+export interface AssistantQuestionItem {
+  type: 'creative' | 'short' | 'mcq';
+  subCategory: 'creative' | 'short' | 'mcq' | 'knowledge' | 'fillInBlanks';
+  content: string;
+  imageUrl?: string;
+}
+
+type QuestionSubCategory = 'creative' | 'short' | 'mcq' | 'knowledge' | 'fillInBlanks';
+
+function stripAnswersFromText(txt: string): string {
+  if (!txt) return '';
+  return txt
+    .replace(/\[\s*(?:সঠিক\s*উত্তর|উত্তরঃ?|উত্তর)[^\]]*\]/gi, '')
+    .replace(/\(\s*(?:সঠিক\s*উত্তর|উত্তরঃ?|উত্তর)[^)]*\)/gi, '')
+    .replace(/(?:সঠিক\s*উত্তর|উত্তরঃ?|উত্তর)\s*[:=]\s*[^\n]+/gi, '')
+    .replace(/^[০-৯\d]+\s*[।.)]\s*/u, '')
+    .trim();
+}
+
+function buildCategoryPrompt(
+  subCat: QuestionSubCategory,
+  batchCount: number,
+  batchIndex: number,
+  input: ExpandLectureContentInput,
+  diffDesc: string
+): string {
+  const subj = input.subject || 'সাধারণ বিষয়';
+  const category = getSubjectCategory(subj);
+  const isEng = category === 'english_1st' || category === 'english_2nd';
+  const diagramCount = Math.max(1, Math.round(batchCount * 0.4));
+
+  const formatGuideMap: Record<QuestionSubCategory, string> = {
+    creative:
+      category === 'math'
+        ? `শুধুমাত্র গণিত সৃজনশীল প্রশ্ন (CQ) তৈরি করবে। প্রতিটি প্রশ্নে বাস্তবসম্মত উদ্দীপক ও ঠিক ৩টি উপ-প্রশ্ন ক., খ., গ. থাকবে (ক [২], খ [৪], গ [৪], কোনো ঘ থাকবে না)। উদাহরণ content:\n"উদ্দীপকের তথ্য বা সমীকরণ...\\nক. ... [২]\\nখ. ... [৪]\\nগ. ... [৪]"`
+        : isEng
+          ? `Generate ONLY English Reading Test / Passage items (with passage + comprehension questions). Do NOT include any answers.`
+          : `শুধুমাত্র সৃজনশীল প্রশ্ন (CQ) তৈরি করবে। প্রতিটি প্রশ্নের "content"-এ সরাসরি উদ্দীপক ("সৃজনশীল প্রশ্ন ১" বা "উদ্দীপক:" শিরোনাম ছাড়া) এবং নিচে আলাদা ৪টি লাইনে ক., খ., গ., ঘ. উপ-প্রশ্ন থাকবে। উদাহরণ content:\n"উদ্দীপকের দৃশ্যকল্প বা তথ্য...\\nক. জ্ঞানমূলক প্রশ্ন? [১]\\nখ. অনুধাবনমূলক প্রশ্ন? [২]\\nগ. প্রয়োগমূলক প্রশ্ন? [৩]\\nঘ. উচ্চতর দক্ষতামূলক প্রশ্ন? [৪]"`,
+    short: isEng
+      ? `Generate ONLY Short Questions / Grammar items (no answers, no CQ, no MCQ).`
+      : `শুধুমাত্র সংক্ষিপ্ত প্রশ্ন তৈরি করবে (মান ২)। কোনো সৃজনশীল (ক,খ,গ,ঘ) বা বহুনির্বাচনি অপশন দিবে না এবং কোনো উত্তর লিখবে না।`,
+    mcq: isEng
+      ? `Generate ONLY Multiple Choice Questions (MCQ) with 4 options (a), (b), (c), (d) on one horizontal line. No answers.`
+      : `শুধুমাত্র বহুনির্বাচনি প্রশ্ন (MCQ) তৈরি করবে। প্রতিটি প্রশ্নের "content"-এ প্রশ্ন (প্রয়োজনে বহুপদী i, ii, iii) এবং পরের লাইনে ৪টি অপশন (ক) ... (খ) ... (গ) ... (ঘ) ... পাশাপাশি রাখবে। কোনো উত্তর লিখবে না।`,
+    knowledge: `শুধুমাত্র জ্ঞান ও অনুধাবনমূলক ১-২ বাক্যের প্রশ্ন তৈরি করবে (কোনো উত্তর নয়)।`,
+    fillInBlanks: `শুধুমাত্র শূন্যস্থান পূরণ (______) প্রশ্ন তৈরি করবে (কোনো উত্তর নয়)।`,
+  };
+
+  const singleTypeMap: Record<QuestionSubCategory, 'creative' | 'short' | 'mcq'> = {
+    creative: 'creative',
+    short: 'short',
+    mcq: 'mcq',
+    knowledge: 'short',
+    fillInBlanks: 'short',
+  };
+
+  const standards = getQuestionStandardsPrompt({
+    subject: subj,
+    count: batchCount,
+    difficulty: input.difficulty || 'mixed',
+    includeDiagramSvgSchema: true,
+    isEnglish: isEng,
+    singleTypeOnly: singleTypeMap[subCat],
+  });
+
+  return `তুমি বাংলাদেশ জাতীয় শিক্ষাক্রম ও পাঠ্যপুস্তক বোর্ড (NCTB) ও NTRCA-এর সিনিয়র প্রশ্নপ্রণেতা।
+শ্রেণি: ${input.className || '৯-১০'} শ্রেণি
+বিষয়: ${subj}
+${input.chapter ? `অধ্যায়: ${input.chapter}` : ''}
+${input.topicPrompt ? `টপিক/নির্দেশনা: "${input.topicPrompt}"` : ''}
+ব্যাচ নং: ${batchIndex + 1} (আগের ব্যাচের প্রশ্নগুলোর পুনরাবৃত্তি করবে না, নতুন ও বৈচিত্র্যপূর্ণ বোর্ড-মানের প্রশ্ন দিবে)
+
+${diffDesc}
+
+কঠোরতম নির্দেশনা:
+- নিচের নির্দিষ্ট ধরনের প্রশ্ন **ঠিক ${batchCount}টি** তৈরি করবে (১টিও কম নয়, ১টিও বেশি নয়):
+  ${formatGuideMap[subCat]}
+- এর মধ্যে **প্রায় ${diagramCount}টি প্রশ্ন চিত্রভিত্তিক** রাখবে এবং সেই প্রশ্নগুলোর "diagramDescription" ফিল্ডে পাঠ্যবই/বোর্ডের আসল চিত্রটির বিস্তারিত বিবরণ লিখবে (যেমন: হাইড্রার লম্বচ্ছেদ, ব্যাঙের ব্যবচ্ছেদ, সরল দোলক, ব্যাপন পরীক্ষা, বোর মডেল, তড়িৎ বর্তনী বা জ্যামিতিক চিত্র — কোন অংশে A, B, C, D বসবে তা স্পষ্ট উল্লেখসহ)। চিত্রের ভেতরে কোনো নাম/উত্তর থাকবে না, শুধু A, B, C, D।
+- প্রতিটি প্রশ্নের "content"-এর শুরুতে কোনো ক্রমিক নম্বর ("১।", "২।") লিখবে না।
+- কোনো অবস্থাতেই প্রশ্নের উত্তর বা উত্তরমালা লিখবে না।
+
+${standards}
+
+Output strictly in valid JSON format (no markdown backticks):
+{
+  "questions": [
+    {
+      "content": "প্রশ্নের সম্পূর্ণ পাঠ্য এখানে...",
+      "diagramDescription": "যদি চিত্রভিত্তিক হয় তবে আসল চিত্রের বিস্তারিত বিবরণ ও A, B, C, D অংশ নির্দেশনা (নাহলে খালি রাখুন)"
+    }
+  ]
+}`;
+}
+
+async function generateCategoryBatch(
+  subCat: QuestionSubCategory,
+  batchCount: number,
+  batchIndex: number,
+  input: ExpandLectureContentInput,
+  diffDesc: string
+): Promise<AssistantQuestionItem[]> {
+  const prompt = buildCategoryPrompt(subCat, batchCount, batchIndex, input, diffDesc);
+  const availableKeys = getAvailableApiKeys();
+  const candidateModels = Array.from(
+    new Set([
+      ...CANDIDATE_MODELS,
+      'googleai/gemini-flash-latest',
+      'googleai/gemini-flash-lite-latest',
+    ])
+  );
+
+  const mappedType: 'creative' | 'short' | 'mcq' =
+    subCat === 'creative' ? 'creative' : subCat === 'mcq' ? 'mcq' : 'short';
+
+  let rawText = '';
+  for (const key of availableKeys) {
+    for (const model of candidateModels) {
+      try {
+        const client = createAiClient(key, model);
+        const resp = await generateWithTimeout(
+          client,
+          {
+            model,
+            prompt,
+            config: {
+              responseMimeType: 'application/json',
+              maxOutputTokens: 16384,
+              temperature: 0.2,
+            },
+          },
+          35000
+        );
+        rawText = resp.text?.trim() || '';
+        if (rawText) break;
+      } catch {
+        // try next model/key
+      }
+    }
+    if (rawText) break;
+  }
+
+  if (!rawText) return [];
+
+  let parsedItems: any[] = [];
+  try {
+    const clean = rawText.replace(/```(?:json)?|```/gi, '').trim();
+    const objStart = clean.indexOf('{');
+    const objEnd = clean.lastIndexOf('}');
+    const jsonSlice = objStart !== -1 && objEnd > objStart ? clean.slice(objStart, objEnd + 1) : clean;
+    const parsed = JSON.parse(jsonSlice);
+    if (Array.isArray(parsed?.questions)) parsedItems = parsed.questions;
+  } catch {
+    return [];
+  }
+
+  const sliced = parsedItems.filter(q => q && q.content).slice(0, batchCount);
+  const results: Array<AssistantQuestionItem & { _diagDesc?: string }> = sliced.map((q: any) => {
+    const rawContent = String(q.content || '');
+    const extracted = extractInlineSvgFromText(rawContent);
+    const rawInlineSvg = typeof q.diagramSvg === 'string' ? q.diagramSvg : (rawContent.match(/<svg[\s\S]*?<\/svg>/i)?.[0] || '');
+    const validInlineUri = isDetailedDiagramSvg(rawInlineSvg) ? svgToDataUri(rawInlineSvg) : '';
+
+    return {
+      type: mappedType,
+      subCategory: subCat,
+      content: cleanMarkdownSymbols(stripAnswersFromText(extracted.text)),
+      imageUrl: validInlineUri || undefined,
+      _diagDesc: typeof q.diagramDescription === 'string' ? q.diagramDescription.trim() : '',
+    };
+  });
+
+  // Generate real detailed textbook SVGs in parallel for diagram-based items
+  const needSvgIndices = results
+    .map((item, idx) => ({ item, idx }))
+    .filter(({ item }) => !item.imageUrl && item._diagDesc && item._diagDesc.length >= 4);
+
+  for (let i = 0; i < needSvgIndices.length; i += 4) {
+    const chunk = needSvgIndices.slice(i, i + 4);
+    await Promise.all(
+      chunk.map(async ({ item, idx }) => {
+        const svg = await generateAuthenticExamDiagramSvg(item._diagDesc!, input.subject || '');
+        if (svg) {
+          results[idx].imageUrl = svgToDataUri(svg);
+        }
+      })
+    );
+  }
+
+  return results.map(({ _diagDesc, ...rest }) => rest);
+}
+
+export async function generateAssistantQuestionsStructured(
+  input: ExpandLectureContentInput
+): Promise<{ questions: AssistantQuestionItem[] }> {
+  const difficultyInstructions: Record<string, string> = {
+    easy: `[সহজ মান (Easy Level)]: সকল প্রশ্ন সরাসরি পাঠ্যবই ভিত্তিক, মৌলিক সংজ্ঞা ও সরাসরি তথ্যের ওপর হতে হবে।`,
+    medium: `[বোর্ড স্ট্যান্ডার্ড মধ্যম মান (Medium Level)]: NCTB বোর্ড ফাইনাল পরীক্ষার আদর্শ মান অনুযায়ী জ্ঞান, অনুধাবন ও প্রয়োগের সমন্বয়।`,
+    hard: `[কঠিন মান (Hard Level)]: উচ্চতর চিন্তন দক্ষতা (HOTS), জটিল ও বিশ্লেষণধর্মী প্রশ্ন।`,
+    mixed: `[বোর্ড স্ট্যান্ডার্ড মিশ্র মান (Mixed Level - কঠোরভাবে পালনীয়)]:
+• প্রশ্ন সবসময় সহজমান ২০%, মধ্যমান ৩০% এবং কঠিনমান ৫০% বজায় রাখতে হবে এবং তৈরিকৃত প্রশ্ন বোর্ড পরীক্ষায় আসার সম্ভাবনা ১০০% নিশ্চিত করতে হবে।`,
+  };
+  const diffDesc = difficultyInstructions[input.difficulty || 'mixed'] || difficultyInstructions.mixed;
+
+  const counts = input.questionCounts || {};
+  const tasks: Array<{ subCat: QuestionSubCategory; targetCount: number; batchSize: number }> = [];
+
+  if ((counts.creative || 0) > 0) tasks.push({ subCat: 'creative', targetCount: Number(counts.creative), batchSize: 8 });
+  if ((counts.short || 0) > 0) tasks.push({ subCat: 'short', targetCount: Number(counts.short), batchSize: 15 });
+  if ((counts.mcq || 0) > 0) tasks.push({ subCat: 'mcq', targetCount: Number(counts.mcq), batchSize: 15 });
+  if ((counts.knowledge || 0) > 0) tasks.push({ subCat: 'knowledge', targetCount: Number(counts.knowledge), batchSize: 15 });
+  if ((counts.fillInBlanks || 0) > 0) tasks.push({ subCat: 'fillInBlanks', targetCount: Number(counts.fillInBlanks), batchSize: 15 });
+
+  if (tasks.length === 0 && (input.totalQuestions || 0) > 0) {
+    tasks.push({ subCat: 'creative', targetCount: Number(input.totalQuestions), batchSize: 8 });
+  }
+
+  const allQuestions: AssistantQuestionItem[] = [];
+
+  for (const task of tasks) {
+    const batches: Array<{ batchCount: number; batchIndex: number }> = [];
+    let remaining = task.targetCount;
+    let bIdx = 0;
+    while (remaining > 0) {
+      const take = Math.min(remaining, task.batchSize);
+      batches.push({ batchCount: take, batchIndex: bIdx++ });
+      remaining -= take;
+    }
+
+    const batchResults: AssistantQuestionItem[][] = [];
+    for (let i = 0; i < batches.length; i += 2) {
+      const slice = batches.slice(i, i + 2);
+      const res = await Promise.all(
+        slice.map(b => generateCategoryBatch(task.subCat, b.batchCount, b.batchIndex, input, diffDesc))
+      );
+      batchResults.push(...res);
+    }
+
+    const combinedForCat = batchResults.flat().slice(0, task.targetCount);
+    allQuestions.push(...combinedForCat);
+  }
+
+  if (allQuestions.length === 0) {
+    throw new Error('প্রশ্ন তৈরি করা সম্ভব হয়নি। অনুগ্রহ করে আবার চেষ্টা করুন।');
+  }
+
+  return { questions: allQuestions };
+}
+
 export async function expandLectureContent(
   input: ExpandLectureContentInput
 ): Promise<string> {
@@ -276,8 +548,8 @@ export async function expandLectureContent(
 • বহুনির্বাচনী প্রশ্নের ক্ষেত্রে অপশনগুলো সূক্ষ্ম বিভ্রান্তিকর এবং বহুপদী সমাপ্তিসূচক (i, ii, iii সমন্বিত) বা বিশ্লেষণধর্মী হবে।
 • কোনোক্রমেই যেন সহজ বা সাধারণ মানের প্রশ্ন না হয়; এটি ১০০% খাঁটি কঠিন মান বজায় রাখতে হবে।`,
 
-    mixed: `[মিশ্র মান (Mixed Level)]:
-• বোর্ডের নিয়ম অনুযায়ী ৩০% সহজ, ৫০% মধ্যম এবং ২০% উচ্চতর দক্ষতাসম্পন্ন কঠিন মানের প্রশ্ন তৈরি করবে।`,
+    mixed: `[বোর্ড স্ট্যান্ডার্ড মিশ্র মান (Mixed Level - কঠোরভাবে পালনীয়)]:
+• প্রশ্ন সবসময় সহজমান ২০%, মধ্যমান ৩০% এবং কঠিনমান ৫০% বজায় রাখতে হবে এবং তৈরিকৃত প্রশ্ন বোর্ড পরীক্ষায় আসার সম্ভাবনা ১০০% নিশ্চিত করতে হবে।`,
   };
 
   const styleDesc = typeDescriptions[input.type || 'bullet_points'] || 'সংক্ষিপ্ত ও সাজানো পয়েন্ট';
@@ -362,6 +634,40 @@ export async function expandLectureContent(
   }
 
   const isQuestionsMode = input.mode === 'questions' || !!questionsRequirement;
+
+  if (isQuestionsMode) {
+    const { questions } = await generateAssistantQuestionsStructured(input);
+    const toBn = (n: number) => String(n).replace(/\d/g, d => ['০', '১', '২', '৩', '৪', '৫', '৬', '৭', '৮', '৯'][Number(d)]);
+    const categoryOrder: Array<{ key: QuestionSubCategory; title: string }> = [
+      { key: 'creative', title: 'সৃজনশীল প্রশ্ন' },
+      { key: 'short', title: 'সংক্ষিপ্ত প্রশ্ন' },
+      { key: 'mcq', title: 'বহুনির্বাচনি প্রশ্ন' },
+      { key: 'knowledge', title: 'জ্ঞান ও অনুধাবনমূলক প্রশ্ন' },
+      { key: 'fillInBlanks', title: 'শূন্যস্থান পূরণ' },
+    ];
+    const activeCats = categoryOrder.filter(c => questions.some(q => q.subCategory === c.key));
+    const showHeaders = activeCats.length > 1;
+
+    const sections = activeCats.map(cat => {
+      const items = questions.filter(q => q.subCategory === cat.key);
+      const formattedItems = items.map((q, idx) => {
+        const num = `${toBn(idx + 1)}।`;
+        const imgTag = q.imageUrl
+          ? `\n<img src="${q.imageUrl}" alt="চিত্র" style="display:block;max-width:260px;max-height:170px;margin:6px auto;" />`
+          : '';
+        if (q.type === 'creative' && imgTag) {
+          const subIdx = q.content.search(/\n\s*(?:ক|a)\s*[.)।]/i);
+          if (subIdx > 0) {
+            return `${num} ${q.content.slice(0, subIdx).trim()}${imgTag}\n${q.content.slice(subIdx).trim()}`;
+          }
+        }
+        return `${num} ${q.content}${imgTag}`;
+      });
+      return showHeaders ? `${cat.title}:\n${formattedItems.join('\n\n')}` : formattedItems.join('\n\n');
+    });
+
+    return sections.join('\n\n');
+  }
 
   let prompt = '';
   if (isQuestionsMode) {
@@ -508,13 +814,27 @@ ${input.chapter ? `অধ্যায়: ${input.chapter}` : ''}
 ৪. প্রমিত বাংলা এবং বৈজ্ঞানিক/গাণিতিক চিহ্নের সঠিক রূপ ($ KaTeX $ সহ) ব্যবহার করো।`;
   }
 
+  const isEngMode = category === 'english_1st' || category === 'english_2nd';
+  const appendedStandards = isQuestionsMode
+    ? getQuestionStandardsPrompt({
+        subject: input.subject,
+        count: input.totalQuestions,
+        difficulty: input.difficulty || 'mixed',
+        includeDiagramSvgSchema: false,
+        isEnglish: isEngMode,
+      })
+    : getSheetStandardsPrompt();
+
+  prompt = `${prompt}\n\n${appendedStandards}`;
+
   const availableKeys = getAvailableApiKeys();
-  // gemini-flash-lite-latest responds in 2-3 seconds; ultra-fast response
-  const candidateModels = [
-    'googleai/gemini-flash-lite-latest',
-    'googleai/gemini-flash-latest',
-    'googleai/gemini-3.5-flash',
-  ];
+  const candidateModels = Array.from(
+    new Set([
+      ...CANDIDATE_MODELS,
+      'googleai/gemini-flash-lite-latest',
+      'googleai/gemini-flash-latest',
+    ])
+  );
 
   let rawText = '';
   for (const key of availableKeys) {
@@ -527,11 +847,11 @@ ${input.chapter ? `অধ্যায়: ${input.chapter}` : ''}
             model,
             prompt,
             config: {
-              maxOutputTokens: 4096,
-              temperature: 0.2,
+              maxOutputTokens: 12288,
+              temperature: 0.15,
             },
           },
-          12000 // 12s max timeout
+          25000
         );
         rawText = resp.text?.trim() || '';
         if (rawText) break;

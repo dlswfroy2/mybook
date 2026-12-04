@@ -1,3 +1,5 @@
+import { extractInlineSvgFromText } from '@/lib/svg-utils';
+
 export function toBengaliNumber(n: number | string | undefined | null): string {
   if (n === undefined || n === null || n === '') return '';
   const bengaliDigits = ['০', '১', '২', '৩', '৪', '৫', '৬', '৭', '৮', '৯'];
@@ -23,7 +25,14 @@ export function cleanQuestionNumbering(text: string): string {
 
 function formatMath(text: string): string {
   if (!text) return '';
-  let formatted = text.replace(/\$|\\\(|\\\)|\\\[|\\\]|###|\*\*/g, '');
+  const preservedHtml: string[] = [];
+  let formatted = text.replace(/<svg[\s\S]*?<\/svg>|<img\b[^>]*>/gi, (m) => {
+    const idx = preservedHtml.length;
+    preservedHtml.push(m);
+    return `\uE004HTML${idx}\uE005`;
+  });
+
+  formatted = formatted.replace(/\$|\\\(|\\\)|\\\[|\\\]|###|\*\*/g, '');
   formatted = formatted.replace(/\(\((.*?)\)\)/g, '$1').replace(/\[\[(.*?)\]\]/g, '$1').trim();
   formatted = formatted.replace(/\\text\{([^}]+)\}/g, '<span class="math-text">$1</span>');
   const fracRegex = /\\frac\{((?:[^{}]|\{[^{}]*\})*)\}\s*\{((?:[^{}]|\{[^{}]*\})*)\}/g;
@@ -54,10 +63,11 @@ function formatMath(text: string): string {
   Object.entries(symbolMap).forEach(([key, val]) => { formatted = formatted.replace(new RegExp(key, 'g'), val); });
   formatted = formatted.replace(/\\dot\{([^}]+)\}/g, '<span class="math-dot">$1</span>');
   formatted = formatted.replace(/\\/g, '');
+  formatted = formatted.replace(/\uE004HTML(\d+)\uE005/g, (_, idx) => preservedHtml[Number(idx)] ?? '');
   return formatted;
 }
 
-export function parseGeneratedQuestions(rawText: string, defaultType?: 'creative' | 'short' | 'mcq'): { type: 'creative' | 'short' | 'mcq'; content: string }[] {
+export function parseGeneratedQuestions(rawText: string, defaultType?: 'creative' | 'short' | 'mcq'): { type: 'creative' | 'short' | 'mcq'; content: string; imageUrl?: string }[] {
   const clean = stripAnswers(rawText);
   // Match question numbers at boundary: e.g. "১। ", "১. ", "\n১। "
   const regex = /(?:^|\n)\s*(?:[০-৯\d]+)\s*[।.)]\s*(?:[০-৯\d]+\s*[।.)]\s*)?/g;
@@ -93,31 +103,31 @@ export function parseGeneratedQuestions(rawText: string, defaultType?: 'creative
     return 'short';
   };
 
+  const buildItem = (chunk: string) => {
+    const { text, imageUrl } = extractInlineSvgFromText(chunk);
+    const cleanedBody = cleanQuestionNumbering(text);
+    return {
+      type: determineType(cleanedBody),
+      content: cleanedBody,
+      ...(imageUrl ? { imageUrl } : {}),
+    };
+  };
+
   if (matches.length <= 1) {
     const paragraphs = clean.split(/\n\s*\n/).map(p => p.trim()).filter(Boolean);
     if (paragraphs.length <= 1) {
-      const p = clean.trim();
-      return [{
-        type: determineType(p),
-        content: cleanQuestionNumbering(p)
-      }];
+      return [buildItem(clean.trim())];
     }
-    return paragraphs.map(p => ({
-      type: determineType(p),
-      content: cleanQuestionNumbering(p)
-    }));
+    return paragraphs.map(p => buildItem(p));
   }
 
-  const items: { type: 'creative' | 'short' | 'mcq'; content: string }[] = [];
+  const items: { type: 'creative' | 'short' | 'mcq'; content: string; imageUrl?: string }[] = [];
   for (let i = 0; i < matches.length; i++) {
     const start = matches[i].index + matches[i].length;
     const end = (i + 1 < matches.length) ? matches[i + 1].index : clean.length;
     const chunk = clean.substring(start, end).trim();
     if (chunk) {
-      items.push({
-        type: determineType(chunk),
-        content: cleanQuestionNumbering(chunk)
-      });
+      items.push(buildItem(chunk));
     }
   }
 
@@ -133,9 +143,12 @@ export function formatMultilineText(text: string): string {
   }).join('</p><p style="margin: 6px 0; line-height: 1.6; text-align: justify; display: block;">');
 }
 
-export function formatQuestionToBoardStandardHtml(rawText: string, idx: number, isEnglish: boolean, type?: string): string {
+export function formatQuestionToBoardStandardHtml(rawText: string, idx: number, isEnglish: boolean, type?: string, imageUrl?: string): string {
   const clean = cleanQuestionNumbering(stripAnswers(rawText));
   const qNum = isEnglish ? `${idx + 1}.` : `${toBengaliNumber(idx + 1)}।`;
+  const diagramHtml = imageUrl
+    ? `<div class="question-diagram" style="margin: 6px auto; text-align: center; page-break-inside: avoid;"><img src="${imageUrl}" alt="প্রশ্নের চিত্র" style="max-width: 240px; max-height: 150px; display: inline-block; object-fit: contain;" /></div>`
+    : '';
 
   const hasK = /(?:^|[\n\r\s>]|<br\s*\/?>|<p[^>]*>)(?:\(?ক[.)\]]|\(ক\))/i.test(clean);
   const hasKh = /(?:^|[\n\r\s>]|<br\s*\/?>|<p[^>]*>)(?:\(?খ[.)\]]|\(খ\))/i.test(clean);
@@ -199,6 +212,7 @@ export function formatQuestionToBoardStandardHtml(rawText: string, idx: number, 
   <p class="mcq-question" style="margin: 0 0 5px 0; font-weight: bold; line-height: 1.55; text-align: justify; display: block;">
     <strong class="q-num" style="display: inline; font-weight: bold; margin-right: 6px;">${qNum}</strong>${formatMultilineText(qLine)}
   </p>
+  ${diagramHtml}
   ${(optA || optB || optC || optD) ? `
   <div class="mcq-options-row" style="padding-left: 20px; display: grid; grid-template-columns: repeat(${gridCols}, 1fr); gap: 6px 16px; font-size: 0.98em; line-height: 1.5;">
     <div><strong>(ক)</strong> ${formatMath(optA)}</div>
@@ -234,6 +248,7 @@ export function formatQuestionToBoardStandardHtml(rawText: string, idx: number, 
   <p class="mcq-question" style="margin: 0 0 5px 0; font-weight: bold; line-height: 1.55; text-align: justify; display: block;">
     <strong class="q-num" style="display: inline; font-weight: bold; margin-right: 6px;">${qNum}</strong>${formatMultilineText(qLine)}
   </p>
+  ${diagramHtml}
   ${(optA || optB || optC || optD) ? `
   <div class="mcq-options-row" style="padding-left: 20px; display: grid; grid-template-columns: repeat(${gridCols}, 1fr); gap: 6px 16px; font-size: 0.98em; line-height: 1.5;">
     <div><strong>(a)</strong> ${formatMath(optA)}</div>
@@ -291,6 +306,7 @@ export function formatQuestionToBoardStandardHtml(rawText: string, idx: number, 
   <p class="cq-stimulus" style="margin: 0 0 5px 0; line-height: 1.6; text-align: justify; display: block;">
     <strong class="q-num" style="display: inline; font-weight: bold; margin-right: 6px;">${qNum}</strong>${formatMultilineText(stimulus)}
   </p>
+  ${diagramHtml}
   <div class="cq-sub-questions" style="padding-left: 20px; display: block;">
     ${partA ? `<p class="cq-sub" style="margin: 0 0 4px 0; line-height: 1.5; text-align: justify; display: block;">
       <span class="cq-mark" style="float: right; font-weight: bold; margin-left: 12px;">${partA.mark}</span>
@@ -326,6 +342,7 @@ export function formatQuestionToBoardStandardHtml(rawText: string, idx: number, 
     ${mark ? `<span class="short-mark" style="float: right; font-weight: bold; margin-left: 12px;">${mark}</span>` : ''}
     <strong class="q-num" style="display: inline; font-weight: bold; margin-right: 6px;">${qNum}</strong>${formatMultilineText(bodyText)}
   </p>
+  ${diagramHtml}
 </div>`;
 }
 

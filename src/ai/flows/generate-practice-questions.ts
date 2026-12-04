@@ -4,8 +4,15 @@
  * @fileOverview Genkit/Gemini failover flow for generating structured NCTB board-style questions.
  */
 
-import { createAiClient, getAvailableApiKeys } from '@/ai/genkit';
+import { createAiClient, getAvailableApiKeys, CANDIDATE_MODELS } from '@/ai/genkit';
 import { getSubjectCategory } from '@/lib/subject-utils';
+import {
+  getQuestionStandardsPrompt,
+  svgToDataUri,
+  extractInlineSvgFromText,
+  isDetailedDiagramSvg,
+  generateAuthenticExamDiagramSvg,
+} from '@/ai/question-standards';
 
 export interface GeneratedQuestionItem {
   type: 'creative' | 'short' | 'mcq';
@@ -21,6 +28,9 @@ export interface GeneratedQuestionItem {
   optC?: string;
   optD?: string;
   correctOpt?: string;
+  diagramDescription?: string;
+  diagramSvg?: string;
+  imageUrl?: string;
   formattedText: string;
 }
 
@@ -213,12 +223,26 @@ Output strictly in JSON format (no markdown backticks):
 }`;
   }
 
+  const isEng = category === 'english_1st' || category === 'english_2nd';
+  const standardsBlock = getQuestionStandardsPrompt({
+    subject: input.subject,
+    count: input.count,
+    difficulty: 'mixed',
+    includeDiagramSvgSchema: true,
+    isEnglish: isEng,
+    singleTypeOnly: input.type,
+  });
+
+  prompt = `${prompt}\n\n${standardsBlock}`;
+
   const availableKeys = getAvailableApiKeys();
-  const candidateModels = [
-    'googleai/gemini-flash-lite-latest',
-    'googleai/gemini-flash-latest',
-    'googleai/gemini-3.5-flash',
-  ];
+  const candidateModels = Array.from(
+    new Set([
+      ...CANDIDATE_MODELS,
+      'googleai/gemini-flash-lite-latest',
+      'googleai/gemini-flash-latest',
+    ])
+  );
 
   let rawText = '';
 
@@ -229,7 +253,11 @@ Output strictly in JSON format (no markdown backticks):
         const resp = await client.generate({
           model,
           prompt,
-          config: { responseMimeType: 'application/json' },
+          config: {
+            responseMimeType: 'application/json',
+            maxOutputTokens: 16384,
+            temperature: 0.15,
+          },
         });
         rawText = resp.text?.trim() || '';
         if (rawText) break;
@@ -242,58 +270,91 @@ Output strictly in JSON format (no markdown backticks):
     throw new Error('প্রশ্ন তৈরি করা সম্ভব হয়নি। অনুগ্রহ করে আবার চেষ্টা করুন।');
   }
 
+  const stripAnswers = (txt: string) => {
+    if (!txt) return '';
+    return txt
+      .replace(/\[\s*(?:সঠিক উত্তর|উত্তরঃ?|উত্তর)[^\]]*\]/gi, '')
+      .replace(/\(\s*(?:সঠিক উত্তর|উত্তরঃ?|উত্তর)[^)]*\)/gi, '')
+      .replace(/(?:সঠিক উত্তর|উত্তরঃ?|উত্তর)\s*:\s*[^\n]+/gi, '')
+      .trim();
+  };
+
   try {
     const clean = rawText.replace(/```json|```/g, '').trim();
     const parsed = JSON.parse(clean);
+    const rawItems: any[] = Array.isArray(parsed?.questions) ? parsed.questions : [];
 
-    const stripAnswers = (txt: string) => {
-      if (!txt) return '';
-      return txt
-        .replace(/\[\s*(?:সঠিক উত্তর|উত্তরঃ?|উত্তর)[^\]]*\]/gi, '')
-        .replace(/\(\s*(?:সঠিক উত্তর|উত্তরঃ?|উত্তর)[^)]*\)/gi, '')
-        .replace(/(?:সঠিক উত্তর|উত্তরঃ?|উত্তর)\s*:\s*[^\n]+/gi, '')
-        .trim();
-    };
+    // Filter strictly to requested type (when not 'mixed') and exact requested count
+    const filteredItems = (input.type !== 'mixed'
+      ? rawItems.filter(q => q && (q.type === input.type || !q.type)).map(q => ({ ...q, type: input.type }))
+      : rawItems.filter(Boolean)
+    ).slice(0, input.count);
 
-    return {
-      questions: (parsed.questions || []).map((q: any) => {
-        let fText = q.formattedText || '';
-        if (!fText) {
-          if (q.type === 'creative') {
-            const qA = q.qA?.includes('[') ? q.qA : `${q.qA || ''} [১]`;
-            const qB = q.qB?.includes('[') ? q.qB : `${q.qB || ''} [২]`;
-            const qC = q.qC?.includes('[') ? q.qC : `${q.qC || ''} [৩]`;
-            const qD = q.qD?.includes('[') ? q.qD : `${q.qD || ''} [৪]`;
-            fText = `${q.stimulus || ''}\nক. ${qA}\nখ. ${qB}\nগ. ${qC}\nঘ. ${qD}`.trim();
-          } else if (q.type === 'mcq') {
-            fText = `${q.mcqQuestion || ''}\n(ক) ${q.optA || ''}  (খ) ${q.optB || ''}\n(গ) ${q.optC || ''}  (ঘ) ${q.optD || ''}`.trim();
-          } else {
-            fText = q.shortText || '';
-          }
+    const mappedItems: GeneratedQuestionItem[] = filteredItems.map((q: any) => {
+      const normalizedType: 'creative' | 'short' | 'mcq' =
+        input.type !== 'mixed'
+          ? input.type
+          : q.type === 'mcq'
+          ? 'mcq'
+          : q.type === 'short'
+          ? 'short'
+          : 'creative';
+
+      let fText = q.formattedText || '';
+      if (!fText) {
+        if (normalizedType === 'creative') {
+          const qA = q.qA?.includes('[') ? q.qA : `${q.qA || ''} [১]`;
+          const qB = q.qB?.includes('[') ? q.qB : `${q.qB || ''} [২]`;
+          const qC = q.qC?.includes('[') ? q.qC : `${q.qC || ''} [৩]`;
+          const qD = q.qD?.includes('[') ? q.qD : `${q.qD || ''} [৪]`;
+          fText = `${q.stimulus || ''}\nক. ${qA}\nখ. ${qB}\nগ. ${qC}\nঘ. ${qD}`.trim();
+        } else if (normalizedType === 'mcq') {
+          fText = `${q.mcqQuestion || ''}\n(ক) ${q.optA || ''}  (খ) ${q.optB || ''}\n(গ) ${q.optC || ''}  (ঘ) ${q.optD || ''}`.trim();
+        } else {
+          fText = q.shortText || '';
         }
-        return {
-          ...q,
-          correctOpt: undefined,
-          formattedText: stripAnswers(fText),
-          stimulus: stripAnswers(q.stimulus || ''),
-          mcqQuestion: stripAnswers(q.mcqQuestion || ''),
-          shortText: stripAnswers(q.shortText || ''),
-        };
-      }),
-    };
+      }
+
+      const extractedFromText = extractInlineSvgFromText(fText);
+      const rawInlineSvg = q.diagramSvg || (fText.match(/<svg[\s\S]*?<\/svg>/i)?.[0] || '');
+      const validInlineUri = isDetailedDiagramSvg(rawInlineSvg) ? svgToDataUri(rawInlineSvg) : '';
+
+      return {
+        ...q,
+        type: normalizedType,
+        correctOpt: undefined,
+        imageUrl: validInlineUri,
+        diagramDescription: typeof q.diagramDescription === 'string' ? q.diagramDescription.trim() : '',
+        formattedText: stripAnswers(extractedFromText.text),
+        stimulus: stripAnswers(q.stimulus || '').replace(/<svg[\s\S]*?<\/svg>/gi, '').trim(),
+        mcqQuestion: stripAnswers(q.mcqQuestion || '').replace(/<svg[\s\S]*?<\/svg>/gi, '').trim(),
+        shortText: stripAnswers(q.shortText || '').replace(/<svg[\s\S]*?<\/svg>/gi, '').trim(),
+      };
+    });
+
+    // Generate authentic detailed textbook SVGs in parallel for items needing diagrams
+    const diagramIndices = mappedItems
+      .map((item, idx) => ({ item, idx }))
+      .filter(({ item }) => !item.imageUrl && item.diagramDescription && item.diagramDescription.length >= 4);
+
+    for (let i = 0; i < diagramIndices.length; i += 4) {
+      const batch = diagramIndices.slice(i, i + 4);
+      await Promise.all(
+        batch.map(async ({ item, idx }) => {
+          const svg = await generateAuthenticExamDiagramSvg(item.diagramDescription!, input.subject);
+          if (svg) {
+            mappedItems[idx].imageUrl = svgToDataUri(svg);
+          }
+        })
+      );
+    }
+
+    return { questions: mappedItems };
   } catch {
-    const stripAnswers = (txt: string) => {
-      if (!txt) return '';
-      return txt
-        .replace(/\[\s*(?:সঠিক উত্তর|উত্তরঃ?|উত্তর)[^\]]*\]/gi, '')
-        .replace(/\(\s*(?:সঠিক উত্তর|উত্তরঃ?|উত্তর)[^)]*\)/gi, '')
-        .replace(/(?:সঠিক উত্তর|উত্তরঃ?|উত্তর)\s*:\s*[^\n]+/gi, '')
-        .trim();
-    };
     return {
       questions: [
         {
-          type: 'short',
+          type: input.type === 'mixed' ? 'creative' : input.type,
           shortText: stripAnswers(rawText),
           formattedText: stripAnswers(rawText),
         },
