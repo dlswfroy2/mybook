@@ -847,7 +847,7 @@ function MyLibraryContent() {
             </div>
 
             {/* Category Row */}
-            <div className="flex flex-wrap gap-2">
+            <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-2">
                 {[
                     { id: 'all', label: 'সকলগুলো', icon: LayoutGrid },
                     { id: 'sheet', label: 'লেকচার শিট', icon: BookOpen },
@@ -860,20 +860,20 @@ function MyLibraryContent() {
                         key={cat.id} 
                         onClick={() => setActiveCategory(cat.id as any)}
                         className={cn(
-                            "flex items-center gap-2 px-4 py-2 rounded-full transition-all font-black text-xs border-2",
+                            "flex items-center justify-center sm:justify-start gap-2 px-3 py-2.5 sm:px-4 sm:py-2 rounded-xl sm:rounded-full transition-all font-black text-xs border-2 shadow-xs",
                             activeCategory === cat.id 
                                 ? "bg-primary text-white border-primary shadow-md" 
-                                : "bg-white border-black text-slate-700 hover:bg-slate-50"
+                                : "bg-white border-slate-800 text-slate-700 hover:bg-slate-50 hover:border-black"
                         )}
                     >
-                        <cat.icon className="w-3.5 h-3.5" />
-                        <span>{cat.label}</span>
+                        <cat.icon className="w-3.5 h-3.5 shrink-0" />
+                        <span className="truncate">{cat.label}</span>
                     </button>
                 ))}
             </div>
 
             {/* File Type Row */}
-            <div className="flex flex-wrap gap-4 items-center pt-1">
+            <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-2 items-center pt-2.5 border-t border-black/10">
                 {[
                     { id: 'all', label: 'সব ফরম্যাট', icon: LayoutGrid },
                     { id: 'pdf', label: 'পিডিএফ ফাইল', icon: FileText },
@@ -884,14 +884,14 @@ function MyLibraryContent() {
                         key={type.id} 
                         onClick={() => setActiveFileType(type.id as any)}
                         className={cn(
-                            "flex items-center gap-2 px-3 py-1.5 transition-all font-black text-xs",
+                            "flex items-center justify-center sm:justify-start gap-2 px-3 py-2 sm:py-1.5 rounded-xl sm:rounded-lg transition-all font-black text-xs border",
                             activeFileType === type.id 
-                                ? "bg-black text-white rounded-lg shadow-md" 
-                                : "text-slate-600 hover:text-primary"
+                                ? "bg-slate-900 text-white border-slate-900 shadow-md" 
+                                : "bg-white/90 text-slate-700 border-slate-300 hover:border-slate-800 hover:text-slate-900"
                         )}
                     >
-                        <type.icon className="w-3.5 h-3.5" />
-                        <span>{type.label}</span>
+                        <type.icon className="w-3.5 h-3.5 shrink-0" />
+                        <span className="truncate">{type.label}</span>
                     </button>
                 ))}
             </div>

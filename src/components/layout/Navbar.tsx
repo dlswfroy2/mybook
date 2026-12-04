@@ -259,7 +259,7 @@ function NavbarContent() {
             <SelectTrigger className="h-7 w-[80px] bg-transparent border-0 text-white font-black text-xs focus:ring-0 px-1 py-0 shadow-none cursor-pointer">
               <SelectValue>{toBengaliNumber(selectedYear)}</SelectValue>
             </SelectTrigger>
-            <SelectContent className="font-kalpurush font-bold bg-white text-slate-900 shadow-xl border border-slate-200">
+            <SelectContent className="font-kalpurush font-bold bg-white text-slate-900 shadow-xl border border-slate-200 z-[150]">
               {availableYears.map(yr => (
                 <SelectItem key={yr} value={yr}>
                   {toBengaliNumber(yr)}
@@ -285,7 +285,7 @@ function NavbarContent() {
                   </Avatar>
                 </Button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent className="w-56 font-kalpurush" align="end" forceMount>
+              <DropdownMenuContent className="w-56 font-kalpurush z-[150] shadow-xl border border-slate-200" align="end" sideOffset={12} forceMount>
                 <DropdownMenuLabel className="font-normal">
                   <div className="flex flex-col space-y-1">
                     <p className="text-sm font-bold leading-none">{userName}</p>
