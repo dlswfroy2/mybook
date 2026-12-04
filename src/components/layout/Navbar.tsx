@@ -109,10 +109,6 @@ function NavbarContent() {
 
   const { selectedYear, setSelectedYear, availableYears } = useAcademicYear();
 
-  if (pathname === '/auth' || pathname === '/whiteboard' || isPrintMode) {
-    return null;
-  }
-
   const navItems = useMemo(() => {
     const allItems = [
       { label: 'হোম', icon: LayoutDashboard, href: '/', bg: 'bg-[#0284c7] hover:bg-[#0369a1] border-b-[2.5px] border-[#075985]', shadow: 'shadow-sky-900/40', perms: ['view:dashboard'] },
@@ -140,6 +136,10 @@ function NavbarContent() {
     ];
     return allItems.filter(item => hasAnyPermission(item.perms));
   }, [hasAnyPermission]);
+
+  if (pathname === '/auth' || pathname === '/whiteboard' || isPrintMode) {
+    return null;
+  }
 
   return (
     <nav className="fixed top-0 left-0 right-0 h-14 md:h-[78px] bg-primary text-primary-foreground z-[100] shadow-xl flex items-center px-4 md:px-6 no-print border-b border-white/10 font-kalpurush">

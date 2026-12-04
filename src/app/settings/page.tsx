@@ -578,7 +578,7 @@ function SettingsContent() {
         </aside>
 
         {/* Content Area */}
-        <div className="flex-1 min-w-0 flex flex-col gap-6">
+        <div className="flex-1 w-full min-w-0 flex flex-col gap-6">
           <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
             <TabsContent value="profile" className="mt-0">
               <Card className="border-[4px] border-black rounded-[32px] overflow-hidden shadow-[12px_12px_0px_rgba(0,0,0,0.1)] bg-white">
@@ -870,7 +870,7 @@ function SettingsContent() {
 
                 <TabsContent value="users" className="mt-0">
                   <div className="bg-white border-[4px] border-black rounded-[32px] overflow-hidden shadow-[12px_12px_0px_rgba(0,0,0,0.1)]">
-                    <div className="p-8">
+                    <div className="p-4 sm:p-6 md:p-8">
                       <UserManagementSettings />
                     </div>
                   </div>

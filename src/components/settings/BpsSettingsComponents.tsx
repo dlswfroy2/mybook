@@ -1102,21 +1102,21 @@ export function UserManagementSettings() {
     };
 
     return (
-        <Card className="border-none shadow-none">
+        <Card className="border-none shadow-none w-full min-w-0">
             <CardHeader className="px-0 pt-0">
                 <CardTitle className="text-2xl font-black">ব্যবহারকারী ও নিরাপত্তা</CardTitle>
                 <CardDescription>সিস্টেমে প্রবেশাধিকার এবং ইউজার রোল নিয়ন্ত্রণ করুন</CardDescription>
             </CardHeader>
             <CardContent className="px-0 pt-4">
-                <div className="border rounded-xl overflow-hidden bg-white shadow-sm">
-                    <Table>
+                <div className="border rounded-xl overflow-hidden bg-white shadow-sm w-full">
+                    <Table className="min-w-[650px]">
                         <TableHeader className="bg-muted/50">
                             <TableRow>
-                                <TableHead>নাম ও ইমেইল</TableHead>
-                                <TableHead>রোল (Role)</TableHead>
-                                <TableHead>অবস্থা</TableHead>
-                                <TableHead>সবশেষ ব্যবহার</TableHead>
-                                <TableHead className="text-right">একশন</TableHead>
+                                <TableHead className="whitespace-nowrap">নাম ও ইমেইল</TableHead>
+                                <TableHead className="whitespace-nowrap">রোল (Role)</TableHead>
+                                <TableHead className="whitespace-nowrap">অবস্থা</TableHead>
+                                <TableHead className="whitespace-nowrap">সবশেষ ব্যবহার</TableHead>
+                                <TableHead className="text-right whitespace-nowrap">একশন</TableHead>
                             </TableRow>
                         </TableHeader>
                         <TableBody>
