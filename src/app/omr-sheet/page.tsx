@@ -12,6 +12,8 @@ import { OmrScannerDialog } from '@/components/OmrScannerDialog';
 import { CLASSES, getSubjectsForClass } from '@/lib/constants';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useAcademicYear } from '@/context/AcademicYearContext';
+import { useAuth } from '@/hooks/useAuth';
+import { PermissionNotice } from '@/components/PermissionNotice';
 
 function toBengaliNumber(n: number | string | undefined | null): string {
   if (n === undefined || n === null || n === '') return '০';
@@ -263,6 +265,9 @@ function OmrSheetContent() {
 
   const db = useFirestore();
   const { user } = useUser();
+  const { hasPermission } = useAuth();
+  const canManageOmrSheets = hasPermission('manage:omr-sheets');
+  const canViewOmrSheets = canManageOmrSheets || hasPermission('view:omr-sheets');
   const { selectedYear } = useAcademicYear();
   const [examMeta, setExamMeta] = useState<any>(null);
   
@@ -410,6 +415,10 @@ function OmrSheetContent() {
       setIsSavingKey(false);
     }
   };
+
+  if (!canViewOmrSheets) {
+    return <PermissionNotice title="ওএমআর (OMR) শিট দেখার অনুমতি নেই" />;
+  }
 
   return (
     <div className="min-h-screen bg-slate-200 py-4 sm:py-6 px-2 font-kalpurush print:bg-white print:p-0">

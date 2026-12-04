@@ -79,6 +79,8 @@ import { collection, setDoc, doc, getDoc, serverTimestamp, addDoc, writeBatch, g
 import { errorEmitter } from '@/firebase/error-emitter';
 import { FirestorePermissionError } from '@/firebase/errors';
 import { cn } from '@/lib/utils';
+import { useAuth } from '@/hooks/useAuth';
+import { PermissionNotice } from '@/components/PermissionNotice';
 import { performAiOcr } from '@/ai/flows/ocr-flow';
 import { WordToolbar } from '@/components/WordToolbar';
 import { Slider } from '@/components/ui/slider';
@@ -1939,6 +1941,9 @@ function CreateLectureSheetContent() {
   const db = useFirestore();
   const storage = useStorage();
   const { user, loading: userLoading } = useUser();
+  const { hasPermission } = useAuth();
+  const canManageLectureSheets = hasPermission('create:lecture-sheets') || hasPermission('manage:lecture-sheets');
+  const canViewLectureSheets = canManageLectureSheets || hasPermission('view:lecture-sheets');
   const { toast } = useToast();
   const searchParams = useSearchParams();
   const router = useRouter();
@@ -3390,6 +3395,10 @@ function CreateLectureSheetContent() {
 
   if (loading || userLoading) return <div className="flex flex-col items-center justify-center p-20 min-h-[50vh]"><Loader2 className="w-12 h-12 animate-spin text-primary mb-4" /><p className="font-bold">অ্যাক্সেস চেক করা হচ্ছে...</p></div>;
 
+  if (!canViewLectureSheets) {
+    return <PermissionNotice title="লেকচার শিট নির্মাতা দেখার অনুমতি নেই" />;
+  }
+
   return (
     <div className="max-w-[1400px] mx-auto space-y-6 sm:space-y-8 px-2.5 sm:px-4 md:px-6 pb-16 font-kalpurush w-full max-w-full overflow-x-hidden box-border">
       <div ref={measurementRef} className="font-kalpurush" style={{ position: 'fixed', top: '-10000px', left: '-10000px', visibility: 'hidden', pointerEvents: 'none', width: '7.27in', lineHeight: '1.2' }} />
@@ -3415,6 +3424,7 @@ function CreateLectureSheetContent() {
                 <CardTitle className="text-base flex items-center gap-2 font-bold text-primary"><FileText className="w-4 h-4" /> শিট সংক্রান্ত তথ্য</CardTitle>
               </CardHeader>
               <CardContent className="pt-4 space-y-4">
+                {canManageLectureSheets && (
                 <Button
                   type="button"
                   onClick={() => setAiModalOpen(true)}
@@ -3422,6 +3432,7 @@ function CreateLectureSheetContent() {
                 >
                   <BrainCircuit className="w-4 h-4 mr-2 text-amber-300 animate-pulse" /> AI দিয়ে লেকচার শিট তৈরি করুন
                 </Button>
+                )}
 
                 {/* Template Library Dialog */}
                 <Dialog open={templateModalOpen} onOpenChange={setTemplateModalOpen}>

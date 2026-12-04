@@ -2,6 +2,8 @@
 
 import { useMemo, useState, useEffect, Suspense, useCallback, useRef } from 'react';
 import { useUser, useFirestore, useCollection } from '@/firebase';
+import { useAuth } from '@/hooks/useAuth';
+import { PermissionNotice } from '@/components/PermissionNotice';
 import { collection, query, where, deleteDoc, doc, getDocs } from 'firebase/firestore';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription, CardFooter } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -150,6 +152,9 @@ type FileTypeFilter = 'all' | 'pdf' | 'word' | 'editor';
 function MyLibraryContent() {
   const db = useFirestore();
   const { user, loading: userLoading } = useUser();
+  const { hasPermission } = useAuth();
+  const canManageLibrary = hasPermission('manage:my-questions');
+  const canViewLibrary = canManageLibrary || hasPermission('view:my-questions');
   const router = useRouter();
   const searchParams = useSearchParams();
   
@@ -1055,7 +1060,7 @@ function MyLibraryContent() {
                           </div>
                         )}
                         
-                        {!isSelecting && (
+                        {!isSelecting && canManageLibrary && (
                           <AlertDialog>
                             <AlertDialogTrigger asChild>
                               <Button variant="ghost" size="icon" className="h-9 w-9 text-rose-500 hover:bg-rose-50" title="মুছে ফেলুন"><Trash2 className="h-4 w-4" /></Button>
@@ -1080,6 +1085,10 @@ function MyLibraryContent() {
         </div>
     </div>
   );
+
+  if (!userLoading && !canViewLibrary) {
+    return <PermissionNotice title="আমার লাইব্রেরি দেখার অনুমতি নেই" />;
+  }
 
   return (
     <div className="max-w-[1400px] mx-auto space-y-6 animate-fade-in pb-16 font-kalpurush">
@@ -1250,7 +1259,7 @@ function MyLibraryContent() {
             </Card>
 
             {/* 2. Quick Create Section */}
-            {selectedClass && selectedSubject && selectedChapter && (
+            {selectedClass && selectedSubject && selectedChapter && canManageLibrary && (
                 <div className="space-y-3 animate-in fade-in zoom-in-95">
                     <p className="text-[10px] font-black uppercase text-slate-500 ml-2">নতুন ফাইল তৈরি</p>
                     <Link href={`/create-lecture-sheet?classId=${selectedClass}&subject=${encodeURIComponent(selectedSubject || '')}&topic=${encodeURIComponent(selectedChapter === 'সাধারণ অধ্যায়' ? '' : (selectedChapter || ''))}`}>

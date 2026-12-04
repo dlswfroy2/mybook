@@ -29,6 +29,7 @@ import { Popover, PopoverTrigger, PopoverContent } from "@/components/ui/popover
 import { useSchoolInfo } from '@/context/SchoolInfoContext';
 import Image from 'next/image';
 import { useAuth } from '@/hooks/useAuth';
+import { PermissionNotice } from '@/components/PermissionNotice';
 import { Badge } from '@/components/ui/badge';
 import * as XLSX from 'xlsx';
 import { format } from 'date-fns';
@@ -3118,6 +3119,7 @@ export default function RoutinesPage() {
     const allowDefaultTeacherFallback = activeRoutineType === 'main_day' && !hasDbAllocations;
 
     const canManageRoutines = hasPermission('manage:routines');
+    const canViewRoutines = canManageRoutines || hasPermission('view:routines');
     const canViewProxy = hasPermission('view:proxy-classes');
     const canManageProxy = hasPermission('manage:proxy-classes');
     const isAdmin = user?.role === 'admin';
@@ -3659,9 +3661,10 @@ export default function RoutinesPage() {
     };
 
     const sidebarItems = useMemo(() => {
-        const items = [
-            { id: 'class-routine', label: 'ক্লাস রুটিন', icon: CalendarClock, color: 'text-indigo-600 bg-indigo-50' },
-        ];
+        const items: any[] = [];
+        if (canViewRoutines) {
+            items.push({ id: 'class-routine', label: 'ক্লাস রুটিন', icon: CalendarClock, color: 'text-indigo-600 bg-indigo-50' });
+        }
         if (canViewProxy || canManageProxy) {
             items.push({ id: 'proxy-management', label: 'বদলি ক্লাস (Proxy)', icon: Users, color: 'text-emerald-600 bg-emerald-50' });
         }
@@ -3669,18 +3672,29 @@ export default function RoutinesPage() {
             items.push({ id: 'allocation', label: 'শিক্ষক-বিষয় বণ্টন', icon: Briefcase, color: 'text-emerald-600 bg-emerald-50' });
             items.push({ id: 'subject-limits', label: 'সাপ্তাহিক বিষয় সীমা', icon: CheckSquare, color: 'text-rose-600 bg-rose-50' });
         }
-        items.push({ id: 'exam-routine', label: 'পরীক্ষার রুটিন', icon: List, color: 'text-blue-600 bg-blue-50' });
-        
-        if (isAdmin) {
+        if (canViewRoutines) {
+            items.push({ id: 'exam-routine', label: 'পরীক্ষার রুটিন', icon: List, color: 'text-blue-600 bg-blue-50' });
+        }
+        if (isAdmin || canManageRoutines) {
             items.push({ id: 'copy-routine', label: 'রুটিন কপি করুন', icon: Copy, color: 'text-amber-600 bg-amber-50' });
             items.push({ id: 'blank-routine', label: 'ফাঁকা রুটিন', icon: FilePlus, color: 'text-slate-600 bg-slate-50' });
             items.push({ id: 'statistics', label: 'পরিসংখ্যান', icon: BarChart3, color: 'text-violet-600 bg-violet-50' });
             items.push({ id: 'upload', label: 'এক্সেল আপলোড', icon: FileUp, color: 'text-rose-600 bg-rose-50' });
         }
         return items;
-    }, [isAdmin, canViewProxy, canManageProxy, canManageRoutines]);
+    }, [isAdmin, canViewRoutines, canViewProxy, canManageProxy, canManageRoutines]);
+
+    useEffect(() => {
+        if (sidebarItems.length > 0 && !sidebarItems.some(i => i.id === activeSection)) {
+            setActiveSection(sidebarItems[0].id);
+        }
+    }, [sidebarItems, activeSection]);
 
     if (!isClient) return null;
+
+    if (sidebarItems.length === 0) {
+        return <PermissionNotice title="রুটিন শাখা দেখার অনুমতি নেই" />;
+    }
 
     return (
         <TooltipProvider delayDuration={150}>

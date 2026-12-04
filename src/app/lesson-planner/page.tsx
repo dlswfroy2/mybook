@@ -29,6 +29,7 @@ import { format, startOfWeek, endOfWeek, addWeeks, getWeek } from 'date-fns';
 import { bn } from 'date-fns/locale';
 import { Badge } from '@/components/ui/badge';
 import { cn } from '@/lib/utils';
+import { PermissionNotice } from '@/components/PermissionNotice';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Checkbox } from '@/components/ui/checkbox';
 import { useSchoolInfo } from '@/context/SchoolInfoContext';
@@ -396,7 +397,8 @@ export default function LessonPlannerPage() {
 
     const isAdmin = user?.role === 'admin';
     const canManagePlans = hasPermission('manage:lesson-plans');
-    const canViewSyllabusMgmt = hasPermission('view:syllabus-mgmt');
+    const canViewPlans = canManagePlans || hasPermission('view:lesson-plans');
+    const canViewSyllabusMgmt = hasPermission('manage:syllabus') || hasPermission('view:syllabus-mgmt');
     const canViewTracker = hasPermission('view:syllabus-tracker');
 
     const availableSubjects = useMemo(() => {
@@ -505,6 +507,10 @@ export default function LessonPlannerPage() {
 
     if (!isClient) return null;
 
+    if (!isAdmin && !canViewPlans && !canViewSyllabusMgmt && !canViewTracker) {
+        return <PermissionNotice title="লেসন প্ল্যান ও সিলেবাস দেখার অনুমতি নেই" />;
+    }
+
     return (
         <div className="flex min-h-screen w-full flex-col bg-[#F6F7F9] font-kalpurush">
             
@@ -513,6 +519,7 @@ export default function LessonPlannerPage() {
                 <aside className="w-full md:w-64 shrink-0 space-y-1 no-print bg-white md:bg-transparent p-4 md:p-0 border-b md:border-0 sticky top-20 md:top-28 self-start">
                     <h2 className="text-2xl font-black mb-6 px-4 hidden md:block text-slate-900 tracking-tight">লেসন প্ল্যান ও সিলেবাস</h2>
                     <div className="flex flex-row md:flex-col overflow-x-auto md:overflow-x-visible pb-2 md:pb-0 gap-1 scrollbar-none">
+                        {canViewPlans && (
                         <button
                             onClick={() => setActiveTab('input')}
                             className={cn(
@@ -525,6 +532,7 @@ export default function LessonPlannerPage() {
                             </div>
                             <span className="text-sm font-black">আমার লেসন প্ল্যান</span>
                         </button>
+                        )}
                         {canViewSyllabusMgmt && (
                             <button
                                 onClick={() => setActiveTab('syllabus')}

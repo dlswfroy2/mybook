@@ -8,8 +8,8 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription, CardFooter }
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { 
-    Trash2, Upload, Info, Database, Calculator, Clock, Loader2, ChevronRight, User, School, 
-    Calendar, Users, HardDriveDownload, Monitor, ShieldAlert,
+    Trash2, Upload, Info, Database, Calculator, Clock, Loader2, ChevronRight, ChevronDown, User, School, 
+    Calendar, Users, HardDriveDownload, Monitor, ShieldAlert, Search,
     FileSpreadsheet, FileJson, Download, ImageIcon, Plus, CheckCircle2, Save, Eye, EyeOff, Bell, FilePen, Sparkles, Printer, FileText, ExternalLink, Camera
 } from 'lucide-react';
 import { addHoliday, getHolidays, deleteHoliday, Holiday, NewHolidayData, createInitialHolidays } from '@/lib/holiday-data';
@@ -30,7 +30,16 @@ import { changePassword } from '@/lib/auth';
 import { Badge } from '@/components/ui/badge';
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogTrigger, DialogClose } from '@/components/ui/dialog';
 import { Checkbox } from '@/components/ui/checkbox';
-import { availablePermissions, defaultPermissions } from '@/lib/permissions';
+import {
+    availablePermissions,
+    defaultPermissions,
+    permissionSections,
+    expandUserPermissionsForEditor,
+    getAllIdsInSection,
+    GRANULAR_PERMISSIONS_VERSION,
+    type PermissionSection,
+    type PermissionOption,
+} from '@/lib/permissions';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Staff, staffFromDoc } from '@/lib/staff-data';
 import { cn } from '@/lib/utils';
@@ -586,45 +595,110 @@ export function HolidaySettings() {
     );
 }
 
-const permissionGroups = [
-    { title: 'ড্যাশবোর্ড', ids: ['view:dashboard'] },
-    { title: 'বার্ষিক একাডেমি ক্যালেন্ডার', ids: ['view:calendar', 'manage:calendar'] },
-    { title: 'প্রশ্নপত্র ও পরীক্ষা শাখা', ids: ['create:questions', 'view:my-questions', 'manage:questions', 'manage:online-exams', 'manage:omr-sheets'] },
-    { title: 'লেকচার শিট ও বোর্ড বই', ids: ['create:lecture-sheets', 'manage:lecture-sheets', 'view:board-books', 'manage:board-books'] },
-    { title: 'হোয়াইটবোর্ড ও টিচার্স ডায়েরি', ids: ['view:whiteboard', 'view:diary', 'manage:diary'] },
-    { title: 'ভর্তি আবেদন', ids: ['manage:admissions'] },
-    { title: 'শিক্ষার্থী ও প্রোফাইল', ids: ['view:students', 'manage:students', 'special:edit-student', 'special:delete-student', 'upload:students', 'view:student-profile'] },
-    { title: 'শিক্ষক ও কর্মচারী', ids: ['view:staff', 'manage:staff', 'manage:staff-attendance', 'manage:staff-attendance-delete', 'view:staff-attendance-report'] },
-    { title: 'হাজিরা ও উপস্থিতি', ids: ['manage:attendance', 'manage:digital-attendance', 'input:quick-roll-attendance', 'view:missed-attendance', 'input:missed-attendance', 'view:absent-student-list', 'view:attendance-report'] },
-    { title: 'লেসন প্ল্যান ও সিলেবাস', ids: ['manage:lesson-plans', 'view:syllabus-mgmt', 'manage:syllabus', 'view:syllabus-tracker'] },
-    { title: 'নোটিশ বোর্ড', ids: ['view:notices', 'manage:notices'] },
-    { title: 'ফলাফল ও প্রমোশন', ids: ['input:results', 'manage:results', 'manage:full-marks', 'upload:marks', 'view:merit-list', 'promote:students', 'manage:special-results', 'view:public-records', 'manage:public-records'] },
-    { title: 'হিসাব ও ফি শাখা', ids: ['view:accounts', 'collect:fees', 'manage:fee-setup', 'view:fee-due-report', 'special:edit-transaction', 'special:delete-transaction', 'view:collection-report', 'view:expense-report', 'view:accounts-monthly-report', 'view:cashbook-ledger', 'manage:transactions'] },
-    { title: 'রুটিন ও বদলি ক্লাস', ids: ['view:routines', 'manage:routines', 'view:proxy-classes', 'manage:proxy-classes'] },
-    { title: 'ডকুমেন্ট ও আর্কাইভ', ids: ['manage:documents', 'view:archive', 'manage:archive'] },
-    { title: 'মেসেজিং শাখা', ids: ['send:messaging', 'manage:messaging'] },
-    { title: 'সিস্টেম ও ব্যাকআপ সেটিংস', ids: ['manage:settings', 'manage:backup-export', 'manage:gallery'] },
-];
-
 function PermissionDialog({ user, open, onOpenChange, onPermissionsUpdate }: { user: SystemUser, open: boolean, onOpenChange: (open: boolean) => void, onPermissionsUpdate: () => void }) {
     const db = useFirestore();
     const { toast } = useToast();
     const [permissions, setPermissions] = useState<Set<string>>(new Set());
     const [marksPermissions, setMarksPermissions] = useState<Record<string, string[]>>({});
     const [selectedClass, setSelectedClass] = useState<string>('6');
+    const [searchTerm, setSearchTerm] = useState<string>('');
+    const [collapsedSections, setCollapsedSections] = useState<Record<string, boolean>>({});
 
     useEffect(() => {
         if (user) {
-            setPermissions(new Set(user.permissions?.length ? user.permissions : (defaultPermissions[user.role] || [])));
+            const raw = user.permissions?.length ? user.permissions : (defaultPermissions[user.role] || []);
+            setPermissions(expandUserPermissionsForEditor(raw));
             setMarksPermissions(user.marksPermissions || {});
         }
     }, [user]);
 
     const handleSave = async () => {
-        await updateUserPermissions(db!, user.uid, Array.from(permissions), marksPermissions);
+        const finalPerms = Array.from(new Set([
+            GRANULAR_PERMISSIONS_VERSION,
+            ...Array.from(permissions).filter(Boolean),
+        ]));
+        await updateUserPermissions(db!, user.uid, finalPerms, marksPermissions);
         toast({ title: 'পারমিশন আপডেট হয়েছে' });
-        onPermissionsUpdate(); onOpenChange(false);
+        onPermissionsUpdate();
+        onOpenChange(false);
     };
+
+    const toggleSectionAccess = (section: PermissionSection, checked: boolean) => {
+        setPermissions(prev => {
+            const next = new Set(prev);
+            if (checked) {
+                next.add(section.sectionPermissionId);
+            } else {
+                getAllIdsInSection(section).forEach(id => next.delete(id));
+            }
+            return next;
+        });
+    };
+
+    const toggleAllInSection = (section: PermissionSection) => {
+        const ids = getAllIdsInSection(section);
+        const allChecked = ids.every(id => permissions.has(id));
+        setPermissions(prev => {
+            const next = new Set(prev);
+            if (allChecked) {
+                ids.forEach(id => next.delete(id));
+            } else {
+                ids.forEach(id => next.add(id));
+            }
+            return next;
+        });
+    };
+
+    const toggleOptionFlag = (
+        section: PermissionSection,
+        opt: PermissionOption,
+        kind: 'view' | 'manage',
+        checked: boolean
+    ) => {
+        setPermissions(prev => {
+            const next = new Set(prev);
+            if (kind === 'view' && opt.viewId) {
+                if (checked) {
+                    next.add(opt.viewId);
+                    next.add(section.sectionPermissionId);
+                } else {
+                    next.delete(opt.viewId);
+                    if (opt.manageId) next.delete(opt.manageId);
+                }
+            } else if (kind === 'manage' && opt.manageId) {
+                if (checked) {
+                    next.add(opt.manageId);
+                    if (opt.viewId) next.add(opt.viewId);
+                    next.add(section.sectionPermissionId);
+                } else {
+                    next.delete(opt.manageId);
+                }
+            }
+            return next;
+        });
+    };
+
+    const selectAllGlobal = () => {
+        setPermissions(new Set([GRANULAR_PERMISSIONS_VERSION, ...availablePermissions.map(p => p.id)]));
+    };
+
+    const clearAllGlobal = () => {
+        setPermissions(new Set([GRANULAR_PERMISSIONS_VERSION]));
+    };
+
+    const filteredSections = useMemo(() => {
+        const q = searchTerm.trim().toLowerCase();
+        if (!q) return permissionSections;
+        return permissionSections
+            .map(sec => {
+                const secMatch = sec.title.toLowerCase().includes(q) || sec.sectionPermissionLabel.toLowerCase().includes(q);
+                if (secMatch) return sec;
+                const matchingOpts = sec.options.filter(o => o.label.toLowerCase().includes(q));
+                if (matchingOpts.length === 0) return null;
+                return { ...sec, options: matchingOpts };
+            })
+            .filter(Boolean) as PermissionSection[];
+    }, [searchTerm]);
 
     const toggleSubject = (cls: string, sub: string) => {
         setMarksPermissions(prev => {
@@ -648,48 +722,169 @@ function PermissionDialog({ user, open, onOpenChange, onPermissionsUpdate }: { u
 
     return (
         <Dialog open={open} onOpenChange={onOpenChange}>
-            <DialogContent className="max-w-4xl max-h-[90vh] overflow-y-auto font-kalpurush p-0 border-none shadow-2xl rounded-2xl">
+            <DialogContent className="max-w-5xl max-h-[90vh] overflow-y-auto font-kalpurush p-0 border-none shadow-2xl rounded-2xl">
                 <DialogHeader className="p-6 bg-primary text-white border-b-0 shrink-0">
                     <DialogTitle className="text-2xl font-black">পারমিশন সেটিংস - {user.email}</DialogTitle>
                 </DialogHeader>
                 
-                <div className="p-8 space-y-10 bg-white">
-                    <div className="space-y-8">
-                        <h3 className="font-black text-xl text-primary border-b-2 border-primary/10 pb-2 flex items-center gap-2">
-                            <ShieldAlert className="h-6 w-6" /> সাধারণ পারমিশন (মডিউল ভিত্তিক)
-                        </h3>
+                <div className="p-4 sm:p-8 space-y-8 bg-white">
+                    <div className="space-y-5">
+                        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b-2 border-primary/10 pb-3">
+                            <h3 className="font-black text-xl text-primary flex items-center gap-2">
+                                <ShieldAlert className="h-6 w-6" /> সাধারণ পারমিশন (মডিউল ও অপশন ভিত্তিক)
+                            </h3>
+                            <div className="flex flex-wrap items-center gap-2">
+                                <Button type="button" variant="outline" size="sm" onClick={selectAllGlobal} className="h-8 text-xs font-black border-primary/30 text-primary hover:bg-primary/5">
+                                    সবগুলো টিক দিন
+                                </Button>
+                                <Button type="button" variant="outline" size="sm" onClick={clearAllGlobal} className="h-8 text-xs font-black border-rose-200 text-rose-600 hover:bg-rose-50">
+                                    সব বাতিল করুন
+                                </Button>
+                            </div>
+                        </div>
+
+                        <div className="relative">
+                            <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                            <Input
+                                value={searchTerm}
+                                onChange={e => setSearchTerm(e.target.value)}
+                                placeholder="সেকশন বা অপশন খুঁজুন... (যেমন: হোম, কুইক ভর্তি, ফলাফল, নম্বর ইনপুট, হিসাব, সেটিংস)"
+                                className="pl-10 h-10 border-2 rounded-xl text-sm font-bold"
+                            />
+                        </div>
                         
-                        <div className="space-y-10">
-                            {permissionGroups.map(group => {
-                                const groupPerms = availablePermissions.filter(p => group.ids.includes(p.id));
-                                if (groupPerms.length === 0) return null;
-                                
+                        <div className="space-y-4">
+                            {filteredSections.map(section => {
+                                const sectionIds = getAllIdsInSection(section);
+                                const activeCount = sectionIds.filter(id => permissions.has(id)).length;
+                                const allChecked = sectionIds.every(id => permissions.has(id));
+                                const sectionEnabled = permissions.has(section.sectionPermissionId);
+                                const isCollapsed = !!collapsedSections[section.key] && !searchTerm.trim();
+
                                 return (
-                                    <div key={group.title} className="space-y-4">
-                                        <p className="text-xs font-black uppercase text-muted-foreground tracking-widest border-l-4 border-primary pl-2">
-                                            {group.title}
-                                        </p>
-                                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                                            {groupPerms.map(p => (
-                                                <div key={p.id} className={cn(
-                                                    "flex items-center gap-3 p-3 border-2 rounded-xl transition-all",
-                                                    permissions.has(p.id) ? "bg-primary/5 border-primary/30 shadow-sm" : "bg-muted/10 border-transparent"
-                                                )}>
-                                                    <Checkbox 
-                                                        id={`perm-${p.id}`}
-                                                        checked={permissions.has(p.id)} 
-                                                        onCheckedChange={c => { 
-                                                            const n = new Set(permissions); 
-                                                            if (c) n.add(p.id); else n.delete(p.id); 
-                                                            setPermissions(n); 
-                                                        }} 
-                                                    />
-                                                    <Label htmlFor={`perm-${p.id}`} className="text-xs font-bold leading-tight cursor-pointer">
-                                                        {p.label}
-                                                    </Label>
-                                                </div>
-                                            ))}
+                                    <div
+                                        key={section.key}
+                                        className={cn(
+                                            "border-2 rounded-2xl overflow-hidden transition-all",
+                                            sectionEnabled ? "border-primary/30 bg-white shadow-sm" : "border-slate-200 bg-slate-50/50"
+                                        )}
+                                    >
+                                        {/* Section Header Row */}
+                                        <div className={cn(
+                                            "flex flex-wrap items-center justify-between gap-3 px-4 py-3 border-b",
+                                            sectionEnabled ? "bg-primary/5 border-primary/15" : "bg-slate-100/70 border-slate-200"
+                                        )}>
+                                            <div className="flex items-center gap-3 min-w-0">
+                                                <Checkbox
+                                                    id={`sec-${section.key}`}
+                                                    checked={sectionEnabled}
+                                                    onCheckedChange={c => toggleSectionAccess(section, !!c)}
+                                                />
+                                                <Label htmlFor={`sec-${section.key}`} className="cursor-pointer">
+                                                    <span className="text-sm sm:text-base font-black text-slate-900 block leading-tight">
+                                                        {section.title}
+                                                    </span>
+                                                    <span className="text-[11px] font-bold text-primary">
+                                                        {section.sectionPermissionLabel}
+                                                    </span>
+                                                </Label>
+                                            </div>
+
+                                            <div className="flex items-center gap-2 ml-auto">
+                                                <Badge variant="secondary" className="text-[11px] font-black">
+                                                    {toBengaliNumber(activeCount)}/{toBengaliNumber(sectionIds.length)}
+                                                </Badge>
+                                                <Button
+                                                    type="button"
+                                                    variant="outline"
+                                                    size="sm"
+                                                    onClick={() => toggleAllInSection(section)}
+                                                    className="h-7 px-2.5 text-[11px] font-black bg-white"
+                                                >
+                                                    {allChecked ? 'সব বাতিল' : 'সব অপশন'}
+                                                </Button>
+                                                <Button
+                                                    type="button"
+                                                    variant="ghost"
+                                                    size="icon"
+                                                    className="h-7 w-7"
+                                                    onClick={() => setCollapsedSections(prev => ({ ...prev, [section.key]: !prev[section.key] }))}
+                                                >
+                                                    {isCollapsed ? <ChevronRight className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+                                                </Button>
+                                            </div>
                                         </div>
+
+                                        {/* Section Options Rows */}
+                                        {!isCollapsed && (
+                                            <div className="divide-y divide-slate-100">
+                                                {section.options.map(opt => {
+                                                    const hasView = opt.viewId ? permissions.has(opt.viewId) : false;
+                                                    const hasManage = opt.manageId ? permissions.has(opt.manageId) : false;
+                                                    const anyActive = hasView || hasManage;
+
+                                                    return (
+                                                        <div
+                                                            key={opt.key}
+                                                            className={cn(
+                                                                "flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 px-4 py-2.5 transition-colors",
+                                                                anyActive ? "bg-white" : "bg-slate-50/40"
+                                                            )}
+                                                        >
+                                                            <div className="flex items-center gap-2 min-w-0">
+                                                                <span className={cn(
+                                                                    "w-2 h-2 rounded-full shrink-0",
+                                                                    hasManage ? "bg-emerald-500" : hasView ? "bg-sky-500" : "bg-slate-300"
+                                                                )} />
+                                                                <span className="text-xs sm:text-sm font-bold text-slate-800">
+                                                                    {opt.label}
+                                                                </span>
+                                                            </div>
+
+                                                            <div className="flex flex-wrap items-center gap-3 pl-4 sm:pl-0 shrink-0">
+                                                                {opt.viewId && (
+                                                                    <label
+                                                                        htmlFor={`perm-${opt.viewId}`}
+                                                                        className={cn(
+                                                                            "flex items-center gap-2 px-3 py-1.5 rounded-lg border text-xs font-bold cursor-pointer transition-all select-none",
+                                                                            hasView
+                                                                                ? "bg-sky-50 border-sky-300 text-sky-900"
+                                                                                : "bg-white border-slate-200 text-slate-600 hover:border-slate-300"
+                                                                        )}
+                                                                    >
+                                                                        <Checkbox
+                                                                            id={`perm-${opt.viewId}`}
+                                                                            checked={hasView}
+                                                                            onCheckedChange={c => toggleOptionFlag(section, opt, 'view', !!c)}
+                                                                        />
+                                                                        <span>{opt.viewLabel || 'শুধু দেখবে'}</span>
+                                                                    </label>
+                                                                )}
+
+                                                                {opt.manageId && (
+                                                                    <label
+                                                                        htmlFor={`perm-${opt.manageId}`}
+                                                                        className={cn(
+                                                                            "flex items-center gap-2 px-3 py-1.5 rounded-lg border text-xs font-bold cursor-pointer transition-all select-none",
+                                                                            hasManage
+                                                                                ? "bg-emerald-50 border-emerald-300 text-emerald-900"
+                                                                                : "bg-white border-slate-200 text-slate-600 hover:border-slate-300"
+                                                                        )}
+                                                                    >
+                                                                        <Checkbox
+                                                                            id={`perm-${opt.manageId}`}
+                                                                            checked={hasManage}
+                                                                            onCheckedChange={c => toggleOptionFlag(section, opt, 'manage', !!c)}
+                                                                        />
+                                                                        <span>{opt.manageLabel || 'ম্যানেজ করবে'}</span>
+                                                                    </label>
+                                                                )}
+                                                            </div>
+                                                        </div>
+                                                    );
+                                                })}
+                                            </div>
+                                        )}
                                     </div>
                                 );
                             })}

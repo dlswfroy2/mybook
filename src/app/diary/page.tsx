@@ -3,6 +3,8 @@
 
 import { useState, useMemo, useEffect, useRef } from 'react';
 import { useFirestore, useUser, useCollection } from '@/firebase';
+import { useAuth } from '@/hooks/useAuth';
+import { PermissionNotice } from '@/components/PermissionNotice';
 import { collection, query, where, addDoc, deleteDoc, doc, serverTimestamp, updateDoc, orderBy } from 'firebase/firestore';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -120,6 +122,9 @@ function toBengaliNumber(n: number | string | undefined | null): string {
 export default function TeacherDiaryPage() {
   const db = useFirestore();
   const { user, loading: userLoading } = useUser();
+  const { hasPermission } = useAuth();
+  const canManageDiary = hasPermission('manage:diary');
+  const canViewDiary = canManageDiary || hasPermission('view:diary');
   const { selectedYear: academicYear } = useAcademicYear();
   const [isAdding, setIsAdding] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -621,6 +626,10 @@ export default function TeacherDiaryPage() {
     );
   }
 
+  if (!canViewDiary) {
+    return <PermissionNotice title="টিচার্স ডায়েরি দেখার অনুমতি নেই" />;
+  }
+
   return (
     <div className="max-w-6xl mx-auto space-y-6 animate-fade-in pb-10 font-kalpurush">
       <header className="flex items-center justify-between border-b pb-6 no-print">
@@ -633,6 +642,7 @@ export default function TeacherDiaryPage() {
             <p className="text-xs text-muted-foreground font-bold">আপনার প্রতিদিনের ক্লাস রেকর্ড সংরক্ষণ করুন</p>
           </div>
         </div>
+        {canManageDiary && (
         <Button 
           onClick={() => {
             setIsAdding(!isAdding);
@@ -648,6 +658,7 @@ export default function TeacherDiaryPage() {
           {isAdding ? <ArrowLeft className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
           {isAdding ? "ফিরে যান" : "নতুন রেকর্ড"}
         </Button>
+        )}
       </header>
 
       {isAdding ? (
@@ -1345,12 +1356,16 @@ export default function TeacherDiaryPage() {
                           </td>
                           <td className="p-4 text-center space-x-2 no-print border-l-2 border-black">
                             <div className="flex items-center justify-center gap-2">
-                              <Button variant="ghost" size="icon" onClick={() => handleEdit(entry)} className="h-8 w-8 text-indigo-600 hover:bg-indigo-100">
-                                <Edit className="w-4 h-4" />
-                              </Button>
-                              <Button variant="ghost" size="icon" onClick={() => handleDelete(entry.id)} className="h-8 w-8 text-destructive hover:bg-red-100">
-                                <Trash2 className="w-4 h-4" />
-                              </Button>
+                              {canManageDiary && (
+                                <>
+                                  <Button variant="ghost" size="icon" onClick={() => handleEdit(entry)} className="h-8 w-8 text-indigo-600 hover:bg-indigo-100">
+                                    <Edit className="w-4 h-4" />
+                                  </Button>
+                                  <Button variant="ghost" size="icon" onClick={() => handleDelete(entry.id)} className="h-8 w-8 text-destructive hover:bg-red-100">
+                                    <Trash2 className="w-4 h-4" />
+                                  </Button>
+                                </>
+                              )}
                             </div>
                           </td>
                         </tr>

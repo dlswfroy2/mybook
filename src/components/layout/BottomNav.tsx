@@ -6,6 +6,7 @@ import { usePathname, useSearchParams, useRouter } from 'next/navigation';
 import { LayoutDashboard, PlusCircle, Settings, BookOpen, Library, Users, NotebookPen, BookOpenText, Search, Edit3 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useUser } from '@/firebase';
+import { useAuth as useAppAuth } from '@/hooks/useAuth';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -16,6 +17,7 @@ function BottomNavContent() {
   const searchParams = useSearchParams();
   const router = useRouter();
   const { user, loading } = useUser();
+  const { hasAnyPermission } = useAppAuth();
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
 
@@ -92,16 +94,16 @@ function BottomNavContent() {
   };
 
   const navItems = [
-    { label: 'হোম', icon: LayoutDashboard, href: '/' },
-    { label: 'হোয়াইটবোর্ড', icon: Edit3, href: '/whiteboard' },
-    { label: 'বোর্ড বই', icon: BookOpenText, href: '/board-books' },
-    { label: 'ডায়েরি', icon: NotebookPen, href: '/diary' },
-    { label: 'প্রশ্ন তৈরি', icon: PlusCircle, href: '/create-question' },
-    { label: 'শিট তৈরি', icon: BookOpen, href: '/create-lecture-sheet' },
-    { label: 'শিক্ষার্থী', icon: Users, href: '/students' },
-    { label: 'লাইব্রেরি', icon: Library, href: '/my-questions' },
-    { label: 'সেটিংস', icon: Settings, href: '/settings' },
-  ];
+    { label: 'হোম', icon: LayoutDashboard, href: '/', perms: ['view:dashboard'] },
+    { label: 'হোয়াইটবোর্ড', icon: Edit3, href: '/whiteboard', perms: ['view:whiteboard', 'manage:whiteboard', 'view:teaching-tools-module'] },
+    { label: 'বোর্ড বই', icon: BookOpenText, href: '/board-books', perms: ['view:board-books', 'manage:board-books', 'view:content-module'] },
+    { label: 'ডায়েরি', icon: NotebookPen, href: '/diary', perms: ['view:diary', 'manage:diary'] },
+    { label: 'প্রশ্ন তৈরি', icon: PlusCircle, href: '/create-question', perms: ['view:create-questions', 'create:questions', 'view:questions-module'] },
+    { label: 'শিট তৈরি', icon: BookOpen, href: '/create-lecture-sheet', perms: ['view:lecture-sheets', 'create:lecture-sheets', 'manage:lecture-sheets'] },
+    { label: 'শিক্ষার্থী', icon: Users, href: '/students', perms: ['view:students', 'manage:students', 'view:students-module'] },
+    { label: 'লাইব্রেরি', icon: Library, href: '/my-questions', perms: ['view:my-questions', 'manage:my-questions', 'view:question-bank'] },
+    { label: 'সেটিংস', icon: Settings, href: '/settings', perms: ['view:settings-module', 'view:settings-profile', 'manage:settings-profile', 'view:settings-school', 'view:settings-books', 'manage:settings', 'manage:backup-export', 'manage:gallery'] },
+  ].filter(item => hasAnyPermission(item.perms));
 
   return (
     <nav className="fixed bottom-0 left-0 right-0 bg-primary border-t border-primary/20 text-primary-foreground z-50 h-14 shadow-lg no-print">

@@ -50,6 +50,8 @@ import { FirestorePermissionError } from '@/firebase/errors';
 import { format, startOfMonth } from 'date-fns';
 import { bn } from 'date-fns/locale';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
+import { useAuth } from '@/hooks/useAuth';
+import { PermissionNotice } from '@/components/PermissionNotice';
 
 /**
  * Students Management Page
@@ -104,6 +106,8 @@ const MONTHS = ['জানুয়ারি', 'ফেব্রুয়ারি', '�
 export default function StudentsPage() {
   const db = useFirestore();
   const { user, loading: userLoading } = useUser();
+  const { hasAnyPermission } = useAuth();
+  const canViewStudentsPage = hasAnyPermission(['view:students-module', 'view:students', 'manage:students']);
   const [adding, setAdding] = useState(false);
   const [search, setSearch] = useState('');
   const [filterClass, setFilterClass] = useState('all');
@@ -451,6 +455,10 @@ export default function StudentsPage() {
         <p className="mt-4 text-muted-foreground font-bold">লোড হচ্ছে...</p>
       </div>
     );
+  }
+
+  if (!canViewStudentsPage) {
+    return <PermissionNotice title="শিক্ষার্থী ব্যবস্থাপনা দেখার অনুমতি নেই" />;
   }
 
   return (

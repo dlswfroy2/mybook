@@ -28,6 +28,7 @@ import { collection, onSnapshot, query, where, orderBy, FirestoreError, getDocs,
 import { errorEmitter } from '@/firebase/error-emitter';
 import { FirestorePermissionError, type SecurityRuleContext } from '@/firebase/errors';
 import { cn } from '@/lib/utils';
+import { PermissionNotice } from '@/components/PermissionNotice';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Checkbox } from '@/components/ui/checkbox';
 import { useAuth } from '@/hooks/useAuth';
@@ -80,6 +81,7 @@ const MarkManagementTab = ({ allStudents }: { allStudents: Student[] }) => {
     const { selectedYear } = useAcademicYear();
     const db = useFirestore();
     const { user, hasPermission } = useAuth();
+    const canEditMarks = hasPermission('input:results') || hasPermission('manage:results');
     
     const isSubjectPermitted = useCallback((cls: string, sub: string) => {
         if (user?.role === 'admin') return true;
@@ -536,7 +538,8 @@ const MarkManagementTab = ({ allStudents }: { allStudents: Student[] }) => {
                                                         <Input 
                                                             type="number" 
                                                             value={sMarks?.written ?? ''} 
-                                                            onChange={(e) => handleMarkChange(student.id, 'written', e.target.value)} 
+                                                            readOnly={!canEditMarks}
+                                                            onChange={(e) => canEditMarks && handleMarkChange(student.id, 'written', e.target.value)} 
                                                             onKeyDown={handleKeyDown} 
                                                             className={cn(numberInputClass, writtenOver && "bg-red-100 border-red-500 text-red-700")}
                                                         />
@@ -547,7 +550,8 @@ const MarkManagementTab = ({ allStudents }: { allStudents: Student[] }) => {
                                                         <Input 
                                                             type="number" 
                                                             value={sMarks?.mcq ?? ''} 
-                                                            onChange={(e) => handleMarkChange(student.id, 'mcq', e.target.value)} 
+                                                            readOnly={!canEditMarks}
+                                                            onChange={(e) => canEditMarks && handleMarkChange(student.id, 'mcq', e.target.value)} 
                                                             onKeyDown={handleKeyDown} 
                                                             className={cn(numberInputClass, mcqOver && "bg-red-100 border-red-500 text-red-700")}
                                                         />
@@ -558,7 +562,8 @@ const MarkManagementTab = ({ allStudents }: { allStudents: Student[] }) => {
                                                         <Input 
                                                             type="number" 
                                                             value={sMarks?.practical ?? ''} 
-                                                            onChange={(e) => handleMarkChange(student.id, 'practical', e.target.value)} 
+                                                            readOnly={!canEditMarks}
+                                                            onChange={(e) => canEditMarks && handleMarkChange(student.id, 'practical', e.target.value)} 
                                                             onKeyDown={handleKeyDown} 
                                                             className={cn(numberInputClass, practicalOver && "bg-red-100 border-red-500 text-red-700")}
                                                         />
@@ -580,7 +585,9 @@ const MarkManagementTab = ({ allStudents }: { allStudents: Student[] }) => {
                         </div>
                         <div className="flex justify-between items-center p-4 border-t bg-muted/10">
                             <p className="text-[10px] font-bold text-muted-foreground flex items-center gap-2"><Info className="h-4 w-4 text-primary" /> এন্টার চাপলে পরবর্তী শিক্ষার্থীর ইনপুট ঘরে চলে যাবে।</p>
-                            <Button onClick={handleSaveResults} size="lg" className="px-10 font-black shadow-md"><Save className="mr-2 h-4 w-4" /> প্রাপ্ত নম্বর সেভ করুন</Button>
+                            {canEditMarks && (
+                              <Button onClick={handleSaveResults} size="lg" className="px-10 font-black shadow-md"><Save className="mr-2 h-4 w-4" /> প্রাপ্ত নম্বর সেভ করুন</Button>
+                            )}
                         </div>
                     </CardContent>
                 </Card>
@@ -781,9 +788,11 @@ const SubjectReportTab = ({ allStudents, onPrintRequested }: { allStudents: Stud
                             <CardTitle className="text-base font-black text-primary">{subject} - নম্বর ফর্দ ({examName})</CardTitle>
                             <CardDescription className="text-[10px] font-bold">শ্রেণি: {classNamesMap[className]} | শাখা: {groupNamesMap[group || 'all']}</CardDescription>
                         </div>
+                        { (hasPermission('manage:result-subject-report') || hasPermission('manage:results')) && (
                         <Button variant="outline" className="font-black h-9 border-primary text-primary" onClick={() => onPrintRequested({ studentData: reportStudents, info: { examName, className, subject, group, fullMarks: results.fullMarks }, isBlank: false })}>
                             <Printer className="mr-2 h-4 w-4" /> প্রিন্ট (PDF)
                         </Button>
+                        )}
                     </CardHeader>
                     <CardContent className="p-0">
                         <div className="table-container !max-h-[550px]">
@@ -954,7 +963,9 @@ const ResultSheetTab = ({ allStudents, onPrint }: { allStudents: Student[], onPr
     const { toast } = useToast();
     const { selectedYear } = useAcademicYear();
     const db = useFirestore();
-    const { user } = useAuth();
+    const { user, hasPermission } = useAuth();
+    const canManageResultSheet = hasPermission('manage:result-sheet') || hasPermission('manage:results');
+    const canBulkUploadMarks = hasPermission('upload:marks') || hasPermission('manage:results');
     const [exams, setExams] = useState<Exam[]>([]);
     const [examName, setExamName] = useState('');
     const [className, setClassName] = useState('');
@@ -1310,9 +1321,10 @@ const ResultSheetTab = ({ allStudents, onPrint }: { allStudents: Student[], onPr
                 <Button onClick={handleViewResults} disabled={isLoading || !examName || !className} className="lg:col-span-1 shadow-md h-9 font-black text-xs">{isLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : 'ফলাফল দেখুন'}</Button>
                 <div className="flex flex-col gap-1.5 lg:col-span-2">
                     <div className="flex gap-2">
-                        <Button onClick={handleDownloadExcel} disabled={processedResults.length === 0} variant="outline" className="flex-1 border-emerald-600 text-emerald-700 hover:bg-emerald-50 h-9 font-black text-xs"><FileSpreadsheet className="h-3 w-3 mr-1" /> Excel</Button>
-                        <Button onClick={() => onPrint({ results: groupedData, classResults, className, groupFilter, examName })} disabled={processedResults.length === 0} variant="outline" className="flex-1 border-primary text-primary hover:bg-primary/5 h-9 font-black text-xs"><Printer className="h-3 w-3 mr-1" /> প্রিন্ট</Button>
+                        <Button onClick={handleDownloadExcel} disabled={processedResults.length === 0 || !canManageResultSheet} variant="outline" className="flex-1 border-emerald-600 text-emerald-700 hover:bg-emerald-50 h-9 font-black text-xs"><FileSpreadsheet className="h-3 w-3 mr-1" /> Excel</Button>
+                        <Button onClick={() => onPrint({ results: groupedData, classResults, className, groupFilter, examName })} disabled={processedResults.length === 0 || !canManageResultSheet} variant="outline" className="flex-1 border-primary text-primary hover:bg-primary/5 h-9 font-black text-xs"><Printer className="h-3 w-3 mr-1" /> প্রিন্ট</Button>
                     </div>
+                    {canBulkUploadMarks && (
                     <div className="flex gap-1.5 sm:gap-2">
                         <Button onClick={handleDownloadBulkSample} disabled={!className || !examName} variant="outline" className="flex-1 text-[9px] sm:text-xs h-7 sm:h-8 px-1 sm:px-2 font-bold border-indigo-200 text-indigo-700 bg-white hover:bg-indigo-50 truncate"><Download className="h-3 w-3 mr-1 shrink-0" /><span className="truncate">নমুনা ডাউনলোড</span></Button>
                         <Button onClick={() => bulkUploadRef.current?.click()} disabled={isBulkUploading || !className || !examName} className="flex-1 text-[9px] sm:text-xs h-7 sm:h-8 px-1 sm:px-2 font-black bg-indigo-600 hover:bg-indigo-700 shadow-md truncate">
@@ -1321,6 +1333,7 @@ const ResultSheetTab = ({ allStudents, onPrint }: { allStudents: Student[], onPr
                         </Button>
                         <input type="file" ref={bulkUploadRef} className="hidden" accept=".xlsx, .xls" onChange={handleBulkUpload} />
                     </div>
+                    )}
                 </div>
             </div>
 
@@ -1541,7 +1554,7 @@ const FullMarksTab = ({ allStudents }: { allStudents: Student[] }) => {
                                         
                                         const autoTotal = (parseInt(wVal, 10) || 0) + (parseInt(mVal, 10) || 0) + (parseInt(pVal, 10) || 0);
 
-                                        const isPermitted = isSubjectPermitted(selectedClass, subInfo.name);
+                                        const isPermitted = (hasPermission('manage:full-marks') || hasPermission('manage:results')) && isSubjectPermitted(selectedClass, subInfo.name);
 
                                         return (
                                             <TableRow key={`${selectedClass}-${subInfo.name}`} className="h-16 border-b last:border-0 hover:bg-slate-50/50 transition-colors">
@@ -1637,6 +1650,7 @@ const MeritListTab = ({ allStudents }: { allStudents: Student[] }) => {
     const { selectedYear } = useAcademicYear();
     const db = useFirestore();
     const { user, hasPermission } = useAuth();
+    const canManageMerit = hasPermission('manage:merit-list') || hasPermission('manage:results');
     const [exams, setExams] = useState<Exam[]>([]);
     const [examName, setExamName] = useState('');
     const [className, setClassName] = useState('');
@@ -1686,9 +1700,11 @@ const MeritListTab = ({ allStudents }: { allStudents: Student[] }) => {
                 <div className="space-y-2"><Label className="font-bold text-xs">শ্রেণি</Label><Select value={className} onValueChange={c => { setClassName(c); setGroupFilter('all'); }}><SelectTrigger className="bg-white h-9 text-xs font-bold border-2"><SelectValue placeholder="সিলেক্ট" /></SelectTrigger><SelectContent><SelectItem value="6">৬ষ্ঠ</SelectItem><SelectItem value="7">৭ম</SelectItem><SelectItem value="8">৮ম</SelectItem><SelectItem value="9">৯ম</SelectItem><SelectItem value="10">১০ম</SelectItem></SelectContent></Select></div>
                 {parseInt(className) >= 9 && (<div className="space-y-2"><Label className="font-bold text-xs">শাখা</Label><Select value={groupFilter} onValueChange={setGroupFilter}><SelectTrigger className="bg-white h-9 text-xs font-bold border-2"><SelectValue placeholder="সকল" /></SelectTrigger><SelectContent><SelectItem value="all">সকল শাখা</SelectItem><SelectItem value="science">বিজ্ঞান</SelectItem><SelectItem value="arts">মানবিক</SelectItem><SelectItem value="commerce">ব্যবসায় শিক্ষা</SelectItem></SelectContent></Select></div>)}
                 <Button onClick={handleViewMerit} disabled={isLoading || !examName || !className} className="lg:col-span-1 shadow-md h-9 font-black text-xs">{isLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : 'মেধা তালিকা দেখুন'}</Button>
+                {canManageMerit && (
                 <Link href={`/results/merit-list?academicYear=${selectedYear}&examName=${encodeURIComponent(examName)}&className=${className}&group=${groupFilter}`} target="_blank" className="lg:col-span-1">
                     <Button disabled={processedResults.length === 0} variant="outline" className="w-full border-primary text-primary hover:bg-primary/5 h-9 font-black text-xs"><Printer className="h-3 w-3 mr-1" /> প্রিন্ট তালিকা</Button>
                 </Link>
+                )}
             </div>
             {processedResults.length > 0 && (
                 <div className="table-container shadow-xl border-2">
@@ -1730,6 +1746,8 @@ const PromotionTab = ({ allStudents }: { allStudents: Student[] }) => {
     const db = useFirestore();
     const { selectedYear } = useAcademicYear();
     const { toast } = useToast();
+    const { hasPermission } = useAuth();
+    const canPromote = hasPermission('promote:students') || hasPermission('manage:results');
     
     const [sourceClass, setSourceClass] = useState('6');
     const [targetYear, setTargetYear] = useState<string>((parseInt(selectedYear) + 1).toString());
@@ -1923,7 +1941,9 @@ const PromotionTab = ({ allStudents }: { allStudents: Student[] }) => {
                 <Card className="border-2 shadow-xl rounded-3xl overflow-hidden">
                     <CardHeader className="bg-emerald-50 border-b-2 border-emerald-100 flex flex-row justify-between items-center p-6">
                         <div><CardTitle className="text-xl font-black text-emerald-800">পাস করা শিক্ষার্থীদের তালিকা</CardTitle><CardDescription className="font-bold">মেধাক্রম অনুযায়ী অটোমেটিক রোল ১ থেকে এসাইন হবে</CardDescription></div>
-                        <Button onClick={() => handleShowPreview('pass')} className="bg-emerald-600 hover:bg-emerald-700 font-black h-12 px-10 shadow-xl"><CheckCircle2 className="mr-2 h-5 v-5" /> সকল পাসকৃতদের প্রমোশন দিন</Button>
+                        {canPromote && (
+                          <Button onClick={() => handleShowPreview('pass')} className="bg-emerald-600 hover:bg-emerald-700 font-black h-12 px-10 shadow-xl"><CheckCircle2 className="mr-2 h-5 v-5" /> সকল পাসকৃতদের প্রমোশন দিন</Button>
+                        )}
                     </CardHeader>
                     <CardContent className="p-0 max-h-[400px] overflow-auto">
                         <Table>
@@ -1938,7 +1958,9 @@ const PromotionTab = ({ allStudents }: { allStudents: Student[] }) => {
                 <Card className="border-2 shadow-xl rounded-3xl overflow-hidden">
                     <CardHeader className="bg-rose-50 border-b-2 border-rose-100 flex flex-row justify-between items-center p-6">
                         <div><CardTitle className="text-xl font-black text-rose-800">অকৃতকার্য শিক্ষার্থীদের তালিকা (বিশেষ পাশ)</CardTitle><CardDescription className="font-bold text-rose-600">কম ফেল এবং বেশি নম্বর অনুযায়ী এরা পাস করাদের পরে সিরিয়াল পাবে</CardDescription></div>
-                        <Button onClick={() => handleShowPreview('special')} disabled={selectedIds.size === 0} className="bg-rose-600 hover:bg-rose-700 font-black h-12 px-8 shadow-xl"><Plus className="mr-2 h-5 v-5" /> নির্বাচিতদের প্রমোশন দিন</Button>
+                        {canPromote && (
+                          <Button onClick={() => handleShowPreview('special')} disabled={selectedIds.size === 0} className="bg-rose-600 hover:bg-rose-700 font-black h-12 px-8 shadow-xl"><Plus className="mr-2 h-5 v-5" /> নির্বাচিতদের প্রমোশন দিন</Button>
+                        )}
                     </CardHeader>
                     <CardContent className="p-0 max-h-[400px] overflow-auto">
                         <Table>
@@ -2140,6 +2162,8 @@ const SpecialExamTab = ({ allStudents, onPrintRequested }: { allStudents: Studen
     const { toast } = useToast();
     const { selectedYear } = useAcademicYear();
     const db = useFirestore();
+    const { hasPermission } = useAuth();
+    const canManageSpecial = hasPermission('manage:special-results') || hasPermission('manage:results');
     
     const [selectedMonth, setSelectedMonth] = useState<string>(BENGALI_MONTHS[new Date().getMonth()]);
     const [selectedExam, setSelectedExam] = useState<string>('বিশেষ পরীক্ষা-১');
@@ -2296,7 +2320,9 @@ const SpecialExamTab = ({ allStudents, onPrintRequested }: { allStudents: Studen
                                         </TableBody>
                                     </Table>
                                 </div>
-                                <div className="p-6 bg-slate-50 border-t-2 border-black flex justify-end"><Button onClick={handleSaveSpecialMarks} disabled={isLoading} size="lg" className="px-16 h-14 text-xl font-black shadow-2xl"><Save className="mr-2 h-6 w-6" /> প্রাপ্ত নম্বর সেভ করুন</Button></div>
+                                {canManageSpecial && (
+                                  <div className="p-6 bg-slate-50 border-t-2 border-black flex justify-end"><Button onClick={handleSaveSpecialMarks} disabled={isLoading} size="lg" className="px-16 h-14 text-xl font-black shadow-2xl"><Save className="mr-2 h-6 w-6" /> প্রাপ্ত নম্বর সেভ করুন</Button></div>
+                                )}
                             </CardContent>
                         </Card>
                     )}
@@ -2398,11 +2424,19 @@ export default function ResultsPage() {
     const [isLoading, setIsLoading] = useState(true);
     const db = useFirestore(); 
     const { selectedYear } = useAcademicYear(); 
-    const { user, hasPermission } = useAuth();
+    const { user, hasPermission, hasAnyPermission } = useAuth();
     const { schoolInfo } = useSchoolInfo();
     
-    const canViewRes = hasPermission('manage:results') || hasPermission('input:results');
-    const canManageFullMarks = hasPermission('manage:full-marks') || hasPermission('manage:results');
+    const canViewResultsModule = hasPermission('view:results-module');
+    const canViewMarksEntry = hasAnyPermission(['view:result-marks-entry', 'input:results', 'manage:results']);
+    const canViewSubjectReport = hasAnyPermission(['view:result-subject-report', 'manage:result-subject-report', 'manage:results']);
+    const canViewResultSheet = hasAnyPermission(['view:result-sheet', 'manage:result-sheet', 'manage:results']);
+    const canViewResultSearch = hasPermission('view:result-search');
+    const canViewFullMarks = hasAnyPermission(['view:full-marks', 'manage:full-marks', 'manage:results']);
+    const canViewMeritList = hasAnyPermission(['view:merit-list', 'manage:merit-list', 'manage:results']);
+    const canViewPromotion = hasAnyPermission(['view:promotion', 'promote:students', 'manage:results']);
+    const canViewUploadMarks = hasAnyPermission(['view:upload-marks', 'upload:marks', 'manage:results']);
+    const canViewSpecialResults = hasAnyPermission(['view:special-results', 'manage:special-results', 'manage:results']);
 
     const [activeSection, setActiveSection] = useState('management');
     const [printingReport, setPrintingReport] = useState<any>(null);
@@ -2422,14 +2456,6 @@ export default function ResultsPage() {
         return () => unsubscribe();
     }, [db, user]);
 
-    useEffect(() => {
-        if (canViewRes) setActiveSection('management');
-        else if (canManageFullMarks) setActiveSection('full-marks');
-        else if (hasPermission('view:merit-list')) setActiveSection('merit');
-        else if (hasPermission('promote:students')) setActiveSection('promotion');
-        else if (hasPermission('manage:special-results')) setActiveSection('special-exam');
-    }, [canViewRes, canManageFullMarks, hasPermission]);
-
     const handleSubjectPrint = (data: any) => {
         setPrintingReport(data);
         setTimeout(() => { window.print(); setPrintingReport(null); }, 300);
@@ -2446,25 +2472,44 @@ export default function ResultsPage() {
     };
 
     const sidebarItems = useMemo(() => {
+        if (!canViewResultsModule) return [];
         const items = [];
-        if (canViewRes) {
-            items.push({ id: 'management', label: 'নম্বর ইনপুট', icon: FilePen, color: 'text-indigo-600 bg-indigo-50' });
-            items.push({ id: 'subject-report', label: 'বিষয় ভিত্তিক রিপোর্ট', icon: FileText, color: 'text-emerald-600 bg-emerald-50' });
-            items.push({ id: 'sheet', label: 'ফলাফল শিট', icon: FileSpreadsheet, color: 'text-blue-600 bg-blue-50' });
-        }
-        items.push({ id: 'search', label: 'ফলাফল অনুসন্ধান', icon: Search, color: 'text-blue-600 bg-blue-50' });
-        if (canManageFullMarks) items.push({ id: 'full-marks', label: 'বিষয় ও পূর্ণমান', icon: CheckCircle2, color: 'text-violet-600 bg-violet-50' });
-        if (hasPermission('view:merit-list')) items.push({ id: 'merit', label: 'মেধা তালিকা', icon: Trophy, color: 'text-amber-600 bg-amber-50' });
-        if (hasPermission('promote:students')) items.push({ id: 'promotion', label: 'প্রমোশন', icon: Star, color: 'text-rose-600 bg-rose-50' });
-        if (hasPermission('upload:marks')) items.push({ id: 'upload', label: 'Excel আপলোড', icon: FileUp, color: 'text-blue-600 bg-blue-50' });
-        if (hasPermission('manage:special-results') || hasPermission('manage:results') || user?.role === 'admin') items.push({ id: 'special-exam', label: 'বিশেষ পরীক্ষা', icon: Sparkles, color: 'text-amber-600 bg-amber-50' });
+        if (canViewMarksEntry) items.push({ id: 'management', label: 'নম্বর ইনপুট', icon: FilePen, color: 'text-indigo-600 bg-indigo-50' });
+        if (canViewSubjectReport) items.push({ id: 'subject-report', label: 'বিষয় ভিত্তিক রিপোর্ট', icon: FileText, color: 'text-emerald-600 bg-emerald-50' });
+        if (canViewResultSheet) items.push({ id: 'sheet', label: 'ফলাফল শিট', icon: FileSpreadsheet, color: 'text-blue-600 bg-blue-50' });
+        if (canViewResultSearch) items.push({ id: 'search', label: 'ফলাফল অনুসন্ধান', icon: Search, color: 'text-blue-600 bg-blue-50' });
+        if (canViewFullMarks) items.push({ id: 'full-marks', label: 'বিষয় ও পূর্ণমান', icon: CheckCircle2, color: 'text-violet-600 bg-violet-50' });
+        if (canViewMeritList) items.push({ id: 'merit', label: 'মেধা তালিকা', icon: Trophy, color: 'text-amber-600 bg-amber-50' });
+        if (canViewPromotion) items.push({ id: 'promotion', label: 'প্রমোশন', icon: Star, color: 'text-rose-600 bg-rose-50' });
+        if (canViewUploadMarks) items.push({ id: 'upload', label: 'Excel আপলোড', icon: FileUp, color: 'text-blue-600 bg-blue-50' });
+        if (canViewSpecialResults) items.push({ id: 'special-exam', label: 'বিশেষ পরীক্ষা', icon: Sparkles, color: 'text-amber-600 bg-amber-50' });
         return items;
-    }, [canViewRes, canManageFullMarks, hasPermission, user]);
+    }, [
+        canViewResultsModule,
+        canViewMarksEntry,
+        canViewSubjectReport,
+        canViewResultSheet,
+        canViewResultSearch,
+        canViewFullMarks,
+        canViewMeritList,
+        canViewPromotion,
+        canViewUploadMarks,
+        canViewSpecialResults,
+    ]);
+
+    useEffect(() => {
+        if (sidebarItems.length > 0 && !sidebarItems.some(i => i.id === activeSection)) {
+            setActiveSection(sidebarItems[0].id);
+        }
+    }, [sidebarItems, activeSection]);
 
     const subBgColors = ['bg-[#f0f9ff]', 'bg-[#ecfdf5]', 'bg-[#fffbeb]', 'bg-[#f5f3ff]', 'bg-[#fff7ed]', 'bg-[#fff1f2]'];
 
-    if (isClient && !canViewRes && !hasPermission('view:merit-list') && !hasPermission('promote:students') && !hasPermission('manage:special-results') && user?.role !== 'admin' && !canManageFullMarks) return (
-        <div className="flex min-h-screen w-full flex-col bg-violet-50"><main className="flex flex-1 items-center justify-center p-4"><Card className="p-8 text-center border-2 border-primary/20"><AlertCircle className="h-12 w-12 text-destructive mx-auto mb-4" /><h2 className="text-xl font-bold">প্রবেশাধিকার সংরক্ষিত</h2></Card></main></div>
+    if (isClient && (!canViewResultsModule || sidebarItems.length === 0)) return (
+        <PermissionNotice
+          title="ফলাফল ও প্রমোশন সেকশন দেখার অনুমতি নেই"
+          description="এই সেকশনের কোনো অপশন আপনার অ্যাকাউন্টের জন্য অনুমোদিত নয়। অনুগ্রহ করে অ্যাডমিনের কাছ থেকে পারমিশন সংগ্রহ করুন।"
+        />
     );
 
     return (

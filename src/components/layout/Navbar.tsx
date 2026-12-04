@@ -31,6 +31,7 @@ import {
   Edit3
 } from 'lucide-react';
 import { useUser, useAuth, useFirestore, useDoc } from '@/firebase';
+import { useAuth as useAppAuth } from '@/hooks/useAuth';
 import { signOut } from 'firebase/auth';
 import { Button } from '@/components/ui/button';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
@@ -72,6 +73,7 @@ const toBengaliNumber = (str: string | number | undefined | null) => {
 
 function NavbarContent() {
   const { user, loading } = useUser();
+  const { hasAnyPermission } = useAppAuth();
   const auth = useAuth();
   const db = useFirestore();
   const pathname = usePathname();
@@ -111,30 +113,33 @@ function NavbarContent() {
     return null;
   }
 
-  const navItems = [
-    { label: 'হোম', icon: LayoutDashboard, href: '/', bg: 'bg-[#0284c7] hover:bg-[#0369a1] border-b-[2.5px] border-[#075985]', shadow: 'shadow-sky-900/40' },
-    { label: 'বার্ষিক ক্যালেন্ডার', icon: Calendar, href: '/calendar', bg: 'bg-[#d97706] hover:bg-[#b45309] border-b-[2.5px] border-[#92400e]', shadow: 'shadow-amber-900/40' },
-    { label: 'হোয়াইটবোর্ড', icon: Edit3, href: '/whiteboard', bg: 'bg-[#ea580c] hover:bg-[#c2410c] border-b-[2.5px] border-[#9a3412]', shadow: 'shadow-orange-900/40' },
-    { label: 'বোর্ড বই', icon: BookOpenText, href: '/board-books', bg: 'bg-[#2563eb] hover:bg-[#1d4ed8] border-b-[2.5px] border-[#1e40af]', shadow: 'shadow-blue-900/40' },
-    { label: 'নোটিশ বোর্ড', icon: Bell, href: '/notices-management', bg: 'bg-[#65a30d] hover:bg-[#4d7c0f] border-b-[2.5px] border-[#3f6212]', shadow: 'shadow-lime-900/40' },
-    { label: 'শিক্ষার্থী প্রোফাইল', icon: Search, href: '/student-profile', bg: 'bg-[#f59e0b] hover:bg-[#d97706] border-b-[2.5px] border-[#b45309]', shadow: 'shadow-yellow-900/40' },
-    { label: 'নতুন শিক্ষার্থী ভর্তি', icon: UserPlus, href: '/add-student', bg: 'bg-[#9333ea] hover:bg-[#7e22ce] border-b-[2.5px] border-[#6b21a8]', shadow: 'shadow-purple-900/40' },
-    { label: 'শিক্ষার্থী তালিকা', icon: Users, href: '/student-list', bg: 'bg-[#db2777] hover:bg-[#be185d] border-b-[2.5px] border-[#9d174d]', shadow: 'shadow-pink-900/40' },
-    { label: 'দৈনিক হাজিরা', icon: CalendarCheck, href: '/attendance', bg: 'bg-[#0d9488] hover:bg-[#0f766e] border-b-[2.5px] border-[#115e59]', shadow: 'shadow-teal-900/40' },
-    { label: 'ফলাফল ব্যবস্থাপনা', icon: Award, href: '/results', bg: 'bg-[#4f46e5] hover:bg-[#4338ca] border-b-[2.5px] border-[#3730a3]', shadow: 'shadow-indigo-900/40' },
-    { label: 'হিসাব শাখা', icon: Banknote, href: '/accounts', bg: 'bg-[#059669] hover:bg-[#047857] border-b-[2.5px] border-[#065f46]', shadow: 'shadow-emerald-900/40' },
-    { label: 'মেসেজ শাখা', icon: MessageSquare, href: '/messaging', bg: 'bg-[#3b82f6] hover:bg-[#2563eb] border-b-[2.5px] border-[#1d4ed8]', shadow: 'shadow-blue-900/40' },
-    { label: 'স্টাফ পোর্টাল', icon: UserCog, href: '/staff', bg: 'bg-[#b45309] hover:bg-[#92400e] border-b-[2.5px] border-[#78350f]', shadow: 'shadow-amber-900/40' },
-    { label: 'ডকুমেন্ট পোর্টাল', icon: FolderOpen, href: '/documents', bg: 'bg-[#c026d3] hover:bg-[#a21caf] border-b-[2.5px] border-[#86198f]', shadow: 'shadow-fuchsia-900/40' },
-    { label: 'নথিপত্র (আর্কাইভ)', icon: FileArchive, href: '/documents/archive', bg: 'bg-[#e11d48] hover:bg-[#be123c] border-b-[2.5px] border-[#9f1239]', shadow: 'shadow-rose-900/40' },
-    { label: 'রুটিন শাখা', icon: Clock, href: '/routines', bg: 'bg-[#7c3aed] hover:bg-[#6d28d9] border-b-[2.5px] border-[#5b21b6]', shadow: 'shadow-violet-900/40' },
-    { label: 'রেকর্ড শাখা', icon: Award, href: '/public-exam-records', bg: 'bg-[#0891b2] hover:bg-[#0e7490] border-b-[2.5px] border-[#155e75]', shadow: 'shadow-cyan-900/40' },
-    { label: 'টিচার্স ডায়েরি', icon: NotebookPen, href: '/diary', bg: 'bg-[#4338ca] hover:bg-[#3730a3] border-b-[2.5px] border-[#312e81]', shadow: 'shadow-indigo-900/40' },
-    { label: 'প্রশ্ন তৈরি', icon: PlusCircle, href: '/create-question', bg: 'bg-[#f97316] hover:bg-[#ea580c] border-b-[2.5px] border-[#c2410c]', shadow: 'shadow-orange-900/40' },
-    { label: 'শিট তৈরি', icon: BookOpen, href: '/create-lecture-sheet', bg: 'bg-[#10b981] hover:bg-[#059669] border-b-[2.5px] border-[#047857]', shadow: 'shadow-emerald-900/40' },
-    { label: 'আমার লাইব্রেরি', icon: Library, href: '/my-questions', bg: 'bg-[#be123c] hover:bg-[#9f1239] border-b-[2.5px] border-[#881337]', shadow: 'shadow-rose-900/40' },
-    { label: 'সেটিংস', icon: SettingsIcon, href: '/settings', bg: 'bg-[#475569] hover:bg-[#334155] border-b-[2.5px] border-[#1e293b]', shadow: 'shadow-slate-900/40' },
-  ];
+  const navItems = useMemo(() => {
+    const allItems = [
+      { label: 'হোম', icon: LayoutDashboard, href: '/', bg: 'bg-[#0284c7] hover:bg-[#0369a1] border-b-[2.5px] border-[#075985]', shadow: 'shadow-sky-900/40', perms: ['view:dashboard'] },
+      { label: 'বার্ষিক ক্যালেন্ডার', icon: Calendar, href: '/calendar', bg: 'bg-[#d97706] hover:bg-[#b45309] border-b-[2.5px] border-[#92400e]', shadow: 'shadow-amber-900/40', perms: ['view:calendar', 'manage:calendar', 'view:academic-module'] },
+      { label: 'হোয়াইটবোর্ড', icon: Edit3, href: '/whiteboard', bg: 'bg-[#ea580c] hover:bg-[#c2410c] border-b-[2.5px] border-[#9a3412]', shadow: 'shadow-orange-900/40', perms: ['view:whiteboard', 'manage:whiteboard', 'view:teaching-tools-module'] },
+      { label: 'বোর্ড বই', icon: BookOpenText, href: '/board-books', bg: 'bg-[#2563eb] hover:bg-[#1d4ed8] border-b-[2.5px] border-[#1e40af]', shadow: 'shadow-blue-900/40', perms: ['view:board-books', 'manage:board-books', 'view:content-module'] },
+      { label: 'নোটিশ বোর্ড', icon: Bell, href: '/notices-management', bg: 'bg-[#65a30d] hover:bg-[#4d7c0f] border-b-[2.5px] border-[#3f6212]', shadow: 'shadow-lime-900/40', perms: ['view:notices', 'manage:notices'] },
+      { label: 'শিক্ষার্থী প্রোফাইল', icon: Search, href: '/student-profile', bg: 'bg-[#f59e0b] hover:bg-[#d97706] border-b-[2.5px] border-[#b45309]', shadow: 'shadow-yellow-900/40', perms: ['view:student-profile', 'view:students', 'view:students-module'] },
+      { label: 'নতুন শিক্ষার্থী ভর্তি', icon: UserPlus, href: '/add-student', bg: 'bg-[#9333ea] hover:bg-[#7e22ce] border-b-[2.5px] border-[#6b21a8]', shadow: 'shadow-purple-900/40', perms: ['view:add-student', 'manage:students', 'view:home-quick-admission', 'manage:home-quick-admission'] },
+      { label: 'শিক্ষার্থী তালিকা', icon: Users, href: '/student-list', bg: 'bg-[#db2777] hover:bg-[#be185d] border-b-[2.5px] border-[#9d174d]', shadow: 'shadow-pink-900/40', perms: ['view:students', 'manage:students', 'view:students-module'] },
+      { label: 'দৈনিক হাজিরা', icon: CalendarCheck, href: '/attendance', bg: 'bg-[#0d9488] hover:bg-[#0f766e] border-b-[2.5px] border-[#115e59]', shadow: 'shadow-teal-900/40', perms: ['view:attendance-module', 'view:attendance', 'manage:attendance', 'manage:digital-attendance', 'input:quick-roll-attendance', 'view:missed-attendance', 'view:absent-student-list', 'view:attendance-report'] },
+      { label: 'ফলাফল ব্যবস্থাপনা', icon: Award, href: '/results', bg: 'bg-[#4f46e5] hover:bg-[#4338ca] border-b-[2.5px] border-[#3730a3]', shadow: 'shadow-indigo-900/40', perms: ['view:results-module', 'view:result-marks-entry', 'input:results', 'manage:results', 'view:result-subject-report', 'view:result-sheet', 'view:result-search', 'view:full-marks', 'manage:full-marks', 'view:merit-list', 'view:promotion', 'promote:students', 'view:upload-marks', 'upload:marks', 'view:special-results', 'manage:special-results'] },
+      { label: 'হিসাব শাখা', icon: Banknote, href: '/accounts', bg: 'bg-[#059669] hover:bg-[#047857] border-b-[2.5px] border-[#065f46]', shadow: 'shadow-emerald-900/40', perms: ['view:accounts', 'view:accounts-dashboard', 'view:fee-setup', 'manage:fee-setup', 'view:collect-fees', 'collect:fees', 'view:fee-due-report', 'view:collection-report', 'view:expense-report', 'view:cashbook-ledger', 'view:accounts-monthly-report', 'view:transactions', 'manage:transactions', 'view:prep-batch-accounts', 'manage:prep-batch-accounts', 'view:accounts-phonebook'] },
+      { label: 'মেসেজ শাখা', icon: MessageSquare, href: '/messaging', bg: 'bg-[#3b82f6] hover:bg-[#2563eb] border-b-[2.5px] border-[#1d4ed8]', shadow: 'shadow-blue-900/40', perms: ['view:messaging', 'send:messaging', 'manage:messaging'] },
+      { label: 'স্টাফ পোর্টাল', icon: UserCog, href: '/staff', bg: 'bg-[#b45309] hover:bg-[#92400e] border-b-[2.5px] border-[#78350f]', shadow: 'shadow-amber-900/40', perms: ['view:staff-module', 'view:staff', 'manage:staff', 'view:staff-attendance', 'manage:staff-attendance', 'view:staff-attendance-report'] },
+      { label: 'ডকুমেন্ট পোর্টাল', icon: FolderOpen, href: '/documents', bg: 'bg-[#c026d3] hover:bg-[#a21caf] border-b-[2.5px] border-[#86198f]', shadow: 'shadow-fuchsia-900/40', perms: ['view:documents', 'manage:documents'] },
+      { label: 'নথিপত্র (আর্কাইভ)', icon: FileArchive, href: '/documents/archive', bg: 'bg-[#e11d48] hover:bg-[#be123c] border-b-[2.5px] border-[#9f1239]', shadow: 'shadow-rose-900/40', perms: ['view:archive', 'manage:archive'] },
+      { label: 'রুটিন শাখা', icon: Clock, href: '/routines', bg: 'bg-[#7c3aed] hover:bg-[#6d28d9] border-b-[2.5px] border-[#5b21b6]', shadow: 'shadow-violet-900/40', perms: ['view:routines', 'manage:routines', 'view:proxy-classes', 'manage:proxy-classes'] },
+      { label: 'রেকর্ড শাখা', icon: Award, href: '/public-exam-records', bg: 'bg-[#0891b2] hover:bg-[#0e7490] border-b-[2.5px] border-[#155e75]', shadow: 'shadow-cyan-900/40', perms: ['view:public-records', 'manage:public-records'] },
+      { label: 'টিচার্স ডায়েরি', icon: NotebookPen, href: '/diary', bg: 'bg-[#4338ca] hover:bg-[#3730a3] border-b-[2.5px] border-[#312e81]', shadow: 'shadow-indigo-900/40', perms: ['view:diary', 'manage:diary'] },
+      { label: 'প্রশ্ন তৈরি', icon: PlusCircle, href: '/create-question', bg: 'bg-[#f97316] hover:bg-[#ea580c] border-b-[2.5px] border-[#c2410c]', shadow: 'shadow-orange-900/40', perms: ['view:create-questions', 'create:questions', 'view:questions-module'] },
+      { label: 'শিট তৈরি', icon: BookOpen, href: '/create-lecture-sheet', bg: 'bg-[#10b981] hover:bg-[#059669] border-b-[2.5px] border-[#047857]', shadow: 'shadow-emerald-900/40', perms: ['view:lecture-sheets', 'create:lecture-sheets', 'manage:lecture-sheets'] },
+      { label: 'আমার লাইব্রেরি', icon: Library, href: '/my-questions', bg: 'bg-[#be123c] hover:bg-[#9f1239] border-b-[2.5px] border-[#881337]', shadow: 'shadow-rose-900/40', perms: ['view:my-questions', 'manage:my-questions'] },
+      { label: 'সেটিংস', icon: SettingsIcon, href: '/settings', bg: 'bg-[#475569] hover:bg-[#334155] border-b-[2.5px] border-[#1e293b]', shadow: 'shadow-slate-900/40', perms: ['view:settings-module', 'view:settings-profile', 'manage:settings-profile', 'view:settings-school', 'manage:settings-school', 'view:settings-books', 'manage:settings-books', 'view:settings-sheets', 'view:settings-requests', 'view:settings-result-pub', 'view:settings-software', 'view:settings-holidays', 'view:settings-users', 'manage:settings', 'view:settings-backup', 'manage:backup-export', 'view:settings-gallery', 'manage:gallery', 'view:settings-system'] },
+    ];
+    return allItems.filter(item => hasAnyPermission(item.perms));
+  }, [hasAnyPermission]);
 
   return (
     <nav className="fixed top-0 left-0 right-0 h-14 md:h-[78px] bg-primary text-primary-foreground z-[100] shadow-xl flex items-center px-4 md:px-6 no-print border-b border-white/10 font-kalpurush">

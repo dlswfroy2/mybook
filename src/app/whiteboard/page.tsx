@@ -6,10 +6,15 @@ import { useRouter } from 'next/navigation';
 import { ArrowLeft, XCircle, BrainCircuit, Sparkles, Copy, Check, CheckCircle2 } from 'lucide-react';
 import { performWhiteboardVisionOcr, solveWhiteboardProblem, generateWhiteboardDiagram } from '@/ai/flows/whiteboard-solver-flow';
 import { getFirebaseApp } from '@/firebase/config';
+import { useAuth } from '@/hooks/useAuth';
+import { PermissionNotice } from '@/components/PermissionNotice';
 import './whiteboard.css';
 
 export default function WhiteboardPage() {
   const router = useRouter();
+  const { hasPermission } = useAuth();
+  const canManageWhiteboard = hasPermission('manage:whiteboard');
+  const canViewWhiteboard = canManageWhiteboard || hasPermission('view:whiteboard');
   const [scriptsLoaded, setScriptsLoaded] = useState(0);
   const isInitialized = useRef(false);
 
@@ -2306,6 +2311,10 @@ export default function WhiteboardPage() {
       isInitialized.current = false;
     };
   }, []);
+
+  if (!canViewWhiteboard) {
+    return <PermissionNotice title="ডিজিটাল হোয়াইটবোর্ড ব্যবহারের অনুমতি নেই" />;
+  }
 
   return (
     <div className="whiteboard-body font-kalpurush">

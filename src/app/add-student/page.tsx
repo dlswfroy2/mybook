@@ -77,6 +77,8 @@ export default function AddStudentPage() {
     const { selectedYear, availableYears } = useAcademicYear();
     const db = useFirestore();
     const { hasPermission } = useAuth();
+    const canManageAddStudent = hasPermission('manage:students') || hasPermission('manage:home-quick-admission');
+    const canViewAddStudent = canManageAddStudent || hasPermission('view:add-student') || hasPermission('view:home-quick-admission');
     
     const [currentStep, setCurrentStep] = useState(1);
     const [student, setStudent] = useState<NewStudentData>(initialStudentState);
@@ -235,7 +237,11 @@ export default function AddStudentPage() {
 
     const handleSubmit = (event: React.FormEvent<HTMLFormElement>) => {
         event.preventDefault();
-        if(!db) return;
+        if (!db) return;
+    if (!canManageAddStudent) {
+        toast({ variant: "destructive", title: "অনুমতি নেই", description: "আপনার নতুন শিক্ষার্থী ভর্তি (ম্যানেজ) করার পারমিশন নেই।" });
+        return;
+    }
 
         if (!isStepValid()) {
             toast({ variant: "destructive", title: "তথ্য অসম্পূর্ণ", description: "ফরমের সকল তথ্য সঠিকভাবে পূরণ করুন।" });
@@ -254,6 +260,16 @@ export default function AddStudentPage() {
         { id: 3, title: 'অভিভাবকের তথ্য', icon: Users },
         { id: 4, title: 'ঠিকানা ও যোগাযোগ', icon: Home },
     ];
+
+  if (isClient && !canViewAddStudent) {
+    return (
+      <div className="max-w-xl mx-auto py-16 px-4 text-center font-kalpurush">
+        <Card className="p-8 border-2 border-rose-200 bg-rose-50/40">
+          <CardTitle className="text-xl font-black text-rose-900">নতুন শিক্ষার্থী ভর্তি দেখার অনুমতি নেই</CardTitle>
+        </Card>
+      </div>
+    );
+  }
 
   return (
     <div className="flex min-h-screen w-full flex-col font-kalpurush">
@@ -564,7 +580,9 @@ export default function AddStudentPage() {
 
                 <div className="flex justify-between pt-6 border-t">
                     <Button type="button" variant="outline" onClick={prevStep} className="font-bold h-12 px-8">পূর্ববর্তী</Button>
-                    <Button type="submit" size="lg" className="px-16 font-black shadow-2xl h-14 text-xl">ভর্তি নিশ্চিত করুন</Button>
+                    <Button type="submit" size="lg" disabled={!canManageAddStudent} className="px-16 font-black shadow-2xl h-14 text-xl">
+                      {canManageAddStudent ? 'ভর্তি নিশ্চিত করুন' : 'শুধু দেখার অনুমতি'}
+                    </Button>
                 </div>
               </div>
               )}

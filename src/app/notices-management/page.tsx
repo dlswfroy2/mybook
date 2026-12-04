@@ -29,6 +29,8 @@ import { errorEmitter } from '@/firebase/error-emitter';
 import { FirestorePermissionError } from '@/firebase/errors';
 import Link from 'next/link';
 import { useAcademicYear } from '@/context/AcademicYearContext';
+import { useAuth } from '@/hooks/useAuth';
+import { PermissionNotice } from '@/components/PermissionNotice';
 
 const toBengaliNumber = (str: string | number | undefined | null) => {
     if (!str && str !== 0) return '';
@@ -39,6 +41,9 @@ const toBengaliNumber = (str: string | number | undefined | null) => {
 export default function NoticeManagementPage() {
     const db = useFirestore();
     const { user, loading: authLoading } = useUser();
+    const { hasPermission } = useAuth();
+    const canManageNotices = hasPermission('manage:notices');
+    const canViewNotices = canManageNotices || hasPermission('view:notices');
     const { selectedYear } = useAcademicYear();
     const router = useRouter();
     
@@ -226,6 +231,10 @@ export default function NoticeManagementPage() {
         );
     }
 
+    if (!canViewNotices) {
+        return <PermissionNotice title="নোটিশ বোর্ড দেখার অনুমতি নেই" />;
+    }
+
     return (
         <div className="space-y-6 font-kalpurush">
             <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 no-print border-b pb-4">
@@ -247,6 +256,7 @@ export default function NoticeManagementPage() {
                 </div>
                 
                 <div className="flex flex-wrap items-center gap-2.5">
+                    {canManageNotices && (
                     <Button 
                         type="button"
                         onClick={() => {
@@ -262,6 +272,7 @@ export default function NoticeManagementPage() {
                     >
                         <Sparkles className="h-5 w-5" /> এআই নোটিশ তৈরি
                     </Button>
+                    )}
 
                     <Dialog open={isAddOpen} onOpenChange={(open) => {
                         setIsAddOpen(open);
@@ -270,11 +281,13 @@ export default function NoticeManagementPage() {
                             setNewNotice({ title: '', content: '', priority: 'normal', pdfUrl: '', isScrolling: true });
                         }
                     }}>
+                        {canManageNotices && (
                         <DialogTrigger asChild>
                             <Button className="font-black h-11 px-6 shadow-md text-sm bg-primary hover:bg-primary/90 text-white rounded-xl border-b-[4px] border-primary/40">
                                 <Plus className="mr-1.5 h-5 w-5" /> নতুন নোটিশ প্রকাশ
                             </Button>
                         </DialogTrigger>
+                        )}
                     <DialogContent className="sm:max-w-[650px] font-kalpurush">
                         <DialogHeader>
                             <DialogTitle className="text-xl font-black text-primary flex items-center gap-2">
@@ -532,6 +545,8 @@ export default function NoticeManagementPage() {
                                                         <Printer className="h-3.5 w-3.5 mr-1" /> প্রিন্ট
                                                     </Button>
 
+                                                    {canManageNotices && (
+                                                    <>
                                                     <Button 
                                                         variant="outline" 
                                                         size="sm" 
@@ -571,6 +586,8 @@ export default function NoticeManagementPage() {
                                                             </AlertDialogFooter>
                                                         </AlertDialogContent>
                                                     </AlertDialog>
+                                                    </>
+                                                    )}
                                                 </div>
                                             </TableCell>
                                         </TableRow>

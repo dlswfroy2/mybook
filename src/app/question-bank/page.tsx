@@ -33,6 +33,8 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Input } from '@/components/ui/input';
+import { useAuth } from '@/hooks/useAuth';
+import { PermissionNotice } from '@/components/PermissionNotice';
 import { Textarea } from '@/components/ui/textarea';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
 import { useToast } from '@/hooks/use-toast';
@@ -484,6 +486,9 @@ export default function QuestionBankPage() {
   const router = useRouter();
   const { toast } = useToast();
   const db = useFirestore();
+  const { hasPermission } = useAuth();
+  const canManageQuestionBank = hasPermission('manage:questions');
+  const canViewQuestionBank = canManageQuestionBank || hasPermission('view:question-bank');
 
   const softwareDocRef = useMemo(() => db ? doc(db, 'config', 'software') : null, [db]);
   const { data: softwareConfig } = useDoc(softwareDocRef);
@@ -831,6 +836,7 @@ export default function QuestionBankPage() {
             </span>
           )}
         </div>
+        {canManageQuestionBank && (
         <button
           type="button"
           onClick={(e) => {
@@ -841,6 +847,7 @@ export default function QuestionBankPage() {
         >
           মুছুন
         </button>
+        )}
       </div>
     );
   };
@@ -1488,6 +1495,10 @@ export default function QuestionBankPage() {
   // ──────────────────────────────────────────────────────────
   // VIEW 2: QUESTION BANK SELECTION TABLES (ছবির মতো টেবিল ফরমেট)
   // ──────────────────────────────────────────────────────────
+  if (!canViewQuestionBank) {
+    return <PermissionNotice title="প্রশ্নব্যাংক দেখার অনুমতি নেই" />;
+  }
+
   return (
     <div className="min-h-screen bg-slate-50 font-kalpurush pb-32">
       {/* Top Header */}
@@ -1527,6 +1538,8 @@ export default function QuestionBankPage() {
               <Cloud className={cn("w-3.5 h-3.5 text-emerald-600", isSyncingCloud && "animate-spin")} />
               <span>{isSyncingCloud ? 'সার্ভার সিঙ্ক হচ্ছে...' : 'সার্ভার সিঙ্ক'}</span>
             </Button>
+            {canManageQuestionBank && (
+            <>
             <Button
               variant="outline"
               size="sm"
@@ -1543,6 +1556,8 @@ export default function QuestionBankPage() {
             >
               <Plus className="w-3.5 h-3.5" /> নতুন প্রশ্ন যুক্ত করুন
             </Button>
+            </>
+            )}
             <Button
               onClick={handleOpenSetupModal}
               disabled={selectedIds.size === 0}

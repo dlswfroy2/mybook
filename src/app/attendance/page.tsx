@@ -31,6 +31,7 @@ import { format, eachDayOfInterval, startOfMonth, endOfMonth, getDate, isSameMon
 import { bn } from 'date-fns/locale';
 import { DatePicker } from '@/components/ui/date-picker';
 import { useAuth } from '@/hooks/useAuth';
+import { PermissionNotice } from '@/components/PermissionNotice';
 import { 
     Edit2, CalendarX, Check, 
     CalendarDays, CalendarCheck, Plus, Save, Loader2, 
@@ -2217,9 +2218,12 @@ export default function AttendancePage() {
         return () => unsubscribe();
     }, [db, user]);
 
-    const canInputQuickRoll = hasPermission('input:quick-roll-attendance');
-    const canViewMissedAttendance = hasPermission('view:missed-attendance');
+    const canViewAttendanceModule = hasPermission('view:attendance-module');
+    const canViewDigitalAttendance = hasPermission('view:attendance') || hasPermission('manage:attendance') || hasPermission('manage:digital-attendance');
+    const canInputQuickRoll = hasPermission('input:quick-roll-attendance') || hasPermission('view:quick-roll-attendance');
+    const canViewMissedAttendance = hasPermission('view:missed-attendance') || hasPermission('input:missed-attendance');
     const canViewAbsentList = hasPermission('view:absent-student-list');
+    const canViewAttendanceReport = hasPermission('view:attendance-report') || hasPermission('manage:attendance-report');
 
     const handleTakeMissedAttendance = (date: Date) => {
         setAttendanceDate(date);
@@ -2228,27 +2232,38 @@ export default function AttendancePage() {
     };
 
     const sidebarItems = useMemo(() => {
-        const items = [
-            { id: 'digital-attendance', label: 'ডিজিটাল হাজিরা', icon: CalendarCheck, color: 'text-indigo-600 bg-indigo-50' },
-        ];
+        if (!canViewAttendanceModule) return [];
+        const items: any[] = [];
+        if (canViewDigitalAttendance) {
+            items.push({ id: 'digital-attendance', label: 'ডিজিটাল হাজিরা', icon: CalendarCheck, color: 'text-indigo-600 bg-indigo-50' });
+        }
         if (canInputQuickRoll) {
             items.push({ id: 'quick-roll', label: 'রোল ইনপুট', icon: Plus, color: 'text-emerald-600 bg-emerald-50' });
         }
-        items.push({ id: 'report', label: 'রিপোর্ট ও বোর্ড', icon: ListChecks, color: 'text-violet-600 bg-violet-50' });
-        
+        if (canViewAttendanceReport) {
+            items.push({ id: 'report', label: 'রিপোর্ট ও বোর্ড', icon: ListChecks, color: 'text-violet-600 bg-violet-50' });
+            items.push({ id: 'alerts', label: 'সতর্কবার্তা', icon: Plus, color: 'text-rose-600 bg-rose-50' });
+        }
         if (canViewAbsentList) {
             items.push({ id: 'absent-list', label: 'অনুপস্থিত শিক্ষার্থীর তালিকা', icon: UserX, color: 'text-rose-600 bg-rose-50' });
         }
         if (canViewMissedAttendance) {
             items.push({ id: 'missed-attendance', label: 'বকেয়া হাজিরা', icon: CalendarX, color: 'text-amber-600 bg-amber-50' });
         }
-        
-        items.push({ id: 'alerts', label: 'সতর্কবার্তা', icon: Plus, color: 'text-rose-600 bg-rose-50' });
-        
         return items;
-    }, [canInputQuickRoll, canViewMissedAttendance, canViewAbsentList]);
+    }, [canViewAttendanceModule, canViewDigitalAttendance, canInputQuickRoll, canViewAttendanceReport, canViewMissedAttendance, canViewAbsentList]);
+
+    useEffect(() => {
+        if (sidebarItems.length > 0 && !sidebarItems.some(i => i.id === activeSection)) {
+            setActiveSection(sidebarItems[0].id);
+        }
+    }, [sidebarItems, activeSection]);
     
     if (!isClient) return null;
+
+    if (!canViewAttendanceModule || sidebarItems.length === 0) {
+        return <PermissionNotice title="হাজিরা ও উপস্থিতি সেকশন দেখার অনুমতি নেই" />;
+    }
 
     return (
         <div className="flex min-h-screen w-full flex-col bg-[#F6F7F9] font-kalpurush print:bg-white print:min-h-0 print:p-0 print:m-0">

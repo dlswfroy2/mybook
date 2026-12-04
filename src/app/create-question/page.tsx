@@ -55,6 +55,8 @@ import { collection, setDoc, doc, getDoc, serverTimestamp } from 'firebase/fires
 import { errorEmitter } from '@/firebase/error-emitter';
 import { FirestorePermissionError } from '@/firebase/errors';
 import { cn } from '@/lib/utils';
+import { useAuth } from '@/hooks/useAuth';
+import { PermissionNotice } from '@/components/PermissionNotice';
 import { generatePracticeQuestions } from '@/ai/flows/generate-practice-questions';
 import { getSubjectCategory } from '@/lib/subject-utils';
 import { generateAssistantQuestionsStructured, expandLectureContent, generateLectureSheet } from '@/ai/flows/generate-lecture-sheet-flow';
@@ -132,6 +134,10 @@ function formatMath(text: string): string {
 function CreateQuestionContent() {
   const db = useFirestore();
   const { user, loading: userLoading } = useUser();
+  const { hasPermission } = useAuth();
+  const canCreateQuestions = hasPermission('create:questions');
+  const canUseAiQuestionGen = hasPermission('manage:ai-question-gen');
+  const canViewCreateQuestions = canCreateQuestions || canUseAiQuestionGen || hasPermission('view:create-questions');
   const searchParams = useSearchParams();
   const router = useRouter();
   const editId = searchParams.get('id');
@@ -994,6 +1000,10 @@ function CreateQuestionContent() {
     }
   }, [isEnglish]);
 
+  if (!userLoading && !canViewCreateQuestions) {
+    return <PermissionNotice title="প্রশ্নপত্র তৈরি সেকশন দেখার অনুমতি নেই" />;
+  }
+
   return (
     <div className="max-w-[1400px] mx-auto space-y-6 sm:space-y-8 px-2.5 sm:px-4 md:px-6 pb-36 sm:pb-16 font-kalpurush w-full max-w-full overflow-x-hidden box-border">
       <div className={cn("no-print space-y-6 sm:space-y-8 w-full max-w-full overflow-x-hidden", isPrintMode && "hidden")}>
@@ -1019,6 +1029,7 @@ function CreateQuestionContent() {
             </Button>
 
             <div className="grid grid-cols-2 sm:contents gap-2">
+              {canCreateQuestions && (
               <Button 
                 variant="outline" 
                 onClick={handleSaveToQuestionBank} 
@@ -1027,6 +1038,7 @@ function CreateQuestionContent() {
               >
                 <BrainCircuit className="w-4 h-4 text-indigo-600 shrink-0" /> <span>প্রশ্ন ব্যাংকে সেভ</span>
               </Button>
+              )}
               <Button 
                 variant="outline" 
                 onClick={() => router.push('/question-bank')} 
@@ -1073,7 +1085,7 @@ function CreateQuestionContent() {
               </CardHeader>
               <CardContent className="pt-4 space-y-4">
                 <div className="grid grid-cols-3 gap-1.5">
-                  {/* 1. AI Quick Full Generator */}
+                  {canUseAiQuestionGen && (
                   <Button
                     type="button"
                     title="AI দিয়ে প্রশ্নপত্র তৈরি করুন"
@@ -1082,8 +1094,9 @@ function CreateQuestionContent() {
                   >
                     <BrainCircuit className="w-3.5 h-3.5 text-amber-300 shrink-0" /> AI প্রশ্নপত্র
                   </Button>
+                  )}
 
-                  {/* 2. AI Multi-type Assistant */}
+                  {canUseAiQuestionGen && (
                   <Button
                     type="button"
                     title="AI সহকারী (মান ও ধরণ নিয়ন্ত্রণ)"
@@ -1092,6 +1105,7 @@ function CreateQuestionContent() {
                   >
                     <Sparkles className="w-3.5 h-3.5 text-amber-300 shrink-0" /> AI সহকারী
                   </Button>
+                  )}
 
                   {/* 3. Board Question Bank & AI Section */}
                   <Button

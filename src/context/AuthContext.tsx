@@ -16,7 +16,7 @@ import {
 import { useAuth as useFirebaseAuth } from '@/firebase';
 import { useFirestore } from '@/firebase';
 import { User, userFromDoc } from '@/lib/user';
-import { defaultPermissions, availablePermissions } from '@/lib/permissions';
+import { defaultPermissions, availablePermissions, isPermissionGranted } from '@/lib/permissions';
 import { errorEmitter } from '@/firebase/error-emitter';
 import { FirestorePermissionError } from '@/firebase/errors';
 
@@ -25,6 +25,7 @@ interface AuthContextType {
   firebaseUser: FirebaseUser | null;
   loading: boolean;
   hasPermission: (permissionId: string) => boolean;
+  hasAnyPermission: (permissionIds: string[]) => boolean;
 }
 
 export const AuthContext = createContext<AuthContextType>({
@@ -32,6 +33,7 @@ export const AuthContext = createContext<AuthContextType>({
   firebaseUser: null,
   loading: true,
   hasPermission: () => true,
+  hasAnyPermission: () => true,
 });
 
 export function AuthProvider({ children }: { children: ReactNode }) {
@@ -134,7 +136,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
               email: fbUser.email || '',
               displayName: fbUser.displayName || 'ব্যবহারকারী',
               role: fbUser.email?.toLowerCase() === 'dlswf.roy@gmail.com' ? 'admin' : 'viewer',
-              permissions: fbUser.email?.toLowerCase() === 'dlswf.roy@gmail.com' ? availablePermissions.map(p => p.id) : defaultPermissions,
+              permissions: fbUser.email?.toLowerCase() === 'dlswf.roy@gmail.com' ? defaultPermissions.admin : defaultPermissions.teacher,
               marksPermissions: {},
               isOnline: true
             } as any);
@@ -172,11 +174,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       return false;
     }
     if (user?.role === 'admin' || firebaseUser?.email?.toLowerCase() === 'dlswf.roy@gmail.com') return true;
-    return user?.permissions?.includes(permissionId) ?? false;
+    return isPermissionGranted(user?.permissions, permissionId);
+  }, [user, firebaseUser]);
+
+  const hasAnyPermission = useCallback((permissionIds: string[]): boolean => {
+    if (!firebaseUser && !user) return false;
+    if (user?.role === 'admin' || firebaseUser?.email?.toLowerCase() === 'dlswf.roy@gmail.com') return true;
+    return permissionIds.some(id => isPermissionGranted(user?.permissions, id));
   }, [user, firebaseUser]);
 
   return (
-    <AuthContext.Provider value={{ user, firebaseUser, loading, hasPermission }}>
+    <AuthContext.Provider value={{ user, firebaseUser, loading, hasPermission, hasAnyPermission }}>
       {children}
     </AuthContext.Provider>
   );

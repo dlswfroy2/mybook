@@ -8,9 +8,16 @@ import Link from 'next/link';
 import { BookOpen, ArrowLeft, GraduationCap, Info } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { cn } from '@/lib/utils';
+import { useAuth } from '@/hooks/useAuth';
+import { PermissionNotice } from '@/components/PermissionNotice';
 
 export default function BoardBooksPage() {
   const router = useRouter();
+  const { hasPermission } = useAuth();
+
+  if (!hasPermission('view:board-books') && !hasPermission('manage:board-books')) {
+    return <PermissionNotice title="বোর্ড বই দেখার অনুমতি নেই" />;
+  }
 
   return (
     <div className="min-h-screen w-full flex flex-col bg-slate-50 font-kalpurush pb-20">

@@ -43,6 +43,7 @@ import { bn } from 'date-fns/locale';
 import { errorEmitter } from '@/firebase/error-emitter';
 import { FirestorePermissionError } from '@/firebase/errors';
 import { useAuth } from '@/hooks/useAuth';
+import { PermissionNotice } from '@/components/PermissionNotice';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { StaffDailyAttendance, StaffMemberAttendance, getStaffAttendanceByDate, saveStaffAttendance, getStaffAttendanceForRange, LeaveType } from '@/lib/staff-attendance-data';
@@ -489,8 +490,11 @@ export default function StaffListPage() {
   const { schoolInfo } = useSchoolInfo();
   const { selectedYear } = useAcademicYear();
   
+  const canViewStaffModule = hasPermission('view:staff-module');
   const canManageStaff = hasPermission('manage:staff');
+  const canViewStaff = canManageStaff || hasPermission('view:staff');
   const canManageAttendance = hasPermission('manage:staff-attendance');
+  const canViewStaffAttendance = canManageAttendance || hasPermission('view:staff-attendance');
   const canDeleteAttendanceEntry = hasPermission('manage:staff-attendance-delete');
   const canViewAttendanceReport = hasPermission('view:staff-attendance-report');
 
@@ -697,18 +701,26 @@ export default function StaffListPage() {
   const activeStaffList = useMemo(() => [...sortedTeachers, ...sortedEmployees].filter(s => s.isActive), [sortedTeachers, sortedEmployees]);
 
   const sidebarItems = useMemo(() => {
-      const items = [
-          { id: 'list', label: 'স্টাফ তালিকা', icon: List, color: 'text-orange-600 bg-orange-50' },
-          { id: 'staff-profile', label: 'শিক্ষক ও কর্মচারী প্রোফাইল', icon: User, color: 'text-primary bg-primary/10' }
-      ];
-      if (canManageAttendance) {
+      if (!canViewStaffModule) return [];
+      const items: any[] = [];
+      if (canViewStaff) {
+          items.push({ id: 'list', label: 'স্টাফ তালিকা', icon: List, color: 'text-orange-600 bg-orange-50' });
+          items.push({ id: 'staff-profile', label: 'শিক্ষক ও কর্মচারী প্রোফাইল', icon: User, color: 'text-primary bg-primary/10' });
+      }
+      if (canViewStaffAttendance) {
           items.push({ id: 'attendance', label: 'দৈনিক হাজিরা ও ছুটি', icon: ClipboardCheck, color: 'text-emerald-600 bg-emerald-50' });
       }
       if (canViewAttendanceReport) {
           items.push({ id: 'report', label: 'হাজিরা ও ছুটির রিপোর্ট', icon: FileBarChart, color: 'text-blue-600 bg-blue-50' });
       }
       return items;
-  }, [canManageAttendance, canViewAttendanceReport]);
+  }, [canViewStaffModule, canViewStaff, canViewStaffAttendance, canViewAttendanceReport]);
+
+  useEffect(() => {
+      if (sidebarItems.length > 0 && !sidebarItems.some(i => i.id === activeSection)) {
+          setActiveSection(sidebarItems[0].id);
+      }
+  }, [sidebarItems, activeSection]);
 
   const StaffTable = ({ data, startIdx = 0, colorClass }: { data: Staff[], startIdx?: number, colorClass: string }) => (
     <div className="table-container mb-8">
@@ -935,6 +947,10 @@ export default function StaffListPage() {
   }, [dailyAttendance, selectedStaffId]);
 
   if (!isClient) return null;
+
+  if (!canViewStaffModule || sidebarItems.length === 0) {
+    return <PermissionNotice title="স্টাফ পোর্টাল দেখার অনুমতি নেই" />;
+  }
 
   return (
     <div className="flex min-h-screen w-full flex-col bg-[#F6F7F9] font-kalpurush">

@@ -12,6 +12,8 @@ import { Label } from '@/components/ui/label';
 import { getExams, Exam } from '@/lib/exam-data';
 import { saveClassResults, getResultsForClass, StudentResult } from '@/lib/results-data';
 import { CLASSES } from '@/lib/constants';
+import { useAuth } from '@/hooks/useAuth';
+import { PermissionNotice } from '@/components/PermissionNotice';
 
 function toBengaliNumber(n: number | string | undefined | null): string {
   if (n === undefined || n === null || n === '') return '০';
@@ -54,6 +56,9 @@ interface OmrResult {
 function OmrResultsContent() {
   const router = useRouter();
   const db = useFirestore();
+  const { hasPermission } = useAuth();
+  const canManageOmrResults = hasPermission('manage:omr-results');
+  const canViewOmrResults = canManageOmrResults || hasPermission('view:omr-results');
 
   const [allResults, setAllResults] = useState<OmrResult[]>([]);
   const [loading, setLoading] = useState(true);
@@ -330,6 +335,10 @@ function OmrResultsContent() {
   const showExamCol = !filterExam;
   const showSubjectCol = !filterSubject;
   const baseColCount = 3 + (showExamCol ? 1 : 0) + (showSubjectCol ? 1 : 0) + 5; // sl+roll+name + optional + correct+wrong+unansw+marks+pct+grade
+
+  if (!canViewOmrResults) {
+    return <PermissionNotice title="ওএমআর ফলাফল দেখার অনুমতি নেই" />;
+  }
 
   return (
     <div className="min-h-screen bg-slate-100 font-kalpurush print:bg-white">

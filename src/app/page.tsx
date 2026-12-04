@@ -76,6 +76,8 @@ import { runMultiTaskAi } from '@/ai/flows/multi-task-ai-flow';
 import { Textarea } from '@/components/ui/textarea';
 import { Progress } from '@/components/ui/progress';
 import { DashboardAnalyticsCharts } from '@/components/dashboard/DashboardAnalyticsCharts';
+import { useAuth } from '@/hooks/useAuth';
+import { PermissionNotice } from '@/components/PermissionNotice';
 
 const classNamesMap: Record<string, string> = {
   '6': '৬ষ্ঠ', '7': '৭ম', '8': '৮ম', '9': '৯ম', '10': '১০ম'
@@ -730,8 +732,28 @@ function resolveIndividualAttendance(
 
 export default function Home() {
   const { user, loading } = useUser();
+  const { hasPermission, hasAnyPermission } = useAuth();
   const router = useRouter();
   const db = useFirestore();
+
+  const canViewDashboard = hasPermission('view:dashboard');
+  const canViewHomeNotices = hasPermission('view:home-notices');
+  const canManageQuickAdmission = hasPermission('manage:home-quick-admission');
+  const canViewQuickAdmission = canManageQuickAdmission || hasPermission('view:home-quick-admission');
+  const canManageQuickPayment = hasPermission('manage:home-quick-payment');
+  const canViewQuickPayment = canManageQuickPayment || hasPermission('view:home-quick-payment');
+  const canManageQuickAttendance = hasPermission('manage:home-quick-attendance');
+  const canViewQuickAttendance = canManageQuickAttendance || hasPermission('view:home-quick-attendance');
+  const canManageQuickUpload = hasPermission('manage:home-quick-upload');
+  const canViewQuickUpload = canManageQuickUpload || hasPermission('view:home-quick-upload');
+  const canManageAiPortal = hasPermission('manage:home-ai-portal');
+  const canViewAiPortal = canManageAiPortal || hasPermission('view:home-ai-portal');
+  const canViewStatsCards = hasPermission('view:home-stats-cards');
+  const canViewAnalyticsCharts = hasPermission('view:home-analytics-charts');
+  const canViewRecentActivity = hasPermission('view:home-recent-activity');
+  const canViewModuleLinks = hasPermission('view:home-module-links');
+  const canViewHomeBoardBooks = hasPermission('view:home-board-books');
+  const canViewLiveContent = hasPermission('view:home-live-content');
 
   const [selectedSubjects, setSelectedSubjects] = useState<Record<string, string>>({});
   const [selectedDashboardClass, setSelectedDashboardClass] = useState<string>('6');
@@ -1719,17 +1741,38 @@ export default function Home() {
     );
   }
 
+  if (!canViewDashboard) {
+    return (
+      <PermissionNotice
+        title="হোম / ড্যাশবোর্ড দেখার অনুমতি নেই"
+        description="আপনার অ্যাকাউন্টে হোম ড্যাশবোর্ড দেখার পারমিশন চালু করা নেই। বাম পাশের মেনু থেকে আপনার অনুমোদিত সেকশন ব্যবহার করুন।"
+      />
+    );
+  }
+
   return (
     <div className="space-y-8 animate-fade-in font-kalpurush">
-      <NoticeTicker />
+      {canViewHomeNotices && <NoticeTicker />}
 
+      {(canViewQuickAdmission || canViewQuickPayment || canViewQuickAttendance || canViewQuickUpload || canViewAiPortal) && (
       <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-2.5 sm:gap-4 items-center w-full">
-          <Link href="/add-student" className="w-full sm:w-auto">
-              <Button className="w-full sm:w-auto h-11 sm:h-12 px-2.5 sm:px-6 rounded-2xl bg-green-600 hover:bg-green-700 border-b-[5px] sm:border-b-[6px] border-green-800 shadow-lg font-black text-xs sm:text-base gap-1.5 sm:gap-2 transition-all active:translate-y-1 text-white flex items-center justify-center">
-                  <UserPlus className="h-4 w-4 sm:h-5 sm:w-5" /> কুইক ভর্তি
-              </Button>
-          </Link>
+          {canViewQuickAdmission && (canManageQuickAdmission ? (
+            <Link href="/add-student" className="w-full sm:w-auto">
+                <Button className="w-full sm:w-auto h-11 sm:h-12 px-2.5 sm:px-6 rounded-2xl bg-green-600 hover:bg-green-700 border-b-[5px] sm:border-b-[6px] border-green-800 shadow-lg font-black text-xs sm:text-base gap-1.5 sm:gap-2 transition-all active:translate-y-1 text-white flex items-center justify-center">
+                    <UserPlus className="h-4 w-4 sm:h-5 sm:w-5" /> কুইক ভর্তি
+                </Button>
+            </Link>
+          ) : (
+            <Button
+              type="button"
+              onClick={() => toast({ variant: 'destructive', title: 'শুধু দেখার অনুমতি', description: 'কুইক ভর্তি করার (ম্যানেজ) পারমিশন আপনার নেই।' })}
+              className="w-full sm:w-auto h-11 sm:h-12 px-2.5 sm:px-6 rounded-2xl bg-green-600/80 border-b-[5px] sm:border-b-[6px] border-green-800 shadow-lg font-black text-xs sm:text-base gap-1.5 sm:gap-2 text-white flex items-center justify-center opacity-80"
+            >
+              <UserPlus className="h-4 w-4 sm:h-5 sm:w-5" /> কুইক ভর্তি
+            </Button>
+          ))}
 
+          {canViewQuickPayment && (
           <Dialog open={isQuickPaymentOpen} onOpenChange={setIsQuickPaymentOpen}>
               <DialogTrigger asChild>
                   <Button className="w-full sm:w-auto h-11 sm:h-12 px-2.5 sm:px-6 rounded-2xl bg-red-600 hover:bg-red-700 border-b-[5px] sm:border-b-[6px] border-red-800 shadow-lg font-black text-xs sm:text-base gap-1.5 sm:gap-2 transition-all active:translate-y-1 text-white flex items-center justify-center">
@@ -1743,7 +1786,14 @@ export default function Home() {
                       </DialogTitle>
                       <DialogDescription className="font-bold">রোল এবং শ্রেণি নির্বাচন করে শিক্ষার্থী খুঁজুন</DialogDescription>
                   </DialogHeader>
-                  <form onSubmit={handleQuickSearch} className="space-y-4 py-4">
+                  <form onSubmit={(e) => {
+                      if (!canManageQuickPayment) {
+                          e.preventDefault();
+                          toast({ variant: 'destructive', title: 'অনুমতি নেই', description: 'কুইক পেমেন্ট ম্যানেজ/আদায় করার পারমিশন নেই।' });
+                          return;
+                      }
+                      handleQuickSearch(e);
+                  }} className="space-y-4 py-4">
                       <div className="space-y-2">
                           <Label className="font-bold">শ্রেণি নির্বাচন</Label>
                           <Select value={quickSearchClass} onValueChange={setQuickSearchClass}>
@@ -1764,11 +1814,15 @@ export default function Home() {
                               className="h-11 border-2 font-black text-lg"
                           />
                       </div>
-                      <Button type="submit" className="w-full h-11 bg-teal-600 hover:bg-teal-700 text-white font-black">সার্চ করুন</Button>
+                      <Button type="submit" disabled={!canManageQuickPayment} className="w-full h-11 bg-teal-600 hover:bg-teal-700 text-white font-black">
+                        {canManageQuickPayment ? 'সার্চ করুন' : 'শুধু দেখার অনুমতি (ম্যানেজ বন্ধ)'}
+                      </Button>
                   </form>
               </DialogContent>
           </Dialog>
+          )}
 
+          {canViewQuickAttendance && (
           <Dialog open={isQuickAttendanceOpen} onOpenChange={(o) => { setIsQuickAttendanceOpen(o); if(!o) setIsConfirmingQuickAttendance(false); }}>
               <DialogTrigger asChild>
                   <Button className="w-full sm:w-auto h-11 sm:h-12 px-2.5 sm:px-6 rounded-2xl bg-green-600 hover:bg-green-700 border-b-[5px] sm:border-b-[6px] border-green-800 shadow-lg font-black text-xs sm:text-base gap-1.5 sm:gap-2 transition-all active:translate-y-1 text-white flex items-center justify-center">
@@ -1785,7 +1839,14 @@ export default function Home() {
                           {isConfirmingQuickAttendance ? "এই শ্রেণির হাজিরা আজ একবার নেওয়া হয়েছে। আপডেট করতে চান?" : "রোল নম্বরগুলো কমা বা স্পেস দিয়ে লিখুন।"}
                       </DialogDescription>
                   </DialogHeader>
-                  <form onSubmit={handleQuickAttendanceSubmit} className="space-y-4 py-4">
+                  <form onSubmit={(e) => {
+                      if (!canManageQuickAttendance) {
+                          e.preventDefault();
+                          toast({ variant: 'destructive', title: 'অনুমতি নেই', description: 'কুইক হাজিরা সেভ/ম্যানেজ করার পারমিশন নেই।' });
+                          return;
+                      }
+                      handleQuickAttendanceSubmit(e);
+                  }} className="space-y-4 py-4">
                       <div className="space-y-2">
                           <Label className="font-bold">শ্রেণি</Label>
                           <Select value={quickAttendanceClass} onValueChange={(v) => { setQuickAttendanceClass(v); setIsConfirmingQuickAttendance(false); }}>
@@ -1810,14 +1871,16 @@ export default function Home() {
                           {isConfirmingQuickAttendance && (
                               <Button type="button" variant="outline" onClick={() => setIsConfirmingQuickAttendance(false)} className="flex-1 font-bold">বাতিল</Button>
                           )}
-                          <Button type="submit" disabled={isSavingQuickAttendance} className={cn("flex-1 h-11 font-black text-white", isConfirmingQuickAttendance ? "bg-rose-600 hover:bg-rose-700" : "bg-emerald-600 hover:bg-emerald-700")}>
-                              {isSavingQuickAttendance ? <Loader2 className="animate-spin" /> : (isConfirmingQuickAttendance ? 'হ্যাঁ, আপডেট করুন' : 'হাজিরা সম্পন্ন করুন')}
+                          <Button type="submit" disabled={isSavingQuickAttendance || !canManageQuickAttendance} className={cn("flex-1 h-11 font-black text-white", isConfirmingQuickAttendance ? "bg-rose-600 hover:bg-rose-700" : "bg-emerald-600 hover:bg-emerald-700")}>
+                              {isSavingQuickAttendance ? <Loader2 className="animate-spin" /> : (!canManageQuickAttendance ? 'শুধু দেখার অনুমতি (ম্যানেজ বন্ধ)' : (isConfirmingQuickAttendance ? 'হ্যাঁ, আপডেট করুন' : 'হাজিরা সম্পন্ন করুন'))}
                           </Button>
                       </div>
                   </form>
               </DialogContent>
           </Dialog>
+          )}
 
+          {canViewQuickUpload && (
           <Dialog open={isQuickUploadOpen} onOpenChange={(o) => { setIsQuickUploadOpen(o); if(!o) setIsConfirmingReplace(false); }}>
               <DialogTrigger asChild>
                   <Button className="w-full sm:w-auto h-11 sm:h-12 px-2.5 sm:px-6 rounded-2xl bg-orange-600 hover:bg-orange-700 border-b-[5px] sm:border-b-[6px] border-orange-800 shadow-lg font-black text-xs sm:text-base gap-1.5 sm:gap-2 transition-all active:translate-y-1 text-white flex items-center justify-center">
@@ -1834,7 +1897,14 @@ export default function Home() {
                           {isConfirmingReplace ? "এই নামে একটি ফাইল অলরেডি আছে। রিপ্লেস করতে এন্টার চাপুন।" : "লাইব্রেরিতে সরাসরি PDF বা Word ফাইল আপলোড করুন"}
                       </DialogDescription>
                   </DialogHeader>
-                  <form onSubmit={(e) => handleQuickPdfUpload(e)} className="space-y-4 py-4">
+                  <form onSubmit={(e) => {
+                      if (!canManageQuickUpload) {
+                          e.preventDefault();
+                          toast({ variant: 'destructive', title: 'অনুমতি নেই', description: 'ফাইল আপলোড/ম্যানেজ করার পারমিশন নেই।' });
+                          return;
+                      }
+                      handleQuickPdfUpload(e);
+                  }} className="space-y-4 py-4">
                       <div className="space-y-2">
                           <Label className="font-bold">ক্যাটাগরি</Label>
                           <Select value={quickUploadMeta.category} onValueChange={(v) => setQuickUploadMeta({...quickUploadMeta, category: v})}>
@@ -1897,7 +1967,7 @@ export default function Home() {
                       <div className="space-y-2">
                           <Label className="font-bold">ফাইল নির্বাচন করুন (PDF/Word)</Label>
                           <div 
-                            onClick={() => !isQuickUploading && quickUploadInputRef.current?.click()}
+                            onClick={() => canManageQuickUpload && !isQuickUploading && quickUploadInputRef.current?.click()}
                             className="h-24 border-2 border-dashed border-orange-300 rounded-xl bg-orange-50/30 flex flex-col items-center justify-center cursor-pointer hover:bg-orange-50 transition-all"
                           >
                             {quickUploadFile ? (
@@ -1917,14 +1987,16 @@ export default function Home() {
                             <p className="text-[10px] text-right font-black text-orange-600">{toBengaliNumber(uploadProgress)}%</p>
                         </div>
                       )}
-                      <Button type="submit" disabled={isQuickUploading || !quickUploadFile} className={cn("w-full h-12 text-white font-black text-lg shadow-lg", isConfirmingReplace ? "bg-rose-600 hover:bg-rose-700" : "bg-orange-600 hover:bg-orange-700")}>
+                      <Button type="submit" disabled={isQuickUploading || !quickUploadFile || !canManageQuickUpload} className={cn("w-full h-12 text-white font-black text-lg shadow-lg", isConfirmingReplace ? "bg-rose-600 hover:bg-rose-700" : "bg-orange-600 hover:bg-orange-700")}>
                         {isQuickUploading ? <Loader2 className="animate-spin mr-2 h-4 w-4" /> : <Save className="mr-2" />} 
-                        {isConfirmingReplace ? 'হ্যাঁ, রিপ্লেস করুন' : 'সেভ করুন'}
+                        {!canManageQuickUpload ? 'শুধু দেখার অনুমতি (আপলোড বন্ধ)' : (isConfirmingReplace ? 'হ্যাঁ, রিপ্লেস করুন' : 'সেভ করুন')}
                       </Button>
                   </form>
               </DialogContent>
           </Dialog>
+          )}
 
+          {canViewAiPortal && (
           <Dialog open={isAiPortalOpen} onOpenChange={setIsAiPortalOpen}>
               <DialogTrigger asChild>
                   <Button className="col-span-2 sm:col-span-1 w-full sm:w-auto h-11 sm:h-12 px-2.5 sm:px-6 rounded-2xl bg-indigo-600 hover:bg-indigo-700 border-b-[5px] sm:border-b-[6px] border-indigo-800 shadow-lg font-black text-xs sm:text-base gap-1.5 sm:gap-2 transition-all active:translate-y-1 text-white flex items-center justify-center">
@@ -2205,15 +2277,15 @@ export default function Home() {
                                        </div>
                                    )}
                                   <div className="mt-4 flex justify-end">
-                                       <Button onClick={applyAiData} disabled={isSavingQuickAttendance} className="bg-emerald-600 hover:bg-emerald-700 font-black px-8 h-12 shadow-lg gap-2 text-base">
+                                       <Button onClick={applyAiData} disabled={isSavingQuickAttendance || !canManageAiPortal} className="bg-emerald-600 hover:bg-emerald-700 font-black px-8 h-12 shadow-lg gap-2 text-base">
                                            {isSavingQuickAttendance ? <Loader2 className="animate-spin h-5 w-5" /> : <ArrowRight className="h-5 w-5" />}
-                                           {selectedAiClass === 'all'
+                                           {!canManageAiPortal ? 'শুধু দেখার অনুমতি (প্রয়োগ বন্ধ)' : (selectedAiClass === 'all'
                                                ? (applyToAllDates && Array.isArray(aiResult.dates) && aiResult.dates.length > 1
                                                    ? `সকল (${toBengaliNumber(Object.keys(aiResult.matchedByClass || {}).length)})টি শ্রেণির (${toBengaliNumber(aiResult.dates.length)})টি তারিখের তথ্য প্রয়োগ করুন`
                                                    : `সকল (${toBengaliNumber(Object.keys(aiResult.matchedByClass || {}).length)})টি শ্রেণির ${toBengaliNumber(aiResult.matchedList?.length || 0)} জন শিক্ষার্থীর তথ্য প্রয়োগ করুন`)
                                                : (applyToAllDates && Array.isArray(aiResult.dates) && aiResult.dates.length > 1 
                                                    ? `সকল (${toBengaliNumber(aiResult.dates.length)})টি তারিখে প্রয়োগ করুন`
-                                                   : `${toBengaliNumber(selectedAiDate)} তারিখের তথ্য সিস্টেমে প্রয়োগ করুন`)}
+                                                   : `${toBengaliNumber(selectedAiDate)} তারিখের তথ্য সিস্টেমে প্রয়োগ করুন`))}
                                        </Button>
                                   </div>
                               </CardContent>
@@ -2223,10 +2295,10 @@ export default function Home() {
                       {!aiResult && !aiProcessing && (
                           <Button 
                             onClick={handleAiAction} 
-                            disabled={!aiImage && !aiRawText.trim()}
+                            disabled={(!aiImage && !aiRawText.trim()) || !canManageAiPortal}
                             className="w-full h-14 text-xl font-black bg-indigo-600 hover:bg-indigo-700 shadow-xl gap-2"
                           >
-                            <BrainCircuit className="h-6 w-6" /> তথ্য শনাক্ত করুন
+                            <BrainCircuit className="h-6 w-6" /> {canManageAiPortal ? 'তথ্য শনাক্ত করুন' : 'শুধু দেখার অনুমতি (ম্যানেজ বন্ধ)'}
                           </Button>
                       )}
                   </div>
@@ -2235,8 +2307,11 @@ export default function Home() {
                   </DialogFooter>
               </DialogContent>
           </Dialog>
+          )}
       </div>
+      )}
 
+      {canViewStatsCards && (
       <div className="grid gap-4 md:grid-cols-2 md:gap-4 lg:grid-cols-5">
         <GalleryCard />
         
@@ -2308,13 +2383,17 @@ export default function Home() {
           </CardContent>
         </Card>
       </div>
+      )}
 
+      {canViewAnalyticsCharts && (
       <DashboardAnalyticsCharts 
         students={studentsForYear} 
         academicYear={selectedYear} 
       />
+      )}
 
       {/* সর্বশেষ কার্যক্রম */}
+      {canViewRecentActivity && (
       <section className="mb-2">
         <div className="flex items-center justify-between mb-3 border-b-2 border-black pb-2">
           <div className="flex items-center gap-2">
@@ -2385,135 +2464,175 @@ export default function Home() {
           </div>
         )}
       </section>
+      )}
 
+      {canViewModuleLinks && (
       <section className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 lg:grid-cols-9 gap-1.5 md:gap-2">
+        {hasAnyPermission(['view:question-bank', 'manage:questions', 'view:questions-module']) && (
         <Link href="/question-bank" className="block w-full">
           <div className="bg-[#dc2626] hover:bg-[#b91c1c] border-b-[6px] border-[#7f1d1d] text-white h-10 md:h-11 px-1 sm:px-1.5 md:px-2 rounded-xl shadow-md hover:shadow-lg transition-all duration-200 flex items-center justify-center gap-1 sm:gap-1.5 group active:translate-y-1 w-full">
             <BrainCircuit className="w-3.5 h-3.5 md:w-4 md:h-4 text-white shrink-0 group-hover:scale-110 transition-transform drop-shadow-md" />
             <span className="font-black text-[9.5px] sm:text-[10px] md:text-[10.5px] xl:text-[11px] leading-normal text-center whitespace-nowrap drop-shadow-sm">প্রশ্ন ব্যাংক</span>
           </div>
         </Link>
+        )}
 
+        {hasAnyPermission(['view:notices', 'manage:notices']) && (
         <Link href="/notices-management" className="block w-full">
           <div className="bg-[#2563eb] hover:bg-[#1d4ed8] border-b-[6px] border-[#1e3a8a] text-white h-10 md:h-11 px-1 sm:px-1.5 md:px-2 rounded-xl shadow-md hover:shadow-lg transition-all duration-200 flex items-center justify-center gap-1 sm:gap-1.5 group active:translate-y-1 w-full">
             <Bell className="w-3.5 h-3.5 md:w-4 md:h-4 text-white shrink-0 group-hover:scale-110 transition-transform drop-shadow-md" />
             <span className="font-black text-[9.5px] sm:text-[10px] md:text-[10.5px] xl:text-[11px] leading-normal text-center whitespace-nowrap drop-shadow-sm">নোটিশ বোর্ড</span>
           </div>
         </Link>
+        )}
 
+        {hasAnyPermission(['view:lecture-sheets', 'create:lecture-sheets', 'manage:lecture-sheets']) && (
         <Link href="/create-lecture-sheet" className="block w-full">
           <div className="bg-[#059669] hover:bg-[#046c4e] border-b-[6px] border-[#03543f] text-white h-10 md:h-11 px-1 sm:px-1.5 md:px-2 rounded-xl shadow-md hover:shadow-lg transition-all duration-200 flex items-center justify-center gap-1 sm:gap-1.5 group active:translate-y-1 w-full">
             <BookOpen className="w-3.5 h-3.5 md:w-4 md:h-4 text-white shrink-0 group-hover:scale-110 transition-transform drop-shadow-md" />
             <span className="font-black text-[9.5px] sm:text-[10px] md:text-[10.5px] xl:text-[11px] leading-normal text-center whitespace-nowrap drop-shadow-sm">লেকচার শিট</span>
           </div>
         </Link>
+        )}
 
+        {hasAnyPermission(['view:diary', 'manage:diary']) && (
         <Link href="/diary" className="block w-full">
           <div className="bg-[#4f46e5] hover:bg-[#4338ca] border-b-[6px] border-[#312e81] text-white h-10 md:h-11 px-1 sm:px-1.5 md:px-2 rounded-xl shadow-md hover:shadow-lg transition-all duration-200 flex items-center justify-center gap-1 sm:gap-1.5 group active:translate-y-1 w-full">
             <NotebookPen className="w-3.5 h-3.5 md:w-4 md:h-4 text-white shrink-0 group-hover:scale-110 transition-transform drop-shadow-md" />
             <span className="font-black text-[9.5px] sm:text-[10px] md:text-[10.5px] xl:text-[11px] leading-normal text-center whitespace-nowrap drop-shadow-sm">টিচার্স ডায়েরি</span>
           </div>
         </Link>
+        )}
 
+        {hasAnyPermission(['view:student-profile', 'view:students']) && (
         <Link href="/student-profile" className="block w-full">
           <div className="bg-[#1e293b] hover:bg-[#0f172a] border-b-[6px] border-black text-white h-10 md:h-11 px-1 sm:px-1.5 md:px-2 rounded-xl shadow-md hover:shadow-lg transition-all duration-200 flex items-center justify-center gap-1 sm:gap-1.5 group active:translate-y-1 w-full">
             <Search className="w-3.5 h-3.5 md:w-4 md:h-4 text-white shrink-0 group-hover:scale-110 transition-transform drop-shadow-md" />
             <span className="font-black text-[9.5px] sm:text-[10px] md:text-[10.5px] xl:text-[11px] leading-normal text-center whitespace-nowrap drop-shadow-sm">শিক্ষার্থী প্রোফাইল</span>
           </div>
         </Link>
+        )}
 
+        {hasAnyPermission(['view:add-student', 'manage:students']) && (
         <Link href="/add-student" className="block w-full">
           <div className="bg-[#0d9488] hover:bg-[#0f766e] border-b-[6px] border-[#115e59] text-white h-10 md:h-11 px-1 sm:px-1.5 md:px-2 rounded-xl shadow-md hover:shadow-lg transition-all duration-200 flex items-center justify-center gap-1 sm:gap-1.5 group active:translate-y-1 w-full">
             <UserPlus className="w-3.5 h-3.5 md:w-4 md:h-4 text-white shrink-0 group-hover:scale-110 transition-transform drop-shadow-md" />
             <span className="font-black text-[9.5px] sm:text-[10px] md:text-[10.5px] xl:text-[11px] leading-normal text-center whitespace-nowrap drop-shadow-sm">নতুন শিক্ষার্থী ভর্তি</span>
           </div>
         </Link>
+        )}
 
+        {hasAnyPermission(['view:students', 'manage:students']) && (
         <Link href="/student-list" className="block w-full">
           <div className="bg-[#16a34a] hover:bg-[#15803d] border-b-[6px] border-[#14532d] text-white h-10 md:h-11 px-1 sm:px-1.5 md:px-2 rounded-xl shadow-md hover:shadow-lg transition-all duration-200 flex items-center justify-center gap-1 sm:gap-1.5 group active:translate-y-1 w-full">
             <Users className="w-3.5 h-3.5 md:w-4 md:h-4 text-white shrink-0 group-hover:scale-110 transition-transform drop-shadow-md" />
             <span className="font-black text-[9.5px] sm:text-[10px] md:text-[10.5px] xl:text-[11px] leading-normal text-center whitespace-nowrap drop-shadow-sm">শিক্ষার্থী তালিকা</span>
           </div>
         </Link>
+        )}
 
+        {hasAnyPermission(['view:attendance-module', 'view:attendance', 'manage:attendance', 'manage:digital-attendance']) && (
         <Link href="/attendance" className="block w-full">
           <div className="bg-[#0284c7] hover:bg-[#0369a1] border-b-[6px] border-[#075985] text-white h-10 md:h-11 px-1 sm:px-1.5 md:px-2 rounded-xl shadow-md hover:shadow-lg transition-all duration-200 flex items-center justify-center gap-1 sm:gap-1.5 group active:translate-y-1 w-full">
             <CalendarCheck className="w-3.5 h-3.5 md:w-4 md:h-4 text-white shrink-0 group-hover:scale-110 transition-transform drop-shadow-md" />
             <span className="font-black text-[9.5px] sm:text-[10px] md:text-[10.5px] xl:text-[11px] leading-normal text-center whitespace-nowrap drop-shadow-sm">হাজিরা শাখা</span>
           </div>
         </Link>
+        )}
 
+        {hasAnyPermission(['view:results-module', 'view:result-marks-entry', 'input:results', 'manage:results', 'view:merit-list']) && (
         <Link href="/results" className="block w-full">
           <div className="bg-[#7c3aed] hover:bg-[#6d28d9] border-b-[6px] border-[#4c1d95] text-white h-10 md:h-11 px-1 sm:px-1.5 md:px-2 rounded-xl shadow-md hover:shadow-lg transition-all duration-200 flex items-center justify-center gap-1 sm:gap-1.5 group active:translate-y-1 w-full">
             <Award className="w-3.5 h-3.5 md:w-4 md:h-4 text-white shrink-0 group-hover:scale-110 transition-transform drop-shadow-md" />
             <span className="font-black text-[9.5px] sm:text-[10px] md:text-[10.5px] xl:text-[11px] leading-normal text-center whitespace-nowrap drop-shadow-sm">ফলাফল শাখা</span>
           </div>
         </Link>
+        )}
 
+        {hasAnyPermission(['view:accounts', 'view:accounts-dashboard', 'collect:fees', 'manage:fee-setup']) && (
         <Link href="/accounts" className="block w-full">
           <div className="bg-[#057a55] hover:bg-[#046c4e] border-b-[6px] border-[#03543f] text-white h-10 md:h-11 px-1 sm:px-1.5 md:px-2 rounded-xl shadow-md hover:shadow-lg transition-all duration-200 flex items-center justify-center gap-1 sm:gap-1.5 group active:translate-y-1 w-full">
             <Banknote className="w-3.5 h-3.5 md:w-4 md:h-4 text-white shrink-0 group-hover:scale-110 transition-transform drop-shadow-md" />
             <span className="font-black text-[9.5px] sm:text-[10px] md:text-[10.5px] xl:text-[11px] leading-normal text-center whitespace-nowrap drop-shadow-sm">হিসাব শাখা</span>
           </div>
         </Link>
+        )}
 
+        {hasAnyPermission(['view:messaging', 'send:messaging', 'manage:messaging']) && (
         <Link href="/messaging" className="block w-full">
           <div className="bg-[#3b82f6] hover:bg-[#2563eb] border-b-[6px] border-[#1e3a8a] text-white h-10 md:h-11 px-1 sm:px-1.5 md:px-2 rounded-xl shadow-md hover:shadow-lg transition-all duration-200 flex items-center justify-center gap-1 sm:gap-1.5 group active:translate-y-1 w-full">
             <MessageSquare className="w-3.5 h-3.5 md:w-4 md:h-4 text-white shrink-0 group-hover:scale-110 transition-transform drop-shadow-md" />
             <span className="font-black text-[9.5px] sm:text-[10px] md:text-[10.5px] xl:text-[11px] leading-normal text-center whitespace-nowrap drop-shadow-sm">মেসেজ শাখা</span>
           </div>
         </Link>
+        )}
 
+        {hasAnyPermission(['view:staff-module', 'view:staff', 'manage:staff']) && (
         <Link href="/staff" className="block w-full">
           <div className="bg-[#9333ea] hover:bg-[#7e22ce] border-b-[6px] border-[#581c87] text-white h-10 md:h-11 px-1 sm:px-1.5 md:px-2 rounded-xl shadow-md hover:shadow-lg transition-all duration-200 flex items-center justify-center gap-1 sm:gap-1.5 group active:translate-y-1 w-full">
             <UserCog className="w-3.5 h-3.5 md:w-4 md:h-4 text-white shrink-0 group-hover:scale-110 transition-transform drop-shadow-md" />
             <span className="font-black text-[9.5px] sm:text-[10px] md:text-[10.5px] xl:text-[11px] leading-normal text-center whitespace-nowrap drop-shadow-sm">স্টাফ পোর্টাল</span>
           </div>
         </Link>
+        )}
 
+        {hasAnyPermission(['view:documents', 'manage:documents']) && (
         <Link href="/documents" className="block w-full">
           <div className="bg-[#d97706] hover:bg-[#b45309] border-b-[6px] border-[#78350f] text-white h-10 md:h-11 px-1 sm:px-1.5 md:px-2 rounded-xl shadow-md hover:shadow-lg transition-all duration-200 flex items-center justify-center gap-1 sm:gap-1.5 group active:translate-y-1 w-full">
             <FolderOpen className="w-3.5 h-3.5 md:w-4 md:h-4 text-white shrink-0 group-hover:scale-110 transition-transform drop-shadow-md" />
             <span className="font-black text-[9.5px] sm:text-[10px] md:text-[10.5px] xl:text-[11px] leading-normal text-center whitespace-nowrap drop-shadow-sm">ডকুমেন্ট পোর্টাল</span>
           </div>
         </Link>
+        )}
 
+        {hasAnyPermission(['view:routines', 'manage:routines']) && (
         <Link href="/routines" className="block w-full">
           <div className="bg-[#6366f1] hover:bg-[#4f46e5] border-b-[6px] border-[#312e81] text-white h-10 md:h-11 px-1 sm:px-1.5 md:px-2 rounded-xl shadow-md hover:shadow-lg transition-all duration-200 flex items-center justify-center gap-1 sm:gap-1.5 group active:translate-y-1 w-full">
             <Clock className="w-3.5 h-3.5 md:w-4 md:h-4 text-white shrink-0 group-hover:scale-110 transition-transform drop-shadow-md" />
             <span className="font-black text-[9.5px] sm:text-[10px] md:text-[10.5px] xl:text-[11px] leading-normal text-center whitespace-nowrap drop-shadow-sm">রুটিন শাখা</span>
           </div>
         </Link>
+        )}
 
+        {hasAnyPermission(['view:public-records', 'manage:public-records']) && (
         <Link href="/public-exam-records" className="block w-full">
           <div className="bg-[#0891b2] hover:bg-[#0e7490] border-b-[6px] border-[#155e75] text-white h-10 md:h-11 px-1 sm:px-1.5 md:px-2 rounded-xl shadow-md hover:shadow-lg transition-all duration-200 flex items-center justify-center gap-1 sm:gap-1.5 group active:translate-y-1 w-full">
             <Award className="w-3.5 h-3.5 md:w-4 md:h-4 text-white shrink-0 group-hover:scale-110 transition-transform drop-shadow-md" />
             <span className="font-black text-[9.5px] sm:text-[10px] md:text-[10.5px] xl:text-[11px] leading-normal text-center whitespace-nowrap drop-shadow-sm">রেকর্ড শাখা</span>
           </div>
         </Link>
+        )}
 
+        {hasAnyPermission(['view:upload-marks', 'upload:marks', 'view:results-module']) && (
         <Link href="/results" className="block w-full">
           <div className="bg-[#ea580c] hover:bg-[#c2410c] border-b-[6px] border-[#9a3412] text-white h-10 md:h-11 px-1 sm:px-1.5 md:px-2 rounded-xl shadow-md hover:shadow-lg transition-all duration-200 flex items-center justify-center gap-1 sm:gap-1.5 group active:translate-y-1 w-full">
             <FileUp className="w-3.5 h-3.5 md:w-4 md:h-4 text-white shrink-0 group-hover:scale-110 transition-transform drop-shadow-md" />
             <span className="font-black text-[9.5px] sm:text-[10px] md:text-[10.5px] xl:text-[11px] leading-normal text-center whitespace-nowrap drop-shadow-sm">কুইক আপলোড</span>
           </div>
         </Link>
+        )}
 
+        {hasAnyPermission(['view:my-questions', 'manage:my-questions']) && (
         <Link href="/my-questions" className="block w-full">
           <div className="bg-[#be123c] hover:bg-[#9f1239] border-b-[6px] border-[#701a28] text-white h-10 md:h-11 px-1 sm:px-1.5 md:px-2 rounded-xl shadow-md hover:shadow-lg transition-all duration-200 flex items-center justify-center gap-1 sm:gap-1.5 group active:translate-y-1 w-full">
             <Library className="w-3.5 h-3.5 md:w-4 md:h-4 text-white shrink-0 group-hover:scale-110 transition-transform drop-shadow-md" />
             <span className="font-black text-[9.5px] sm:text-[10px] md:text-[10.5px] xl:text-[11px] leading-normal text-center whitespace-nowrap drop-shadow-sm">আমার লাইব্রেরি</span>
           </div>
         </Link>
+        )}
 
+        {hasAnyPermission(['view:admissions', 'manage:admissions']) && (
         <Link href="/admissions-management" className="block w-full">
           <div className="bg-[#3730a3] hover:bg-[#312e81] border-b-[6px] border-[#1e1b4b] text-white h-10 md:h-11 px-1 sm:px-1.5 md:px-2 rounded-xl shadow-md hover:shadow-lg transition-all duration-200 flex items-center justify-center gap-1 sm:gap-1.5 group active:translate-y-1 w-full">
             <UserCheck className="w-3.5 h-3.5 md:w-4 md:h-4 text-white shrink-0 group-hover:scale-110 transition-transform drop-shadow-md" />
             <span className="font-black text-[9.5px] sm:text-[10px] md:text-[10.5px] xl:text-[11px] leading-normal text-center whitespace-nowrap drop-shadow-sm">ভর্তি আবেদন</span>
           </div>
         </Link>
+        )}
       </section>
+      )}
 
+      {canViewHomeBoardBooks && (
       <section id="board-books">
         <div className="flex items-center justify-between mb-4 border-b-2 border-black pb-2">
           <h3 className="text-lg font-black text-foreground flex items-center gap-2">
@@ -2550,7 +2669,9 @@ export default function Home() {
           })}
         </div>
       </section>
+      )}
 
+      {canViewLiveContent && (
       <section className="space-y-8">
         <div className="flex items-center justify-between border-b-2 border-black pb-2">
           <div className="flex items-center gap-2">
@@ -2738,6 +2859,7 @@ export default function Home() {
           })}
         </div>
       </section>
+      )}
 
       {quickFeeStudent && (
           <StudentFeeDialog 

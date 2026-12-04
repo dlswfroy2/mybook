@@ -55,6 +55,8 @@ import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Progress } from '@/components/ui/progress';
 import { cn } from '@/lib/utils';
 import { Separator } from '@/components/ui/separator';
+import { useAuth } from '@/hooks/useAuth';
+import { PermissionNotice } from '@/components/PermissionNotice';
 
 function toBengaliNumber(n: number | string | undefined | null): string {
   if (n === undefined || n === null || n === '') return '';
@@ -126,6 +128,32 @@ function SettingsContent() {
   const { user, loading: userLoading } = useUser();
   const router = useRouter();
   const searchParams = useSearchParams();
+  const { hasPermission, hasAnyPermission } = useAuth();
+
+  const canViewSettingsModule = hasPermission('view:settings-module');
+  const canManageProfile = hasPermission('manage:settings-profile');
+  const canViewProfile = canManageProfile || hasPermission('view:settings-profile');
+  const canManageSchool = hasPermission('manage:settings-school');
+  const canViewSchool = canManageSchool || hasPermission('view:settings-school');
+  const canManageBooks = hasPermission('manage:settings-books');
+  const canViewBooks = canManageBooks || hasPermission('view:settings-books');
+  const canManageSheets = hasPermission('manage:settings-sheets');
+  const canViewSheets = canManageSheets || hasPermission('view:settings-sheets');
+  const canManageRequests = hasPermission('manage:settings-requests');
+  const canViewRequests = canManageRequests || hasPermission('view:settings-requests');
+  const canManageResultPub = hasPermission('manage:settings-result-pub');
+  const canViewResultPub = canManageResultPub || hasPermission('view:settings-result-pub');
+  const canManageSoftware = hasPermission('manage:settings-software');
+  const canViewSoftware = canManageSoftware || hasPermission('view:settings-software');
+  const canManageHolidays = hasPermission('manage:settings-holidays');
+  const canViewHolidays = canManageHolidays || hasPermission('view:settings-holidays');
+  const canManageUsers = hasPermission('manage:settings');
+  const canViewUsers = canManageUsers || hasPermission('view:settings-users');
+  const canManageBackup = hasPermission('manage:backup-export');
+  const canViewBackup = canManageBackup || hasPermission('view:settings-backup');
+  const canManageGallery = hasPermission('manage:gallery');
+  const canViewGallery = canManageGallery || hasPermission('view:settings-gallery');
+  const canViewSystem = hasPermission('view:settings-system');
   
   const profileInputRef = useRef<HTMLInputElement>(null);
   const logoInputRef = useRef<HTMLInputElement>(null);
@@ -483,34 +511,35 @@ function SettingsContent() {
   };
 
   const sidebarItems = useMemo(() => {
-    const items = [
-      { id: 'profile', label: 'প্রোফাইল', icon: User, color: 'text-indigo-600 bg-indigo-50' },
-    ];
-    
-    if (isAdmin) {
-      items.push({ id: 'school', label: 'প্রতিষ্ঠানের তথ্য', icon: School, color: 'text-emerald-600 bg-emerald-50' });
-    }
-    
-    items.push({ id: 'books', label: 'বই ব্যবস্থাপনা', icon: BookCopy, color: 'text-amber-600 bg-amber-50' });
-    
-    if (isAdmin) {
-      items.push(
-        { id: 'sheets', label: 'ফাইল আপলোড', icon: FileUp, color: 'text-blue-600 bg-blue-50' },
-        { id: 'requests', label: 'অনুমোদন আবেদন', icon: Users, color: 'text-orange-600 bg-orange-50' },
-        { id: 'result-publication', label: 'ফলাফল প্রকাশ নিয়ন্ত্রণ', icon: Trophy, color: 'text-purple-600 bg-purple-50' },
-        { id: 'software', label: 'সফটওয়্যার ব্র্যান্ডিং', icon: Globe, color: 'text-indigo-600 bg-indigo-50' },
-        { id: 'holidays', label: 'ছুটির ক্যালেন্ডার', icon: Calendar, color: 'text-rose-600 bg-rose-50' },
-        { id: 'users', label: 'ইউজার ও পারমিশন', icon: Users, color: 'text-primary bg-primary/10' },
-        { id: 'backup', label: 'ব্যাকআপ ও এক্সপোর্ট', icon: HardDriveDownload, color: 'text-emerald-600 bg-emerald-50' },
-        { id: 'gallery', label: 'গ্যালারি', icon: ImageIcon, color: 'text-blue-600 bg-blue-50' },
-        { id: 'system', label: 'সিস্টেম ওভারভিউ', icon: Monitor, color: 'text-slate-600 bg-slate-50' }
-      );
-    }
+    if (!canViewSettingsModule) return [];
+    const items = [];
+    if (canViewProfile) items.push({ id: 'profile', label: 'প্রোফাইল', icon: User, color: 'text-indigo-600 bg-indigo-50' });
+    if (isAdmin || canViewSchool) items.push({ id: 'school', label: 'প্রতিষ্ঠানের তথ্য', icon: School, color: 'text-emerald-600 bg-emerald-50' });
+    if (canViewBooks) items.push({ id: 'books', label: 'বই ব্যবস্থাপনা', icon: BookCopy, color: 'text-amber-600 bg-amber-50' });
+    if (isAdmin || canViewSheets) items.push({ id: 'sheets', label: 'ফাইল আপলোড', icon: FileUp, color: 'text-blue-600 bg-blue-50' });
+    if (isAdmin || canViewRequests) items.push({ id: 'requests', label: 'অনুমোদন আবেদন', icon: Users, color: 'text-orange-600 bg-orange-50' });
+    if (isAdmin || canViewResultPub) items.push({ id: 'result-publication', label: 'ফলাফল প্রকাশ নিয়ন্ত্রণ', icon: Trophy, color: 'text-purple-600 bg-purple-50' });
+    if (isAdmin || canViewSoftware) items.push({ id: 'software', label: 'সফটওয়্যার ব্র্যান্ডিং', icon: Globe, color: 'text-indigo-600 bg-indigo-50' });
+    if (isAdmin || canViewHolidays) items.push({ id: 'holidays', label: 'ছুটির ক্যালেন্ডার', icon: Calendar, color: 'text-rose-600 bg-rose-50' });
+    if (isAdmin || canViewUsers) items.push({ id: 'users', label: 'ইউজার ও পারমিশন', icon: Users, color: 'text-primary bg-primary/10' });
+    if (isAdmin || canViewBackup) items.push({ id: 'backup', label: 'ব্যাকআপ ও এক্সপোর্ট', icon: HardDriveDownload, color: 'text-emerald-600 bg-emerald-50' });
+    if (isAdmin || canViewGallery) items.push({ id: 'gallery', label: 'গ্যালারি', icon: ImageIcon, color: 'text-blue-600 bg-blue-50' });
+    if (isAdmin || canViewSystem) items.push({ id: 'system', label: 'সিস্টেম ওভারভিউ', icon: Monitor, color: 'text-slate-600 bg-slate-50' });
     return items;
-  }, [isAdmin]);
+  }, [isAdmin, canViewSettingsModule, canViewProfile, canViewSchool, canViewBooks, canViewSheets, canViewRequests, canViewResultPub, canViewSoftware, canViewHolidays, canViewUsers, canViewBackup, canViewGallery, canViewSystem]);
+
+  useEffect(() => {
+    if (sidebarItems.length > 0 && !sidebarItems.some(i => i.id === activeTab)) {
+      setActiveTab(sidebarItems[0].id);
+    }
+  }, [sidebarItems, activeTab]);
 
   if (userLoading || adminCheckLoading) {
     return <div className="flex flex-col items-center justify-center min-h-[50vh]"><Loader2 className="w-10 h-10 animate-spin text-primary" /></div>;
+  }
+
+  if (!canViewSettingsModule || sidebarItems.length === 0) {
+    return <PermissionNotice title="সেটিংস সেকশন দেখার অনুমতি নেই" description="আপনার অ্যাকাউন্টের জন্য সেটিংসের কোনো অপশন অনুমোদিত নয়।" />;
   }
 
   return (
@@ -581,8 +610,8 @@ function SettingsContent() {
                   </div>
                 </CardContent>
                 <CardFooter className="flex justify-end p-6 border-t-[3px] border-black bg-slate-50">
-                  <Button onClick={handleUpdateProfile} disabled={savingProfile} className="gap-2 font-black h-12 px-10 shadow-lg text-base">
-                    {savingProfile ? <Loader2 className="w-5 h-5 animate-spin" /> : <Save className="w-5 h-5" />} প্রোফাইল সেভ করুন
+                  <Button onClick={handleUpdateProfile} disabled={savingProfile || (!isAdmin && !canManageProfile)} className="gap-2 font-black h-12 px-10 shadow-lg text-base">
+                    {savingProfile ? <Loader2 className="w-5 h-5 animate-spin" /> : <Save className="w-5 h-5" />} {isAdmin || canManageProfile ? 'প্রোফাইল সেভ করুন' : 'শুধু দেখার অনুমতি'}
                   </Button>
                 </CardFooter>
               </Card>
@@ -597,7 +626,7 @@ function SettingsContent() {
             </TabsContent>
 
             <TabsContent value="books" className="mt-0 space-y-6">
-              {isAdmin && (
+              {(isAdmin || canManageBooks) && (
                 <Card className="border-[4px] border-black rounded-[32px] overflow-hidden shadow-[12px_12px_0px_rgba(0,0,0,0.1)] bg-white">
                   <CardHeader className="bg-amber-50 p-6 border-b-[3px] border-black">
                     <CardTitle className="text-xl font-black flex items-center gap-2 text-amber-900"><LinkIcon className="w-6 h-6" /> নতুন বই যোগ করুন</CardTitle>
@@ -682,7 +711,7 @@ function SettingsContent() {
               </div>
             </TabsContent>
 
-            {isAdmin && (
+            {(isAdmin || hasAnyPermission(['view:settings-school', 'manage:settings-school', 'view:settings-sheets', 'manage:settings-sheets', 'view:settings-requests', 'manage:settings-requests', 'view:settings-result-pub', 'manage:settings-result-pub', 'view:settings-software', 'manage:settings-software', 'view:settings-holidays', 'manage:settings-holidays', 'view:settings-users', 'manage:settings', 'view:settings-backup', 'manage:backup-export', 'view:settings-gallery', 'manage:gallery', 'view:settings-system'])) && (
               <>
                 <TabsContent value="sheets" className="mt-0 space-y-6">
                   <div className="bg-white border-[4px] border-black rounded-[32px] overflow-hidden shadow-[12px_12px_0px_rgba(0,0,0,0.1)]">
@@ -740,9 +769,9 @@ function SettingsContent() {
                       </div>
                       
                       <div className="mt-10 flex justify-end">
-                        <Button onClick={handleUploadSheet} disabled={sheetUploading || (sheetUploadType === 'file' && !sheetFile) || (sheetUploadType === 'link' && !sheetManualUrl)} className="h-16 px-16 text-xl font-black bg-indigo-600 hover:bg-indigo-700 text-white shadow-2xl shadow-indigo-200">
+                        <Button onClick={handleUploadSheet} disabled={sheetUploading || (!isAdmin && !canManageSheets) || (sheetUploadType === 'file' && !sheetFile) || (sheetUploadType === 'link' && !sheetManualUrl)} className="h-16 px-16 text-xl font-black bg-indigo-600 hover:bg-indigo-700 text-white shadow-2xl shadow-indigo-200">
                           {sheetUploading ? <Loader2 className="w-6 h-6 animate-spin mr-2" /> : <Save className="w-6 h-6 mr-2" />} 
-                          {sheetUploadType === 'file' ? 'ফাইল সেভ করুন' : 'লিঙ্ক সেভ করুন'}
+                          {!isAdmin && !canManageSheets ? 'শুধু দেখার অনুমতি' : (sheetUploadType === 'file' ? 'ফাইল সেভ করুন' : 'লিঙ্ক সেভ করুন')}
                         </Button>
                       </div>
                     </div>
@@ -770,9 +799,11 @@ function SettingsContent() {
                                   <p className="text-xs font-bold text-muted-foreground">{userReq.email}</p>
                                 </div>
                               </div>
+                              {(isAdmin || canManageRequests) && (
                               <Button onClick={() => handleConfirmUser(userReq.id)} size="lg" className="bg-emerald-600 hover:bg-emerald-700 h-11 px-8 gap-2 font-black shadow-lg shadow-emerald-100">
                                 <ShieldCheck className="w-5 h-5" /> কনফার্ম করুন
                               </Button>
+                              )}
                             </div>
                           ))}
                         </div>
@@ -822,8 +853,8 @@ function SettingsContent() {
                       </div>
                     </CardContent>
                     <CardFooter className="flex justify-end p-6 border-t-[3px] border-black bg-slate-50">
-                      <Button onClick={handleUpdateSoftware} disabled={savingSoftware} className="gap-2 font-black h-14 px-12 text-lg shadow-xl">
-                        {savingSoftware ? <Loader2 className="w-5 h-5 animate-spin" /> : <Save className="w-5 h-5" />} ব্র্যান্ডিং সেভ করুন
+                      <Button onClick={handleUpdateSoftware} disabled={savingSoftware || (!isAdmin && !canManageSoftware)} className="gap-2 font-black h-14 px-12 text-lg shadow-xl">
+                        {savingSoftware ? <Loader2 className="w-5 h-5 animate-spin" /> : <Save className="w-5 h-5" />} {isAdmin || canManageSoftware ? 'ব্র্যান্ডিং সেভ করুন' : 'শুধু দেখার অনুমতি'}
                       </Button>
                     </CardFooter>
                   </Card>

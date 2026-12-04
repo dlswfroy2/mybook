@@ -36,6 +36,8 @@ import {
 } from "@/components/ui/dialog";
 import { toast } from '@/hooks/use-toast';
 import { cn } from '@/lib/utils';
+import { useAuth } from '@/hooks/useAuth';
+import { PermissionNotice } from '@/components/PermissionNotice';
 
 function toBengaliNumber(n: number | string | undefined | null): string {
   if (n === undefined || n === null || n === '') return '০';
@@ -53,6 +55,9 @@ interface ParsedMcqQuestion {
 
 function OnlineExamContent() {
   const db = useFirestore();
+  const { hasPermission } = useAuth();
+  const canManageOnlineExams = hasPermission('manage:online-exams');
+  const canViewOnlineExams = canManageOnlineExams || hasPermission('view:online-exams');
   const router = useRouter();
   const searchParams = useSearchParams();
   const examId = searchParams.get('id');
@@ -335,6 +340,10 @@ function OnlineExamContent() {
       rawType: 'mcq'
     }
   ];
+
+  if (!canViewOnlineExams) {
+    return <PermissionNotice title="অনলাইন পরীক্ষা দেখার অনুমতি নেই" />;
+  }
 
   return (
     <div className="max-w-4xl mx-auto px-4 py-8 font-kalpurush space-y-6">

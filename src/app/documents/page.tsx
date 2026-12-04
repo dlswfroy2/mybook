@@ -102,7 +102,7 @@ export default function DocumentsPage() {
 
   const permittedTools = useMemo(() => {
     if (!user) return [];
-    return DOCUMENT_TOOLS.filter(t => user.role === 'admin' || hasPermission(t.permission));
+    return DOCUMENT_TOOLS.filter(t => user.role === 'admin' || hasPermission(t.permission) || (t.permission === 'manage:documents' && hasPermission('view:documents')));
   }, [user, hasPermission]);
 
   const selectedTool = useMemo(() => 

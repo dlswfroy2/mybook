@@ -57,8 +57,8 @@ export default function MessagingPage() {
     const classNamesMap: { [key: string]: string } = { '6': '৬ষ্ঠ', '7': '৭ম', '8': '৮ম', '9': '৯ম', '10': '১০ম' };
 
     const canSendMessages = hasPermission('send:messaging');
-    // Only admins can delete message history
-    const canManageMessages = user?.role === 'admin';
+    const canManageMessages = hasPermission('manage:messaging') || user?.role === 'admin';
+    const canViewMessages = canSendMessages || canManageMessages || hasPermission('view:messaging');
 
     const fetchLogs = useCallback(async () => {
         if (!db || !user) return;
@@ -159,6 +159,16 @@ export default function MessagingPage() {
     }, [messageLogs, logSearchQuery]);
 
     if (!isClient) return null;
+
+    if (!canViewMessages) {
+      return (
+        <div className="max-w-xl mx-auto py-16 px-4 text-center font-kalpurush">
+          <Card className="p-8 border-2 border-rose-200 bg-rose-50/40">
+            <CardTitle className="text-xl font-black text-rose-900">মেসেজিং শাখা দেখার অনুমতি নেই</CardTitle>
+          </Card>
+        </div>
+      );
+    }
 
     return (
       <div className="flex min-h-screen w-full flex-col bg-[#F6F7F9] font-kalpurush">

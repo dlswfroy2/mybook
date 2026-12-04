@@ -43,13 +43,14 @@ export default function AdmissionsManagementPage() {
     const [filterClass, setFilterClass] = useState<string>('all');
 
     const canManageAdmissions = useMemo(() => hasPermission('manage:admissions'), [hasPermission]);
+    const canViewAdmissions = useMemo(() => canManageAdmissions || hasPermission('view:admissions'), [canManageAdmissions, hasPermission]);
 
     useEffect(() => {
         setIsMounted(true);
     }, []);
 
     const fetchApplications = useCallback(async (showToast = false) => {
-        if (!db || !user || !canManageAdmissions) return;
+        if (!db || !user || !canViewAdmissions) return;
         setIsLoading(true);
         try {
             const data = await getAdmissionApplications(db);
@@ -60,17 +61,17 @@ export default function AdmissionsManagementPage() {
         } finally {
             setIsLoading(false);
         }
-    }, [db, user, canManageAdmissions, toast]);
+    }, [db, user, canViewAdmissions, toast]);
 
     useEffect(() => {
         if (isMounted && !authLoading) {
-            if (user && canManageAdmissions) {
+            if (user && canViewAdmissions) {
                 fetchApplications();
             } else {
                 setIsLoading(false);
             }
         }
-    }, [isMounted, authLoading, user, canManageAdmissions, fetchApplications]);
+    }, [isMounted, authLoading, user, canViewAdmissions, fetchApplications]);
 
     const filteredApps = useMemo(() => {
         if (filterClass === 'all') return applications;
@@ -152,7 +153,7 @@ export default function AdmissionsManagementPage() {
         );
     }
 
-    if (!user || !canManageAdmissions) {
+    if (!user || !canViewAdmissions) {
         return (
             <div className="min-h-screen bg-slate-100 font-kalpurush">
                 
@@ -278,10 +279,12 @@ export default function AdmissionsManagementPage() {
                                                 <TableCell className="text-right">
                                                     <div className="flex justify-end gap-2">
                                                         <Button variant="outline" size="sm" className="h-8 w-8" onClick={() => setSelectedApp(app)}><Eye className="h-4 w-4" /></Button>
-                                                        {app.status === 'pending' && (
+                                                        {canManageAdmissions && app.status === 'pending' && (
                                                             <Button variant="default" size="sm" className="h-8 bg-emerald-600 hover:bg-emerald-700" onClick={() => { setSelectedApp(app); setIsApproveOpen(true); }}><CheckCircle className="h-4 w-4 mr-1" /> ভর্তি</Button>
                                                         )}
-                                                        <Button variant="ghost" size="icon" className="h-8 w-8 text-rose-500" onClick={() => handleDelete(app.id)}><Trash2 className="h-4 w-4" /></Button>
+                                                        {canManageAdmissions && (
+                                                          <Button variant="ghost" size="icon" className="h-8 w-8 text-rose-500" onClick={() => handleDelete(app.id)}><Trash2 className="h-4 w-4" /></Button>
+                                                        )}
                                                     </div>
                                                 </TableCell>
                                             </TableRow>

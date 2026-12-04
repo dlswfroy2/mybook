@@ -47,6 +47,8 @@ import {
   SecondaryExam 
 } from '@/lib/holiday-data';
 import { cn } from '@/lib/utils';
+import { useAuth } from '@/hooks/useAuth';
+import { PermissionNotice } from '@/components/PermissionNotice';
 
 const BANGLA_MONTHS = [
   'জানুয়ারি', 'ফেব্রুয়ারি', 'মার্চ', 'এপ্রিল', 'মে', 'জুন',
@@ -64,6 +66,9 @@ const toBengaliNumber = (n: number | string | undefined | null): string => {
 export default function AcademicCalendarPage() {
   const db = useFirestore();
   const { user } = useUser();
+  const { hasPermission } = useAuth();
+  const canManageCalendar = hasPermission('manage:calendar');
+  const canViewCalendar = canManageCalendar || hasPermission('view:calendar');
   const { schoolInfo } = useSchoolInfo();
   const { selectedYear, setSelectedYear, availableYears } = useAcademicYear();
 
@@ -399,6 +404,10 @@ export default function AcademicCalendarPage() {
     return days;
   };
 
+  if (!canViewCalendar) {
+    return <PermissionNotice title="বার্ষিক ক্যালেন্ডার দেখার অনুমতি নেই" />;
+  }
+
   return (
     <div className="space-y-4 sm:space-y-6 pb-12 font-kalpurush overflow-hidden max-w-full">
       {/* Top Banner & Title */}
@@ -445,6 +454,7 @@ export default function AcademicCalendarPage() {
             </div>
 
             {/* Auto Secondary School Gazette Sync */}
+            {canManageCalendar && (
             <Button
               onClick={handleSyncGovernmentGazette}
               disabled={syncing}
@@ -456,6 +466,7 @@ export default function AcademicCalendarPage() {
               <RefreshCw className={cn("w-3 h-3", syncing && "animate-spin")} />
               মাউশি গেজেট সিঙ্ক
             </Button>
+            )}
 
             {/* Print Button */}
             <Button
@@ -469,6 +480,7 @@ export default function AcademicCalendarPage() {
             </Button>
 
             {/* Add Event Dialog */}
+            {canManageCalendar && (
             <Dialog open={isAddOpen} onOpenChange={setIsAddOpen}>
               <DialogTrigger asChild>
                 <Button size="sm" className="bg-yellow-400 hover:bg-yellow-500 text-slate-900 font-black text-[11px] gap-1 shadow-sm h-7 px-2.5">
@@ -526,6 +538,7 @@ export default function AcademicCalendarPage() {
                 </DialogFooter>
               </DialogContent>
             </Dialog>
+            )}
           </div>
         </div>
       </div>

@@ -1693,8 +1693,9 @@ function toBengaliNumber(str: string | number | undefined | null) { if (!str && 
 
 // --- Main Page Component ---
 
+import { PermissionNotice } from '@/components/PermissionNotice';
 export default function AccountsPage() {
-  const [isClient, setIsClient] = useState(false); const db = useFirestore(); const { user, hasPermission } = useAuth(); const { selectedYear } = useAcademicYear(); const { schoolInfo } = useSchoolInfo(); const [transactions, setTransactions] = useState<Transaction[]>([]); const [allStudents, setAllStudents] = useState<Student[]>([]); const [isLoading, setIsLoading] = useState(true); const [isLoadingStudents, setIsLoadingStudents] = useState(true); const [activeSection, setActiveSection] = useState("dashboard"); const [pendingEntryType, setPendingEntryType] = useState<TransactionType>('income');
+  const [isClient, setIsClient] = useState(false); const db = useFirestore(); const { user, hasPermission, hasAnyPermission } = useAuth(); const { selectedYear } = useAcademicYear(); const { schoolInfo } = useSchoolInfo(); const [transactions, setTransactions] = useState<Transaction[]>([]); const [allStudents, setAllStudents] = useState<Student[]>([]); const [isLoading, setIsLoading] = useState(true); const [isLoadingStudents, setIsLoadingStudents] = useState(true); const [activeSection, setActiveSection] = useState("dashboard"); const [pendingEntryType, setPendingEntryType] = useState<TransactionType>('income');
   
   const [activePrintReport, setActivePrintReport] = useState<AccountsPrintType>(null);
   const [potentialPrintParams, setPotentialPrintParams] = useState<{ cls: string } | null>(null);
@@ -1765,32 +1766,46 @@ export default function AccountsPage() {
   }, [db, user?.uid, selectedYear, fetchStudents, fetchPrepCollections]);
   
   const sidebarItems = useMemo(() => { 
+      if (!hasPermission('view:accounts')) return [];
       // If Preparation Batch branch is selected
       if (accountBranch === 'prep_batch') {
-        return [
-          { id: 'prep-dashboard', label: 'প্রস্তুতি ড্যাশবোর্ড', icon: LayoutDashboard, color: 'text-purple-600 bg-purple-50' },
-          { id: 'prep-fee-setup', label: 'প্রস্তুতি ফি সেটআপ', icon: Settings2, color: 'text-indigo-600 bg-indigo-50' },
-          { id: 'prep-collection', label: 'ফি আদায়', icon: Banknote, color: 'text-emerald-600 bg-emerald-50' },
-          { id: 'prep-defaulters', label: 'প্রস্তুতি বকেয়া তালিকা', icon: AlertCircle, color: 'text-rose-600 bg-rose-50' },
-          { id: 'prep-report', label: 'প্রস্তুতি আদায় রিপোর্ট', icon: ListChecks, color: 'text-violet-600 bg-violet-50' },
-          { id: 'phone-book', label: 'ফোন বুক', icon: Smartphone, color: 'text-sky-600 bg-sky-50' },
-        ];
+        const prepItems: any[] = [];
+        if (hasAnyPermission(['view:prep-batch-accounts', 'manage:prep-batch-accounts'])) {
+          prepItems.push(
+            { id: 'prep-dashboard', label: 'প্রস্তুতি ড্যাশবোর্ড', icon: LayoutDashboard, color: 'text-purple-600 bg-purple-50' },
+            { id: 'prep-fee-setup', label: 'প্রস্তুতি ফি সেটআপ', icon: Settings2, color: 'text-indigo-600 bg-indigo-50' },
+            { id: 'prep-collection', label: 'ফি আদায়', icon: Banknote, color: 'text-emerald-600 bg-emerald-50' },
+            { id: 'prep-defaulters', label: 'প্রস্তুতি বকেয়া তালিকা', icon: AlertCircle, color: 'text-rose-600 bg-rose-50' },
+            { id: 'prep-report', label: 'প্রস্তুতি আদায় রিপোর্ট', icon: ListChecks, color: 'text-violet-600 bg-violet-50' }
+          );
+        }
+        if (hasPermission('view:accounts-phonebook')) {
+          prepItems.push({ id: 'phone-book', label: 'ফোন বুক', icon: Smartphone, color: 'text-sky-600 bg-sky-50' });
+        }
+        return prepItems;
       }
 
       // Academic branch
-      const items = [{ id: 'dashboard', label: 'ড্যাশবোর্ড', icon: LayoutDashboard, color: 'text-indigo-600 bg-indigo-50' }]; 
-      if (hasPermission('manage:fee-setup')) items.push({ id: 'fee-setup', label: 'ফি সেটআপ', icon: Settings2, color: 'text-blue-600 bg-blue-50' }); 
-      if (hasPermission('collect:fees')) { items.push({ id: 'fee-collection', label: 'বেতন আদায়', icon: Banknote, color: 'text-emerald-600 bg-emerald-50' }); items.push({ id: 'defaulters', label: 'বকেয়া তালিকা', icon: AlertCircle, color: 'text-rose-600 bg-rose-50' }); } 
+      const items: any[] = [];
+      if (hasPermission('view:accounts-dashboard')) items.push({ id: 'dashboard', label: 'ড্যাশবোর্ড', icon: LayoutDashboard, color: 'text-indigo-600 bg-indigo-50' }); 
+      if (hasAnyPermission(['view:fee-setup', 'manage:fee-setup'])) items.push({ id: 'fee-setup', label: 'ফি সেটআপ', icon: Settings2, color: 'text-blue-600 bg-blue-50' }); 
+      if (hasAnyPermission(['view:collect-fees', 'collect:fees'])) { items.push({ id: 'fee-collection', label: 'বেতন আদায়', icon: Banknote, color: 'text-emerald-600 bg-emerald-50' }); items.push({ id: 'defaulters', label: 'বকেয়া তালিকা', icon: AlertCircle, color: 'text-rose-600 bg-rose-50' }); } 
       if (hasPermission('view:collection-report')) { items.push({ id: 'collection-report', label: 'আদায় রিপোর্ট', icon: ListChecks, color: 'text-violet-600 bg-violet-50' }); items.push({ id: 'income-comparison', label: 'সম্ভাব্য পাওনা বনাম আদায়', icon: BarChart3, color: 'text-amber-600 bg-amber-50' }); items.push({ id: 'classwise-annual-report', label: 'শ্রেণিভিত্তিক বার্ষিক আদায়', icon: TableIcon, color: 'text-emerald-600 bg-emerald-50' }); } 
       if (hasPermission('view:expense-report')) items.push({ id: 'expense-report', label: 'ব্যয় রিপোর্ট', icon: Receipt, color: 'text-rose-600 bg-rose-50' }); 
       if (hasPermission('view:cashbook-ledger')) { items.push({ id: 'cashbook', label: 'ক্যাশবুক', icon: BookOpen, color: 'text-blue-600 bg-blue-50' }); items.push({ id: 'ledger', label: 'খতিয়ান (লেজার)', icon: LayoutGrid, color: 'text-amber-600 bg-amber-50' }); } 
       if (hasPermission('view:accounts-monthly-report')) items.push({ id: 'monthly-report', label: 'মাসিক রিপোর্ট', icon: FileBarChart, color: 'text-emerald-600 bg-emerald-50' }); 
-      if (hasPermission('manage:transactions')) items.push({ id: 'new-transaction', label: 'আয়/ব্যয় এন্ট্রি', icon: PlusCircle, color: 'text-primary bg-primary/10' }); 
+      if (hasAnyPermission(['view:transactions', 'manage:transactions'])) items.push({ id: 'new-transaction', label: 'আয়/ব্যয় এন্ট্রি', icon: PlusCircle, color: 'text-primary bg-primary/10' }); 
       
       // Phone book
-      items.push({ id: 'phone-book', label: 'ফোন বুক', icon: Smartphone, color: 'text-sky-600 bg-sky-50' });
+      if (hasPermission('view:accounts-phonebook')) items.push({ id: 'phone-book', label: 'ফোন বুক', icon: Smartphone, color: 'text-sky-600 bg-sky-50' });
       return items; 
-  }, [accountBranch, hasPermission]);
+  }, [accountBranch, hasPermission, hasAnyPermission]);
+
+  useEffect(() => {
+    if (sidebarItems.length > 0 && !sidebarItems.some(i => i.id === activeSection)) {
+      setActiveSection(sidebarItems[0].id);
+    }
+  }, [sidebarItems, activeSection]);
   
   const handlePrintPotentialReport = (cls: string) => {
     setPotentialPrintParams({ cls });
@@ -1829,6 +1844,10 @@ export default function AccountsPage() {
   };
 
   if (!isClient) return null;
+
+  if (!hasPermission('view:accounts')) {
+    return <PermissionNotice title="হিসাব ও ফি শাখা দেখার অনুমতি নেই" />;
+  }
 
   return (
     <div className="flex min-h-screen w-full flex-col bg-[#F6F7F9] font-kalpurush">
