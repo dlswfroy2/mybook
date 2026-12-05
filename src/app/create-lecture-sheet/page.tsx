@@ -4175,29 +4175,33 @@ function CreateLectureSheetContent() {
             </div>
           </aside>
 
-          <div className="flex-1 w-full space-y-6">
+          <div className="flex-1 w-full min-w-0 space-y-6">
             <Tabs value={activeCreationMode} onValueChange={(v: any) => setActiveCreationMode(v)} className="w-full">
-              <TabsList className="grid w-full grid-cols-2 mb-4 bg-secondary/50 p-1 h-12">
-                <TabsTrigger value="text" className="gap-2 font-bold h-10"><Edit3 className="w-4 h-4" /> এডিটর ব্যবহার করুন</TabsTrigger>
-                <TabsTrigger value="pdf" className="gap-2 font-bold h-10"><FileType className="w-4 h-4" /> ফাইল আপলোড (PDF/Word)</TabsTrigger>
+              <TabsList className="grid w-full grid-cols-2 mb-4 bg-secondary/50 p-1 h-auto min-h-[48px]">
+                <TabsTrigger value="text" className="gap-1.5 font-bold min-h-[40px] px-2 text-xs sm:text-sm whitespace-normal text-center leading-tight">
+                  <Edit3 className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" /> <span>এডিটর ব্যবহার করুন</span>
+                </TabsTrigger>
+                <TabsTrigger value="pdf" className="gap-1.5 font-bold min-h-[40px] px-2 text-xs sm:text-sm whitespace-normal text-center leading-tight">
+                  <FileType className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" /> <span>ফাইল আপলোড (PDF/Word)</span>
+                </TabsTrigger>
               </TabsList>
 
               <TabsContent value="text" className="animate-in fade-in duration-300">
                 <Card className="shadow-md border-2 border-indigo-100 overflow-hidden">
-                  <CardHeader className="bg-slate-50 border-b p-3 px-5 flex flex-row items-center justify-between">
-                    <div className="flex items-center gap-1 sm:gap-2 overflow-x-auto no-scrollbar py-1">
-                      <BookOpen className="w-4 h-4 text-primary" />
-                      <span className="text-sm font-black text-slate-800">কন্টেন্ট এডিটর (প্রিন্ট লেআউট ভিউ)</span>
+                  <CardHeader className="bg-slate-50 border-b p-3 sm:px-5 flex flex-col gap-3">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <BookOpen className="w-4 h-4 text-primary shrink-0" />
+                      <span className="text-sm font-black text-slate-800 truncate">কন্টেন্ট এডিটর (প্রিন্ট লেআউট ভিউ)</span>
                     </div>
 
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       {/* View Mode Toggle: Visual vs Code */}
-                      <div className="flex bg-slate-200 p-0.5 rounded-lg text-xs font-bold">
+                      <div className="flex bg-slate-200 p-0.5 rounded-lg text-xs font-bold shrink-0">
                         <button
                           type="button"
                           onClick={() => setEditorViewMode('visual')}
                           className={cn(
-                            'px-2.5 py-1 rounded-md transition-all',
+                            'px-2.5 py-1 rounded-md transition-all whitespace-nowrap',
                             editorViewMode === 'visual' ? 'bg-white shadow-sm text-indigo-700 font-black' : 'text-slate-600 hover:text-slate-900'
                           )}
                         >
@@ -4207,7 +4211,7 @@ function CreateLectureSheetContent() {
                           type="button"
                           onClick={() => setEditorViewMode('code')}
                           className={cn(
-                            'px-2.5 py-1 rounded-md transition-all',
+                            'px-2.5 py-1 rounded-md transition-all whitespace-nowrap',
                             editorViewMode === 'code' ? 'bg-white shadow-sm text-indigo-700 font-black' : 'text-slate-600 hover:text-slate-900'
                           )}
                         >
@@ -4215,20 +4219,20 @@ function CreateLectureSheetContent() {
                         </button>
                       </div>
 
-                                            {/* Voice Typing */}
+                      {/* Voice Typing */}
                       <Button
                         type="button"
                         onClick={toggleVoiceTyping}
                         size="sm"
                         className={cn(
-                          "h-8 gap-1.5 font-bold transition-all",
+                          "h-8 px-2.5 gap-1.5 font-bold transition-all text-xs shrink-0 whitespace-nowrap",
                           isVoiceListening
                             ? "bg-rose-600 hover:bg-rose-700 text-white animate-pulse shadow-md"
                             : "bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-300"
                         )}
                         title="মাইক্রোফোনে বাংলায় কথা বলে সরাসরি টাইপ করুন"
                       >
-                        {isVoiceListening ? <Mic className="w-3.5 h-3.5 text-white animate-ping" /> : <Mic className="w-3.5 h-3.5 text-rose-600" />}
+                        {isVoiceListening ? <Mic className="w-3.5 h-3.5 text-white animate-ping shrink-0" /> : <Mic className="w-3.5 h-3.5 text-rose-600 shrink-0" />}
                         {isVoiceListening ? "রেকর্ডিং হচ্ছে..." : "ভয়েস টাইপিং"}
                       </Button>
 
@@ -4238,10 +4242,10 @@ function CreateLectureSheetContent() {
                         onClick={() => setTemplateModalOpen(true)}
                         size="sm"
                         variant="outline"
-                        className="h-8 gap-1.5 font-bold border-emerald-600 text-emerald-800 hover:bg-emerald-50"
+                        className="h-8 px-2.5 gap-1.5 font-bold text-xs border-emerald-600 text-emerald-800 hover:bg-emerald-50 shrink-0 whitespace-nowrap"
                         title="রেডিমেড শিট টেমপ্লেট বেছে নিন"
                       >
-                        <LayoutTemplate className="w-3.5 h-3.5 text-emerald-600" /> টেমপ্লেট
+                        <LayoutTemplate className="w-3.5 h-3.5 text-emerald-600 shrink-0" /> টেমপ্লেট
                       </Button>
 
                       {/* QR Code Insert */}
@@ -4250,10 +4254,10 @@ function CreateLectureSheetContent() {
                         onClick={() => setQrModalOpen(true)}
                         size="sm"
                         variant="outline"
-                        className="h-8 gap-1.5 font-bold border-indigo-600 text-indigo-800 hover:bg-indigo-50"
+                        className="h-8 px-2.5 gap-1.5 font-bold text-xs border-indigo-600 text-indigo-800 hover:bg-indigo-50 shrink-0 whitespace-nowrap"
                         title="শিটে QR কোড যুক্ত করুন"
                       >
-                        <QrCode className="w-3.5 h-3.5 text-indigo-600" /> QR কোড
+                        <QrCode className="w-3.5 h-3.5 text-indigo-600 shrink-0" /> QR কোড
                       </Button>
 
                       {/* AI Assistant */}
@@ -4261,15 +4265,15 @@ function CreateLectureSheetContent() {
                         type="button"
                         onClick={handleOpenAiAssistant}
                         size="sm"
-                        className="h-8 gap-1.5 font-bold bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-700 hover:to-indigo-700 text-white shadow-xs"
+                        className="h-8 px-2.5 gap-1.5 font-bold text-xs bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-700 hover:to-indigo-700 text-white shadow-xs shrink-0 whitespace-nowrap"
                         title="টপিক অনুযায়ী AI দিয়ে কন্টেন্ট সম্প্রসারণ করুন"
                       >
-                        <Sparkles className="w-3.5 h-3.5 text-amber-300 animate-spin" /> AI সহকারী
+                        <Sparkles className="w-3.5 h-3.5 text-amber-300 animate-spin shrink-0" /> AI সহকারী
                       </Button>
 
                       <input type="file" ref={ocrInputRef} className="hidden" accept="image/*,application/pdf" onChange={handleOCR} />
-                      <Button onClick={() => ocrInputRef.current?.click()} disabled={isScanning} variant="outline" size="sm" className="h-8 gap-1.5 border-indigo-600 text-indigo-700 font-bold">
-                        {isScanning ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ScanText className="w-3.5 h-3.5" />} এআই স্ক্যান
+                      <Button onClick={() => ocrInputRef.current?.click()} disabled={isScanning} variant="outline" size="sm" className="h-8 px-2.5 gap-1.5 border-indigo-600 text-indigo-700 font-bold text-xs shrink-0 whitespace-nowrap">
+                        {isScanning ? <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" /> : <ScanText className="w-3.5 h-3.5 shrink-0" />} এআই স্ক্যান
                       </Button>
                     </div>
                   </CardHeader>

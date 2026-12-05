@@ -71,15 +71,24 @@ const toBengaliNumber = (str: string | number | undefined | null) => {
     return String(str).replace(/[0-9]/g, (w) => bengaliDigits[parseInt(w, 10)]);
 };
 
+function NavbarGate() {
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const isPrintMode = searchParams.get('print') === 'true';
+
+  if (pathname === '/auth' || pathname === '/whiteboard' || isPrintMode) {
+    return null;
+  }
+
+  return <NavbarContent />;
+}
+
 function NavbarContent() {
   const { user, loading } = useUser();
   const { hasAnyPermission } = useAppAuth();
   const auth = useAuth();
   const db = useFirestore();
   const pathname = usePathname();
-  const searchParams = useSearchParams();
-
-  const isPrintMode = searchParams.get('print') === 'true';
 
   const { schoolInfo } = useSchoolInfo();
 
@@ -136,10 +145,6 @@ function NavbarContent() {
     ];
     return allItems.filter(item => hasAnyPermission(item.perms));
   }, [hasAnyPermission]);
-
-  if (pathname === '/auth' || pathname === '/whiteboard' || isPrintMode) {
-    return null;
-  }
 
   return (
     <nav className="fixed top-0 left-0 right-0 h-14 md:h-[78px] bg-primary text-primary-foreground z-[100] shadow-xl flex items-center px-4 md:px-6 no-print border-b border-white/10 font-kalpurush">
@@ -332,7 +337,7 @@ function NavbarContent() {
 export function Navbar() {
   return (
     <Suspense fallback={null}>
-      <NavbarContent />
+      <NavbarGate />
     </Suspense>
   );
 }

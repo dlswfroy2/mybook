@@ -2,12 +2,13 @@
 
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import Link from 'next/link';
-import { formatQuestionToBoardStandardHtml, stripAnswers, ensureQuestionIntegrity, parseGeneratedQuestions } from '@/lib/question-formatter';
+import { formatQuestionToBoardStandardHtml, stripAnswers, ensureQuestionIntegrity, parseGeneratedQuestions, QuestionIntegrityOffsets } from '@/lib/question-formatter';
 import { addQuestionsToBank } from '@/lib/question-bank-storage';
 import 'katex/dist/katex.min.css';
 import katex from 'katex';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { Slider } from '@/components/ui/slider';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { 
   Dialog,
@@ -42,7 +43,10 @@ import {
   Plus,
   LayoutTemplate,
   Library,
-  X
+  X,
+  SlidersHorizontal,
+  Image as ImageIcon,
+  Camera
 } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { cn } from '@/lib/utils';
@@ -555,20 +559,20 @@ function setCursor(el: HTMLElement, position: 'start' | 'end') {
 // Accurately measure the bottom of content inside a container (works even when clientHeight is fixed)
 function getContentBottom(el: HTMLElement): number {
   if (el.childNodes.length === 0) return 0;
+  const elRect = el.getBoundingClientRect();
+  const scaleY = (el.clientHeight > 0 && elRect.height > 0) ? (elRect.height / el.clientHeight) : 1;
   let maxBottom = 0;
   for (let i = 0; i < el.children.length; i++) {
     const child = el.children[i] as HTMLElement;
     const childRect = child.getBoundingClientRect();
-    const elRect = el.getBoundingClientRect();
-    const bottom = childRect.bottom - elRect.top;
+    const bottom = (childRect.bottom - elRect.top) / scaleY;
     if (bottom > maxBottom) maxBottom = bottom;
   }
   try {
     const range = document.createRange();
     range.selectNodeContents(el);
     const rect = range.getBoundingClientRect();
-    const elRect = el.getBoundingClientRect();
-    const rangeBottom = rect.bottom - elRect.top;
+    const rangeBottom = (rect.bottom - elRect.top) / scaleY;
     if (rangeBottom > maxBottom) maxBottom = rangeBottom;
   } catch {}
   return maxBottom;
@@ -576,22 +580,68 @@ function getContentBottom(el: HTMLElement): number {
 
 function getContentRight(el: HTMLElement): number {
   if (el.childNodes.length === 0) return 0;
-  let maxRight = 0;
   const elRect = el.getBoundingClientRect();
+  const scaleX = (el.clientWidth > 0 && elRect.width > 0) ? (elRect.width / el.clientWidth) : 1;
+  let maxRight = 0;
   for (let i = 0; i < el.children.length; i++) {
     const child = el.children[i] as HTMLElement;
     const childRect = child.getBoundingClientRect();
-    const right = childRect.right - elRect.left;
+    const right = (childRect.right - elRect.left) / scaleX;
     if (right > maxRight) maxRight = right;
   }
   try {
     const range = document.createRange();
     range.selectNodeContents(el);
     const rect = range.getBoundingClientRect();
-    const rangeRight = rect.right - elRect.left;
+    const rangeRight = (rect.right - elRect.left) / scaleX;
     if (rangeRight > maxRight) maxRight = rangeRight;
   } catch {}
   return maxRight;
+}
+
+function isEmptyEditableNode(node: Node | null): boolean {
+  if (!node) return true;
+  if (node.nodeType === Node.TEXT_NODE) {
+    return (node.textContent || '').replace(/[\s\u00A0]/g, '') === '';
+  }
+  if (node.nodeType === Node.ELEMENT_NODE) {
+    const el = node as HTMLElement;
+    if (el.querySelector('img, table, svg')) return false;
+    if (el.tagName === 'IMG' || el.tagName === 'TABLE' || el.tagName === 'SVG') return false;
+    return (el.textContent || '').replace(/[\s\u00A0]/g, '') === '';
+  }
+  return false;
+}
+
+function trimTrailingEmptyNodes(container: HTMLElement) {
+  while (container.childNodes.length > 1 && isEmptyEditableNode(container.lastChild)) {
+    container.removeChild(container.lastChild!);
+  }
+}
+
+function trimLeadingEmptyNodes(container: HTMLElement) {
+  while (container.childNodes.length > 1 && isEmptyEditableNode(container.firstChild)) {
+    container.removeChild(container.firstChild!);
+  }
+}
+
+function isCursorAtPageTop(el: HTMLElement, range: Range): boolean {
+  if (isCursorAtStart(el)) return true;
+  try {
+    const preRange = document.createRange();
+    preRange.selectNodeContents(el);
+    preRange.setEnd(range.startContainer, range.startOffset);
+    const frag = preRange.cloneContents();
+    if (frag.querySelector('img, table, svg')) return false;
+    const rawText = (frag.textContent || '').replace(/[\s\u00A0]/g, '');
+    if (rawText.length === 0) return true;
+    const firstQNum = el.querySelector('strong.q-num, strong[contenteditable="false"]');
+    if (firstQNum) {
+      const qNumText = (firstQNum.textContent || '').replace(/[\s\u00A0]/g, '');
+      if (qNumText && rawText === qNumText) return true;
+    }
+  } catch {}
+  return false;
 }
 
 
@@ -1033,6 +1083,8 @@ interface EditableContentAreaProps {
   cols: number;
   hasRule: boolean;
   isActive: boolean;
+  isEnglish?: boolean;
+  questionStartOffsets?: QuestionIntegrityOffsets;
   pageIndex: number;
   totalPages: number;
   onFocus: () => void;
@@ -1042,6 +1094,7 @@ interface EditableContentAreaProps {
   onRemoveEmptyPage: (pageIndex: number) => void;
   onFocusPage: (pageIndex: number, position: 'start' | 'end') => void;
   onSyncPageContent: (pageIndex: number, content: string) => void;
+  onRenumberPages?: () => void;
 }
 
 function EditableContentArea({
@@ -1050,6 +1103,8 @@ function EditableContentArea({
   cols,
   hasRule,
   isActive,
+  isEnglish = false,
+  questionStartOffsets,
   pageIndex,
   totalPages,
   onFocus,
@@ -1059,11 +1114,14 @@ function EditableContentArea({
   onRemoveEmptyPage,
   onFocusPage,
   onSyncPageContent,
+  onRenumberPages,
 }: EditableContentAreaProps) {
   const ref = useRef<HTMLDivElement>(null);
   const isLoadedRef = useRef(false);
   const isReflowingRef = useRef(false);
   const inputTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const offsetsRef = useRef<QuestionIntegrityOffsets | undefined>(questionStartOffsets);
+  offsetsRef.current = questionStartOffsets;
 
   // Dynamic Word-like auto-reflow (overflow to next page & pull-up on underflow)
   const checkAndReflow = useCallback((allowUnderflow = false) => {
@@ -1076,10 +1134,15 @@ function EditableContentArea({
     isReflowingRef.current = true;
 
     try {
-      // If content is wrapped in a single container element, unwrap it so individual paragraphs/questions can flow
+      // If content is wrapped in a single generic container element, unwrap it so individual paragraphs/questions can flow
       if (el.childNodes.length === 1 && el.firstChild && el.firstChild.nodeType === Node.ELEMENT_NODE) {
         const wrapper = el.firstChild as HTMLElement;
-        if (wrapper.tagName === 'DIV' || wrapper.tagName === 'P' || wrapper.tagName === 'SECTION' || wrapper.tagName === 'ARTICLE') {
+        const isQuestionOrTable =
+          wrapper.classList.contains('cq-item') ||
+          wrapper.classList.contains('mcq-item') ||
+          wrapper.classList.contains('short-item') ||
+          wrapper.classList.contains('custom-table-container');
+        if (!isQuestionOrTable && (wrapper.tagName === 'DIV' || wrapper.tagName === 'P' || wrapper.tagName === 'SECTION' || wrapper.tagName === 'ARTICLE')) {
           if (wrapper.childNodes.length > 1) {
             while (wrapper.firstChild) {
               el.insertBefore(wrapper.firstChild, wrapper);
@@ -1148,12 +1211,14 @@ function EditableContentArea({
             }
             onSyncPageContent(pageIndex, el.innerHTML);
             onSyncPageContent(pageIndex + 1, nextEl.innerHTML);
+            onRenumberPages?.();
             setTimeout(() => {
               window.dispatchEvent(new CustomEvent('reflow-page', { detail: { pageIndex: pageIndex + 1, allowUnderflow: true } }));
             }, 30);
           } else {
             onSyncPageContent(pageIndex, el.innerHTML);
             onAddNextPage(overflowHtml);
+            setTimeout(() => onRenumberPages?.(), 50);
           }
         }
       }
@@ -1161,10 +1226,15 @@ function EditableContentArea({
       else if (allowUnderflow) {
         const nextEl = document.querySelector(`.paper-idx-${pageIndex + 1} .content-area`) as HTMLDivElement | null;
         if (nextEl && nextEl.childNodes.length > 0) {
-          // If nextEl content is wrapped in a single container element, unwrap it first
+          // If nextEl content is wrapped in a single generic container element, unwrap it first
           if (nextEl.childNodes.length === 1 && nextEl.firstChild && nextEl.firstChild.nodeType === Node.ELEMENT_NODE) {
             const wrapper = nextEl.firstChild as HTMLElement;
-            if (wrapper.tagName === 'DIV' || wrapper.tagName === 'SECTION' || wrapper.tagName === 'ARTICLE') {
+            const isQuestionOrTable =
+              wrapper.classList.contains('cq-item') ||
+              wrapper.classList.contains('mcq-item') ||
+              wrapper.classList.contains('short-item') ||
+              wrapper.classList.contains('custom-table-container');
+            if (!isQuestionOrTable && (wrapper.tagName === 'DIV' || wrapper.tagName === 'P' || wrapper.tagName === 'SECTION' || wrapper.tagName === 'ARTICLE')) {
               if (wrapper.childNodes.length > 1) {
                 while (wrapper.firstChild) {
                   nextEl.insertBefore(wrapper.firstChild, wrapper);
@@ -1174,9 +1244,16 @@ function EditableContentArea({
             }
           }
 
+          trimTrailingEmptyNodes(el);
+          trimLeadingEmptyNodes(nextEl);
+
           let movedCount = 0;
           while (nextEl.childNodes.length > 0) {
             const firstNode = nextEl.firstChild!;
+            if (isEmptyEditableNode(firstNode)) {
+              nextEl.removeChild(firstNode);
+              continue;
+            }
             el.appendChild(firstNode);
             if (isElOverflowing()) {
               // Exceeded page capacity, put back to nextEl
@@ -1189,6 +1266,7 @@ function EditableContentArea({
           if (movedCount > 0) {
             onSyncPageContent(pageIndex, el.innerHTML);
             onSyncPageContent(pageIndex + 1, nextEl.innerHTML);
+            onRenumberPages?.();
             const nextText = nextEl.innerText?.trim() || '';
             const nextHtmlClean = nextEl.innerHTML.replace(/<[^>]*>/g, '').trim();
             if (nextText === '' && nextHtmlClean === '' && nextEl.querySelectorAll('img, table').length === 0) {
@@ -1225,10 +1303,11 @@ function EditableContentArea({
   useEffect(() => {
     if (ref.current && !isLoadedRef.current) {
       ref.current.innerHTML = formatMath(stripDirtyHtml(initialHtml));
-      ensureQuestionIntegrity(ref.current, Boolean(style?.isEnglish));
+      ensureQuestionIntegrity(ref.current, Boolean(isEnglish || style?.isEnglish), offsetsRef.current || 0);
       isLoadedRef.current = true;
       setTimeout(() => {
         checkAndReflow(false);
+        onRenumberPages?.();
       }, 60);
     }
   }, []);
@@ -1327,9 +1406,10 @@ function EditableContentArea({
     inputTimerRef.current = setTimeout(() => {
       const el = ref.current;
       if (el) {
-        ensureQuestionIntegrity(el, Boolean(style?.isEnglish));
+        ensureQuestionIntegrity(el, Boolean(isEnglish || style?.isEnglish), offsetsRef.current || 0);
       }
       checkAndReflow(true);
+      onRenumberPages?.();
       if (onSyncPageContent && ref.current) {
         onSyncPageContent(pageIndex, ref.current.innerHTML);
       }
@@ -1561,7 +1641,8 @@ function EditableContentArea({
             sel.removeAllRanges();
             sel.addRange(newRange);
 
-            ensureQuestionIntegrity(el, Boolean(style?.isEnglish));
+            ensureQuestionIntegrity(el, Boolean(isEnglish || style?.isEnglish), offsetsRef.current || 0);
+            onRenumberPages?.();
             setTimeout(() => checkAndReflow(false), 50);
             return;
           }
@@ -1628,10 +1709,33 @@ function EditableContentArea({
     if (e.key === 'Backspace') {
       const sel = window.getSelection();
       if (sel && sel.rangeCount > 0 && sel.isCollapsed) {
+        const range = sel.getRangeAt(0);
+
+        // ✅ পাতার একদম শুরুতে (অথবা প্রথম প্রশ্নের ক্রমিকের ঠিক পরে) ব্যাকস্পেস চাপলে উপরের পাতায় ফাঁকা জায়গা থাকলে লেখা উপরে উঠিয়ে নিন
+        if (pageIndex > 0 && isCursorAtPageTop(el, range)) {
+          e.preventDefault();
+          const prevEl = document.querySelector(`.paper-idx-${pageIndex - 1} .content-area`) as HTMLElement | null;
+          if (el.innerText.trim() === '' && el.querySelectorAll('img, table, svg').length === 0) {
+            onFocusPage(pageIndex - 1, 'end');
+            onRemoveEmptyPage(pageIndex);
+            setTimeout(() => onRenumberPages?.(), 50);
+          } else {
+            if (prevEl) {
+              trimTrailingEmptyNodes(prevEl);
+              onSyncPageContent(pageIndex - 1, prevEl.innerHTML);
+            }
+            trimLeadingEmptyNodes(el);
+            onSyncPageContent(pageIndex, el.innerHTML);
+            onFocusPage(pageIndex - 1, 'end');
+            setTimeout(() => {
+              window.dispatchEvent(new CustomEvent('reflow-page', { detail: { pageIndex: pageIndex - 1, allowUnderflow: true } }));
+            }, 50);
+          }
+          return;
+        }
 
         // 🛑 ১. প্রশ্নের ক্রমিক নম্বর (১।, ২।, ইত্যাদি) ব্যাকস্পেস চেপে মুছে ফেলা বন্ধ করা
         {
-          const range = sel.getRangeAt(0);
           const sc = range.startContainer;
           const so = range.startOffset;
 
@@ -1894,6 +1998,7 @@ function EditableContentArea({
 
       if (isCursorAtEnd(el) && pageIndex < totalPages - 1) {
         e.preventDefault();
+        trimTrailingEmptyNodes(el);
         checkAndReflow(true);
         return;
       }
@@ -2184,7 +2289,8 @@ function EditableContentArea({
         onBlur={(e) => {
           const el = ref.current;
           if (el) {
-            ensureQuestionIntegrity(el, Boolean(style?.isEnglish));
+            ensureQuestionIntegrity(el, Boolean(isEnglish || style?.isEnglish), offsetsRef.current || 0);
+            onRenumberPages?.();
           }
           const val = e.currentTarget.innerHTML;
           onBlur(val);
@@ -2224,7 +2330,7 @@ export interface QuestionPrintViewProps {
   questionsB?: any[];
   appName?: string;
   softwareConfig?: any;
-  onSave: (updatedContent: string, styles: any) => Promise<void>;
+  onSave: (updatedContent: string, styles: any, extra?: any) => Promise<void>;
   onBack: () => void;
 }
 
@@ -2329,9 +2435,10 @@ export function QuestionPrintView({
   const effectiveZoom = Math.round(Math.max(50, Math.min(200, Number(previewZoom) || 100)));
   const [showRuler, setShowRuler] = useState(true);
   const [tabStops, setTabStops] = useState<number[]>([]);
-  const [applyScope, setApplyScope] = useState<'single' | 'all'>('single');
+  const [applyScope, setApplyScope] = useState<'single' | 'all'>('all');
   const [activeLineIndent, setActiveLineIndent] = useState<number>(0);
   const [activeRulerPos, setActiveRulerPos] = useState<number | undefined>(undefined);
+  const watermarkInputRef = useRef<HTMLInputElement>(null);
 
   const [globalFontSize, setGlobalFontSize] = useState(10.5);
   const [globalLineHeight, setGlobalLineHeight] = useState(1.2);
@@ -2342,12 +2449,39 @@ export function QuestionPrintView({
     marginBottom: 0.5,
     marginLeft: 0.5,
     marginRight: 0.5,
-    watermarkText: '',
+    watermarkEnabled: false,
+    showWatermarkLogo: false,
+    showWatermarkText: true,
+    watermarkText: meta.institution || appName || '',
+    watermarkImageUrl: softwareConfig?.appLogoUrl || '',
     watermarkOpacity: 15,
     watermarkRotation: -30,
     watermarkType: 'text',
     watermarkImageSize: 60,
   });
+
+  useEffect(() => {
+    if (softwareConfig?.appLogoUrl) {
+      setPrintSettings((p: any) => p.watermarkImageUrl ? p : ({ ...p, watermarkImageUrl: softwareConfig.appLogoUrl }));
+    }
+  }, [softwareConfig?.appLogoUrl]);
+
+  const handleWatermarkUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const base64 = await processWatermarkImage(file);
+      setPrintSettings((prev: any) => ({
+        ...prev,
+        watermarkImageUrl: base64,
+        showWatermarkLogo: true,
+        watermarkEnabled: true,
+      }));
+      toast({ title: 'লোগো যুক্ত হয়েছে', description: 'জলছাপে আপনার লোগোটি সেট করা হয়েছে।' });
+    } catch {
+      toast({ variant: 'destructive', title: 'ত্রুটি', description: 'লোগো ছবি প্রসেস করা যায়নি।' });
+    }
+  };
 
   // AI Modal in Print View
   const [aiModalOpen, setAiModalOpen] = useState(false);
@@ -2572,14 +2706,16 @@ export function QuestionPrintView({
       newPages.push(currentPageBlocks.join(''));
     }
 
-    // ✅ Fix: Run ensureQuestionIntegrity on each page's HTML before rendering
-    // so serial numbers (১।, ২।...) are never lost after repagination
+    // ✅ Fix: Run ensureQuestionIntegrity sequentially across pages with cumulative offsets
+    // so CQ continues (4 -> 5), while Short & MCQ each start from 1 in their own sequence
     const pagesWithIntegrity: string[] = newPages.length > 0 ? newPages : [""];
+    let runningOffsets: QuestionIntegrityOffsets = { cq: 0, short: 0, mcq: 0 };
     const pagesToRender = pagesWithIntegrity.map((pageHtml) => {
       if (!pageHtml.trim()) return pageHtml;
       const tmpDiv = document.createElement('div');
       tmpDiv.innerHTML = pageHtml;
-      ensureQuestionIntegrity(tmpDiv, Boolean(isEnglish));
+      const next = ensureQuestionIntegrity(tmpDiv, Boolean(isEnglish), runningOffsets);
+      runningOffsets = { cq: next.cq, short: next.short, mcq: next.mcq };
       return tmpDiv.innerHTML;
     });
     setPaginatedPages(pagesToRender);
@@ -2636,18 +2772,41 @@ export function QuestionPrintView({
     }
   }, [repaginateDocument, initialContent, meta.manualPages, meta.pageStyles]);
 
-  // ✅ After every repagination, run ensureQuestionIntegrity on all live content areas
-  // so serial numbers and CQ marks are never lost
+  const renumberAllPages = useCallback(() => {
+    if (typeof document === 'undefined') return;
+    const contentAreas = document.querySelectorAll('.content-area');
+    let runningOffsets: QuestionIntegrityOffsets = { cq: 0, short: 0, mcq: 0 };
+    contentAreas.forEach((ca) => {
+      const next = ensureQuestionIntegrity(ca as HTMLElement, Boolean(isEnglish), runningOffsets);
+      runningOffsets = { cq: next.cq, short: next.short, mcq: next.mcq };
+    });
+  }, [isEnglish]);
+
+  const pageQuestionOffsets = useMemo<QuestionIntegrityOffsets[]>(() => {
+    if (typeof window === 'undefined') return paginatedPages.map(() => ({ cq: 0, short: 0, mcq: 0 }));
+    const offsetsList: QuestionIntegrityOffsets[] = [];
+    let running: QuestionIntegrityOffsets = { cq: 0, short: 0, mcq: 0 };
+    paginatedPages.forEach((pageHtml, idx) => {
+      offsetsList.push({ ...running });
+      const html = manualPages[idx] !== undefined ? manualPages[idx] : pageHtml;
+      if (!html || !html.trim()) return;
+      const tmp = document.createElement('div');
+      tmp.innerHTML = html;
+      const res = ensureQuestionIntegrity(tmp, Boolean(isEnglish), running);
+      running = { cq: res.cq, short: res.short, mcq: res.mcq };
+    });
+    return offsetsList;
+  }, [paginatedPages, manualPages, isEnglish]);
+
+  // ✅ After every repagination, run ensureQuestionIntegrity sequentially across all live content areas
+  // so serial numbers continue smoothly across pages (4 -> 5) and CQ marks are never lost
   useEffect(() => {
     if (repaginateVersion === 0) return;
     const timer = setTimeout(() => {
-      const contentAreas = document.querySelectorAll('.content-area');
-      contentAreas.forEach((ca) => {
-        ensureQuestionIntegrity(ca as HTMLElement, Boolean(isEnglish));
-      });
+      renumberAllPages();
     }, 80);
     return () => clearTimeout(timer);
-  }, [repaginateVersion, isEnglish]);
+  }, [repaginateVersion, renumberAllPages]);
 
   const handleGlobalFontSizeChange = (sizeStr: string) => {
     const size = parseFloat(sizeStr);
@@ -2868,7 +3027,7 @@ export function QuestionPrintView({
         classId: String(saveClassId || meta.classId || '10'),
         subject: saveSubject || meta.subject || 'সাধারণ',
         chapter: saveChapter || meta.chapter || '১ম অধ্যায়',
-        type: (q.type === 'mcq' ? 'mcq' : q.type === 'short' ? 'short' : 'creative'),
+        type: (q.type === 'mcq' ? 'mcq' : q.type === 'short' ? 'short' : 'creative') as 'creative' | 'short' | 'mcq',
         content: q.content,
         options: q.options || [],
         source: 'word-editor'
@@ -2879,14 +3038,14 @@ export function QuestionPrintView({
         title: 'প্রশ্ন ব্যাংকে সংরক্ষিত! 📥',
         description: `মোট ${toBengaliNumber(res.addedCount)}টি প্রশ্ন কেন্দ্রীয় ক্লাউড সার্ভার ও প্রশ্ন ব্যাংকে সফলভাবে সংরক্ষিত হয়েছে।`
       });
-    } catch (err) {
+    } catch (err: any) {
       toast({
         variant: 'destructive',
         title: 'সংরক্ষণ ব্যর্থ হয়েছে',
-        description: err.message || 'প্রশ্ন ব্যাংকে সেভ করা যায়নি।'
+        description: err?.message || 'প্রশ্ন ব্যাংকে সেভ করা যায়নি।'
       });
     }
-  };;
+  };
 
   const getDocumentFileName = useCallback(() => {
     const classLabel = getClassLabel(meta.classId);
@@ -3292,11 +3451,164 @@ export function QuestionPrintView({
             >জলছাপ</button>
           </div>
 
-          <div className="flex-1 overflow-hidden relative">
+          <div className="flex-1 overflow-hidden relative flex flex-col">
+            {sidebarTab === 'watermark' ? (
+              <div className="flex-1 overflow-y-auto p-4 space-y-4 custom-scrollbar text-xs">
+                <div className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/60 space-y-4">
+                  <h4 className="text-[11px] font-black text-slate-600 uppercase flex items-center gap-1.5">
+                    <SlidersHorizontal className="w-3.5 h-3.5 text-indigo-600" /> জলছাপ সেটিংস
+                  </h4>
+
+                  {/* Master Enable Checkbox */}
+                  <label className="flex items-center gap-2.5 p-2.5 rounded-lg border-2 border-indigo-200 bg-white cursor-pointer hover:border-indigo-400 transition-colors">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(printSettings.watermarkEnabled)}
+                      onChange={(e) => setPrintSettings((p: any) => ({ ...p, watermarkEnabled: e.target.checked }))}
+                      className="w-4 h-4 rounded accent-indigo-600 cursor-pointer"
+                    />
+                    <div className="flex flex-col">
+                      <span className="text-xs font-black text-slate-900">জলছাপ সেট করুন</span>
+                      <span className="text-[10px] font-bold text-slate-500">টিক দিলে সব পাতায় জলছাপ দেখাবে</span>
+                    </div>
+                  </label>
+
+                  {/* Logo Watermark Option + Checkbox */}
+                  <div className="p-2.5 rounded-lg border border-slate-200 bg-white space-y-2.5">
+                    <label className="flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(printSettings.showWatermarkLogo)}
+                        onChange={(e) => setPrintSettings((p: any) => ({
+                          ...p,
+                          showWatermarkLogo: e.target.checked,
+                          watermarkEnabled: e.target.checked ? true : p.watermarkEnabled,
+                        }))}
+                        className="w-4 h-4 rounded accent-indigo-600 cursor-pointer"
+                      />
+                      <ImageIcon className="w-3.5 h-3.5 text-indigo-600" />
+                      <span className="text-xs font-black text-slate-800">লোগো জলছাপ দেখান</span>
+                    </label>
+
+                    <input
+                      type="file"
+                      ref={watermarkInputRef}
+                      className="hidden"
+                      accept="image/*"
+                      onChange={handleWatermarkUpload}
+                    />
+                    <div className="flex gap-1.5">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="flex-1 h-8 gap-1.5 border-indigo-300 text-indigo-700 font-bold text-[11px]"
+                        onClick={() => watermarkInputRef.current?.click()}
+                      >
+                        <Camera className="w-3.5 h-3.5" /> লোগো আপলোড
+                      </Button>
+                      {softwareConfig?.appLogoUrl && (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          className="h-8 px-2 text-[10px] font-bold text-slate-700"
+                          onClick={() => setPrintSettings((p: any) => ({
+                            ...p,
+                            watermarkImageUrl: softwareConfig.appLogoUrl,
+                            showWatermarkLogo: true,
+                            watermarkEnabled: true,
+                          }))}
+                          title="প্রতিষ্ঠানের লোগো ব্যবহার করুন"
+                        >
+                          মূল লোগো
+                        </Button>
+                      )}
+                    </div>
+                    {printSettings.watermarkImageUrl && (
+                      <div className="relative h-14 w-full bg-slate-50 rounded-lg border flex items-center justify-center p-1.5">
+                        <img src={printSettings.watermarkImageUrl} alt="Watermark Logo" className="max-h-full max-w-full object-contain" />
+                        <button
+                          type="button"
+                          onClick={() => setPrintSettings((p: any) => ({ ...p, watermarkImageUrl: '', showWatermarkLogo: false }))}
+                          className="absolute top-1 right-1 bg-rose-100 text-rose-600 hover:bg-rose-200 rounded-full p-0.5"
+                          title="লোগো সরান"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Text/Name Watermark Option + Checkbox */}
+                  <div className="p-2.5 rounded-lg border border-slate-200 bg-white space-y-2">
+                    <label className="flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(printSettings.showWatermarkText)}
+                        onChange={(e) => setPrintSettings((p: any) => ({
+                          ...p,
+                          showWatermarkText: e.target.checked,
+                          watermarkEnabled: e.target.checked ? true : p.watermarkEnabled,
+                        }))}
+                        className="w-4 h-4 rounded accent-indigo-600 cursor-pointer"
+                      />
+                      <Type className="w-3.5 h-3.5 text-indigo-600" />
+                      <span className="text-xs font-black text-slate-800">নাম / টেক্সট জলছাপ দেখান</span>
+                    </label>
+                    <Input
+                      value={printSettings.watermarkText || ''}
+                      onChange={e => setPrintSettings((p: any) => ({ ...p, watermarkText: e.target.value }))}
+                      placeholder="প্রতিষ্ঠানের নাম বা কাস্টম লেখা"
+                      className="h-8 text-xs font-bold"
+                    />
+                  </div>
+
+                  {/* Angle, Size, Opacity */}
+                  <div className="space-y-1">
+                    <label className="text-[10px] font-bold text-slate-500">ঘূর্ণন কোণ (ডিগ্রি)</label>
+                    <Input
+                      type="number"
+                      value={printSettings.watermarkRotation}
+                      onChange={e => setPrintSettings((p: any) => ({ ...p, watermarkRotation: parseInt(e.target.value) || 0 }))}
+                      className="h-8 text-xs font-bold bg-white"
+                    />
+                  </div>
+
+                  <div className="space-y-2">
+                    <label className="text-[10px] font-bold text-slate-500 flex justify-between">
+                      জলছাপ সাইজ (%) <span>{toBengaliNumber(printSettings.watermarkImageSize)}%</span>
+                    </label>
+                    <Slider
+                      value={[printSettings.watermarkImageSize || 60]}
+                      min={15}
+                      max={180}
+                      step={1}
+                      onValueChange={([v]) => setPrintSettings((p: any) => ({ ...p, watermarkImageSize: v }))}
+                    />
+                  </div>
+
+                  <div className="space-y-2">
+                    <label className="text-[10px] font-bold text-slate-500 flex justify-between">
+                      জলছাপ স্বচ্ছতা / অপাসিটি <span>{toBengaliNumber(printSettings.watermarkOpacity)}%</span>
+                    </label>
+                    <Slider
+                      value={[printSettings.watermarkOpacity || 15]}
+                      min={5}
+                      max={100}
+                      step={1}
+                      onValueChange={([v]) => setPrintSettings((p: any) => ({ ...p, watermarkOpacity: v }))}
+                    />
+                  </div>
+                </div>
+              </div>
+            ) : (
             <WordToolbar
               mode="sidebar"
-              externalTab={sidebarTab === 'watermark' ? 'home' : (sidebarTab as 'home' | 'insert' | 'layout')}
+              externalTab={sidebarTab as 'home' | 'insert' | 'layout'}
               onExternalTabChange={(tab) => setSidebarTab(tab)}
+              applyScope={applyScope}
+              onApplyScopeChange={setApplyScope}
               activePageIndex={activeEditIdx}
               totalPages={paginatedPages.length}
               zoomLevel={previewZoom}
@@ -3304,19 +3616,38 @@ export function QuestionPrintView({
               currentColumns={currentCols}
               currentColumnRule={currentColumnRule}
               onColumnsChange={(cols, hasRule) => {
-                const finalRule = Boolean(hasRule);
+                const effectiveCols = (cols <= 1 && hasRule) ? 2 : cols;
+                const finalRule = effectiveCols > 1 ? Boolean(hasRule) : false;
                 if (applyScope === 'all') {
-                  paginatedPages.forEach((_, i) => {
-                    updatePageStyle(i, 'columns', cols);
-                    updatePageStyle(i, 'columnRule', cols > 1 ? finalRule : false);
+                  setPageStyles(prev => {
+                    const next = { ...prev };
+                    paginatedPages.forEach((_, i) => {
+                      const base = next[i] || next[0] || {
+                        fontSize: globalFontSize,
+                        lineHeight: globalLineHeight,
+                        bold: false,
+                        italic: false,
+                        underline: false,
+                        color: '#000000',
+                        align: 'justify',
+                        mT: 0.5,
+                        mB: 0.5,
+                        mL: 0.5,
+                        mR: 0.5,
+                        orientation: 'portrait',
+                        border: 'none',
+                      };
+                      next[i] = { ...base, columns: effectiveCols, columnRule: finalRule };
+                    });
+                    return next;
                   });
                 } else {
                   const targetIdx = activeEditIdx !== null ? activeEditIdx : 0;
-                  updatePageStyle(targetIdx, 'columns', cols);
-                  updatePageStyle(targetIdx, 'columnRule', cols > 1 ? finalRule : false);
+                  updatePageStyle(targetIdx, 'columns', effectiveCols);
+                  updatePageStyle(targetIdx, 'columnRule', finalRule);
                 }
-                if (cols !== currentCols) {
-                  repaginateDocument({ newCols: cols, newColumnRule: finalRule });
+                if (effectiveCols !== currentCols) {
+                  repaginateDocument({ newCols: effectiveCols, newColumnRule: finalRule });
                 }
               }}
               currentOrientation={currentOrientation}
@@ -3350,6 +3681,7 @@ export function QuestionPrintView({
               onFontSizeChange={(size) => handleGlobalFontSizeChange(String(size))}
 
             />
+            )}
           </div>
         </aside>
 
@@ -3442,9 +3774,36 @@ export function QuestionPrintView({
                   </div>
 
                   {/* Watermark */}
-                  {printSettings.watermarkText && (
-                    <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-0 overflow-hidden" style={{ opacity: (printSettings.watermarkOpacity || 15) / 100, transform: `rotate(${printSettings.watermarkRotation || -30}deg)`, whiteSpace: 'nowrap' }}>
-                      <span className="font-black text-black" style={{ fontSize: '48pt' }}>{printSettings.watermarkText}</span>
+                  {printSettings.watermarkEnabled && (
+                    (printSettings.showWatermarkLogo && printSettings.watermarkImageUrl) ||
+                    (printSettings.showWatermarkText && printSettings.watermarkText?.trim())
+                  ) && (
+                    <div
+                      className="absolute inset-0 flex flex-col items-center justify-center gap-3 pointer-events-none z-0 overflow-hidden"
+                      style={{
+                        opacity: (printSettings.watermarkOpacity || 15) / 100,
+                        transform: `rotate(${printSettings.watermarkRotation ?? -30}deg)`,
+                      }}
+                    >
+                      {printSettings.showWatermarkLogo && printSettings.watermarkImageUrl && (
+                        <img
+                          src={printSettings.watermarkImageUrl}
+                          alt="Watermark"
+                          style={{
+                            width: `${Math.min(90, Math.max(15, (printSettings.watermarkImageSize || 60) * 0.65))}%`,
+                            maxHeight: '55%',
+                            objectFit: 'contain',
+                          }}
+                        />
+                      )}
+                      {printSettings.showWatermarkText && printSettings.watermarkText?.trim() && (
+                        <span
+                          className="font-black text-black text-center leading-tight whitespace-nowrap"
+                          style={{ fontSize: `${Math.round(((printSettings.watermarkImageSize || 60) / 60) * 42)}pt` }}
+                        >
+                          {printSettings.watermarkText}
+                        </span>
+                      )}
                     </div>
                   )}
 
@@ -3484,6 +3843,8 @@ export function QuestionPrintView({
                       cols={cols}
                       hasRule={hasRule}
                       isActive={activeEditIdx === idx}
+                      isEnglish={Boolean(isEnglish)}
+                      questionStartOffsets={pageQuestionOffsets[idx]}
                       pageIndex={idx}
                       totalPages={paginatedPages.length}
                       onFocus={() => setActiveEditIdx(idx)}
@@ -3501,6 +3862,7 @@ export function QuestionPrintView({
                       onRemoveEmptyPage={handleRemoveEmptyPage}
                       onFocusPage={handleFocusPage}
                       onSyncPageContent={handleSyncPageContent}
+                      onRenumberPages={renumberAllPages}
                     />
 
                     {/* Footer */}

@@ -346,49 +346,88 @@ export function formatQuestionToBoardStandardHtml(rawText: string, idx: number, 
 </div>`;
 }
 
-export function ensureQuestionIntegrity(container: HTMLElement, isEnglish = false, startIndex = 0) {
-  if (!container || typeof window === 'undefined') return;
+export interface QuestionIntegrityOffsets {
+  cq?: number;
+  short?: number;
+  mcq?: number;
+}
 
-  // ✅ আলাদা ক্রমিক: CQ, Short, MCQ প্রতিটির counter আলাদা ১ থেকে শুরু
+export interface QuestionIntegrityResult {
+  cq: number;
+  short: number;
+  mcq: number;
+  hasSetB: boolean;
+}
+
+export function ensureQuestionIntegrity(
+  container: HTMLElement,
+  isEnglish = false,
+  startIndex: number | QuestionIntegrityOffsets = 0
+): QuestionIntegrityResult {
+  const cqStart = typeof startIndex === 'number' ? startIndex : (startIndex?.cq ?? 0);
+  const shortStart = typeof startIndex === 'number' ? 0 : (startIndex?.short ?? 0);
+  const mcqStart = typeof startIndex === 'number' ? 0 : (startIndex?.mcq ?? 0);
+
+  if (!container || typeof window === 'undefined') {
+    return { cq: cqStart, short: shortStart, mcq: mcqStart, hasSetB: false };
+  }
+
+  const setBEl = container.querySelector('.set-b-header');
+  const isBeforeSetB = (el: Element): boolean => {
+    if (!setBEl) return true;
+    return (el.compareDocumentPosition(setBEl) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+  };
+
+  const applyQNumToElement = (targetEl: Element, qNumStr: string) => {
+    (targetEl as HTMLElement).style.textIndent = '';
+    (targetEl as HTMLElement).style.paddingLeft = '';
+    const numEl = targetEl.querySelector('strong.q-num, strong[contenteditable="false"]');
+    if (!numEl) {
+      const firstStrong = targetEl.querySelector('strong');
+      if (firstStrong && /^[০-৯\d]+[।.)]/.test(firstStrong.textContent?.trim() || '')) {
+        firstStrong.removeAttribute('contenteditable');
+        firstStrong.classList.add('q-num');
+        firstStrong.textContent = qNumStr;
+        (firstStrong as HTMLElement).style.display = 'inline';
+        (firstStrong as HTMLElement).style.marginRight = '6px';
+        (firstStrong as HTMLElement).style.userSelect = 'text';
+      } else {
+        targetEl.innerHTML = targetEl.innerHTML.replace(/^[০-৯\d]+\s*[।.)]\s*/, '');
+        const strong = document.createElement('strong');
+        strong.removeAttribute('contenteditable');
+        strong.className = 'q-num';
+        strong.style.display = 'inline';
+        strong.style.marginRight = '6px';
+        strong.style.userSelect = 'text';
+        strong.textContent = qNumStr;
+        targetEl.insertBefore(strong, targetEl.firstChild);
+      }
+    } else {
+      numEl.textContent = qNumStr;
+      numEl.classList.add('q-num');
+      numEl.removeAttribute('contenteditable');
+      (numEl as HTMLElement).style.display = 'inline';
+      (numEl as HTMLElement).style.marginRight = '6px';
+      (numEl as HTMLElement).style.userSelect = 'text';
+    }
+  };
+
+  // ✅ আলাদা ক্রমিক: CQ, Short, MCQ প্রতিটির counter আলাদা, এবং পাতা পরিবর্তনে ধারাবাহিকতা বজায় থাকে
+  let nextCq = cqStart;
+  let nextShort = shortStart;
+  let nextMcq = mcqStart;
+
   // 1. Process structured CQ items
   const cqItems = Array.from(container.querySelectorAll('.cq-item'));
   if (cqItems.length > 0) {
-    cqItems.forEach((cq, qIdx) => {
-      const qNumStr = isEnglish ? `${qIdx + 1}.` : `${toBengaliNumber(qIdx + 1)}।`;
+    let setBCqIdx = 0;
+    cqItems.forEach((cq) => {
+      const beforeSetB = isBeforeSetB(cq);
+      const numVal = beforeSetB ? (++nextCq) : (++setBCqIdx);
+      const qNumStr = isEnglish ? `${numVal}.` : `${toBengaliNumber(numVal)}।`;
       const stimulus = cq.querySelector('.cq-stimulus') || cq.firstElementChild;
       if (stimulus) {
-        (stimulus as HTMLElement).style.textIndent = '';
-        (stimulus as HTMLElement).style.paddingLeft = '';
-        let numEl = stimulus.querySelector('strong.q-num, strong[contenteditable="false"]');
-        if (!numEl) {
-          const firstStrong = stimulus.querySelector('strong');
-          if (firstStrong && /^[০-৯\d]+[।.)]/.test(firstStrong.textContent?.trim() || '')) {
-            firstStrong.removeAttribute('contenteditable');
-            firstStrong.classList.add('q-num');
-            firstStrong.textContent = qNumStr;
-            (firstStrong as HTMLElement).style.display = 'inline';
-            (firstStrong as HTMLElement).style.marginRight = '6px';
-            (firstStrong as HTMLElement).style.userSelect = 'text';
-          } else {
-            // Strip plain text number from start of stimulus
-            stimulus.innerHTML = stimulus.innerHTML.replace(/^[০-৯\d]+\s*[।.)]\s*/, '');
-            const strong = document.createElement('strong');
-            strong.removeAttribute('contenteditable');
-            strong.className = 'q-num';
-            strong.style.display = 'inline';
-            strong.style.marginRight = '6px';
-            strong.style.userSelect = 'text';
-            strong.textContent = qNumStr;
-            stimulus.insertBefore(strong, stimulus.firstChild);
-          }
-        } else {
-          numEl.textContent = qNumStr;
-          numEl.classList.add('q-num');
-          numEl.removeAttribute('contenteditable');
-          (numEl as HTMLElement).style.display = 'inline';
-          (numEl as HTMLElement).style.marginRight = '6px';
-          (numEl as HTMLElement).style.userSelect = 'text';
-        }
+        applyQNumToElement(stimulus, qNumStr);
       }
 
       // Check sub-questions ক, খ, গ, ঘ
@@ -415,96 +454,44 @@ export function ensureQuestionIntegrity(container: HTMLElement, isEnglish = fals
         }
       });
     });
+    if (setBEl) nextCq = setBCqIdx;
   }
 
   // 2. Process structured Short items (separate counter starting from 1)
   const shortItems = Array.from(container.querySelectorAll('.short-item'));
   if (shortItems.length > 0) {
-    shortItems.forEach((si, sIdx) => {
-      const qNumStr = isEnglish ? `${sIdx + 1}.` : `${toBengaliNumber(sIdx + 1)}।`;
+    let setBShortIdx = 0;
+    shortItems.forEach((si) => {
+      const beforeSetB = isBeforeSetB(si);
+      const numVal = beforeSetB ? (++nextShort) : (++setBShortIdx);
+      const qNumStr = isEnglish ? `${numVal}.` : `${toBengaliNumber(numVal)}।`;
       const qPara = si.querySelector('p') || si.firstElementChild;
       if (qPara) {
-        (qPara as HTMLElement).style.textIndent = '';
-        (qPara as HTMLElement).style.paddingLeft = '';
-        let numEl = qPara.querySelector('strong.q-num, strong[contenteditable="false"]');
-        if (!numEl) {
-          const firstStrong = qPara.querySelector('strong');
-          if (firstStrong && /^[০-৯\d]+[।.)]/.test(firstStrong.textContent?.trim() || '')) {
-            firstStrong.removeAttribute('contenteditable');
-            firstStrong.classList.add('q-num');
-            firstStrong.textContent = qNumStr;
-            (firstStrong as HTMLElement).style.display = 'inline';
-            (firstStrong as HTMLElement).style.marginRight = '6px';
-            (firstStrong as HTMLElement).style.userSelect = 'text';
-          } else {
-            qPara.innerHTML = qPara.innerHTML.replace(/^[০-৯\d]+\s*[।.)]\s*/, '');
-            const strong = document.createElement('strong');
-            strong.removeAttribute('contenteditable');
-            strong.className = 'q-num';
-            strong.style.display = 'inline';
-            strong.style.marginRight = '6px';
-            strong.style.userSelect = 'text';
-            strong.textContent = qNumStr;
-            qPara.insertBefore(strong, qPara.firstChild);
-          }
-        } else {
-          numEl.textContent = qNumStr;
-          numEl.classList.add('q-num');
-          numEl.removeAttribute('contenteditable');
-          (numEl as HTMLElement).style.display = 'inline';
-          (numEl as HTMLElement).style.marginRight = '6px';
-          (numEl as HTMLElement).style.userSelect = 'text';
-        }
+        applyQNumToElement(qPara, qNumStr);
       }
     });
+    if (setBEl) nextShort = setBShortIdx;
   }
 
   // 3. Process structured MCQ items (separate counter starting from 1)
   const mcqItems = Array.from(container.querySelectorAll('.mcq-item'));
   if (mcqItems.length > 0) {
-    mcqItems.forEach((mcq, mIdx) => {
-      const qNumStr = isEnglish ? `${mIdx + 1}.` : `${toBengaliNumber(mIdx + 1)}।`;
+    let setBMcqIdx = 0;
+    mcqItems.forEach((mcq) => {
+      const beforeSetB = isBeforeSetB(mcq);
+      const numVal = beforeSetB ? (++nextMcq) : (++setBMcqIdx);
+      const qNumStr = isEnglish ? `${numVal}.` : `${toBengaliNumber(numVal)}।`;
       const qPara = mcq.querySelector('.mcq-question') || mcq.firstElementChild;
       if (qPara) {
-        (qPara as HTMLElement).style.textIndent = '';
-        (qPara as HTMLElement).style.paddingLeft = '';
-        let numEl = qPara.querySelector('strong.q-num, strong[contenteditable="false"]');
-        if (!numEl) {
-          const firstStrong = qPara.querySelector('strong');
-          if (firstStrong && /^[০-৯\d]+[।.)]/.test(firstStrong.textContent?.trim() || '')) {
-            firstStrong.removeAttribute('contenteditable');
-            firstStrong.classList.add('q-num');
-            firstStrong.textContent = qNumStr;
-            (firstStrong as HTMLElement).style.display = 'inline';
-            (firstStrong as HTMLElement).style.marginRight = '6px';
-            (firstStrong as HTMLElement).style.userSelect = 'text';
-          } else {
-            qPara.innerHTML = qPara.innerHTML.replace(/^[০-৯\d]+\s*[।.)]\s*/, '');
-            const strong = document.createElement('strong');
-            strong.removeAttribute('contenteditable');
-            strong.className = 'q-num';
-            strong.style.display = 'inline';
-            strong.style.marginRight = '6px';
-            strong.style.userSelect = 'text';
-            strong.textContent = qNumStr;
-            qPara.insertBefore(strong, qPara.firstChild);
-          }
-        } else {
-          numEl.textContent = qNumStr;
-          numEl.classList.add('q-num');
-          numEl.removeAttribute('contenteditable');
-          (numEl as HTMLElement).style.display = 'inline';
-          (numEl as HTMLElement).style.marginRight = '6px';
-          (numEl as HTMLElement).style.userSelect = 'text';
-        }
+        applyQNumToElement(qPara, qNumStr);
       }
     });
+    if (setBEl) nextMcq = setBMcqIdx;
   }
 
   // 4. Fallback: Loose paragraphs if items were unwrapped
   if (cqItems.length === 0 && mcqItems.length === 0 && shortItems.length === 0) {
     const paras = Array.from(container.querySelectorAll('p'));
-    let cqCounter = 0;
     let currentSubIdx = 0;
     const marks = isEnglish ? ['1', '2', '3', '4'] : ['১', '২', '৩', '৪'];
 
@@ -537,42 +524,19 @@ export function ensureQuestionIntegrity(container: HTMLElement, isEnglish = fals
         const nextIsSub = nextP && /(?:^|\s)(?:(?:\(?\s*[ক-ঘ]\s*[.)\]]|\(\s*[ক-ঘ]\s*\)))/i.test(nextP.textContent?.trim() || '');
         if (nextIsSub || p.classList.contains('cq-stimulus') || p.classList.contains('mcq-question')) {
           p.classList.add('cq-stimulus');
-          (p as HTMLElement).style.textIndent = '';
-          (p as HTMLElement).style.paddingLeft = '';
           currentSubIdx = 0;
-          const qNumStr = isEnglish ? `${cqCounter + 1}.` : `${toBengaliNumber(cqCounter + 1)}।`;
-          let numEl = p.querySelector('strong.q-num, strong[contenteditable="false"]');
-          if (!numEl) {
-            const firstStrong = p.querySelector('strong');
-            if (firstStrong && /^[০-৯\d]+[।.)]/.test(firstStrong.textContent?.trim() || '')) {
-              firstStrong.removeAttribute('contenteditable');
-              firstStrong.classList.add('q-num');
-              firstStrong.textContent = qNumStr;
-              (firstStrong as HTMLElement).style.display = 'inline';
-              (firstStrong as HTMLElement).style.marginRight = '6px';
-              (firstStrong as HTMLElement).style.userSelect = 'text';
-            } else {
-              p.innerHTML = p.innerHTML.replace(/^[০-৯\d]+\s*[।.)]\s*/, '');
-              const strong = document.createElement('strong');
-              strong.removeAttribute('contenteditable');
-              strong.className = 'q-num';
-              strong.style.display = 'inline';
-              strong.style.marginRight = '6px';
-              strong.style.userSelect = 'text';
-              strong.textContent = qNumStr;
-              p.insertBefore(strong, p.firstChild);
-            }
-          } else {
-            numEl.textContent = qNumStr;
-            numEl.classList.add('q-num');
-            numEl.removeAttribute('contenteditable');
-            (numEl as HTMLElement).style.display = 'inline';
-            (numEl as HTMLElement).style.marginRight = '6px';
-            (numEl as HTMLElement).style.userSelect = 'text';
-          }
-          cqCounter++;
+          const numVal = ++nextCq;
+          const qNumStr = isEnglish ? `${numVal}.` : `${toBengaliNumber(numVal)}।`;
+          applyQNumToElement(p, qNumStr);
         }
       }
     });
   }
+
+  return {
+    cq: setBEl && cqItems.length === 0 && shortItems.length === 0 && mcqItems.length === 0 ? 0 : nextCq,
+    short: nextShort,
+    mcq: nextMcq,
+    hasSetB: Boolean(setBEl),
+  };
 }
