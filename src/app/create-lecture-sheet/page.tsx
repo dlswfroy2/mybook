@@ -1117,7 +1117,7 @@ function EditableContentArea({
       // If content has wrapper divs like .ai-generated-block or single container element, unwrap so individual paragraphs/lines can flow across pages
       Array.from(el.children).forEach((child) => {
         const ch = child as HTMLElement;
-        if (ch.classList?.contains('ai-generated-block') || (el.childNodes.length === 1 && /^(DIV|SECTION|ARTICLE)$/i.test(ch.tagName) && !ch.classList.contains('custom-table-container'))) {
+        if (ch.classList?.contains('ai-generated-block') || ch.classList?.contains('answer-qa-card') || ch.classList?.contains('answer-sheet-header') || (el.childNodes.length === 1 && /^(DIV|SECTION|ARTICLE)$/i.test(ch.tagName) && !ch.classList.contains('custom-table-container'))) {
           while (ch.firstChild) {
             el.insertBefore(ch.firstChild, ch);
           }
@@ -2873,7 +2873,7 @@ function CreateLectureSheetContent() {
         if (node.nodeType === Node.ELEMENT_NODE) {
           const el = node as HTMLElement;
           const tag = el.tagName.toUpperCase();
-          if (el.classList.contains('ai-generated-block') || el.classList.contains('template-section')) {
+          if (el.classList.contains('ai-generated-block') || el.classList.contains('template-section') || el.classList.contains('answer-qa-card') || el.classList.contains('answer-sheet-header')) {
             extractBlocks(el);
           } else if (/^(P|H[1-6]|TABLE|BLOCKQUOTE|UL|OL|LI|DIV|HR|SECTION|ARTICLE)$/.test(tag)) {
             if (el.querySelector('br') && !el.closest('table') && !el.classList.contains('custom-table-container') && el.querySelectorAll('table, svg, img').length === 0) {
@@ -4660,10 +4660,10 @@ function CreateLectureSheetContent() {
       {isPrintMode && (
         <div className="print-view-container flex flex-col h-screen fixed inset-0 top-0 left-0 bg-slate-100 z-[40] font-kalpurush overflow-hidden">
           <header className="no-print bg-white border-b shrink-0 shadow-sm z-50 select-none">
-            {/* Tier 1 / Main Row: Always fits perfectly */}
-            <div className="h-11 md:h-12 flex items-center justify-between px-2 sm:px-4">
-              {/* Left: Sidebar toggle + Back to Editor + Library */}
-              <div className="flex items-center gap-1 sm:gap-2 shrink-0">
+            {/* Tier 1 / Main Row: Always fits cleanly on both mobile & desktop without overlapping */}
+            <div className="min-h-11 md:min-h-12 flex items-center justify-between gap-1.5 sm:gap-2 px-2 sm:px-3 py-1 w-full max-w-full overflow-hidden">
+              {/* Left: Sidebar toggle + Back to Editor + Library + Question Bank + Title */}
+              <div className="flex items-center gap-1 sm:gap-1.5 min-w-0 flex-1 overflow-hidden">
                 <Button
                   variant="ghost"
                   size="icon"
@@ -4681,38 +4681,41 @@ function CreateLectureSheetContent() {
                     p.delete('print');
                     router.push(`${window.location.pathname}?${p.toString()}`);
                   }}
-                  className="h-8 gap-1 font-bold border-indigo-200 text-indigo-800 bg-indigo-50/70 hover:bg-indigo-100 px-2 sm:px-2.5 shrink-0 text-xs"
+                  className="h-8 gap-1 font-bold border-indigo-200 text-indigo-800 bg-indigo-50/70 hover:bg-indigo-100 px-2 shrink-0 text-xs"
                   title="মেইন এডিটরে ফিরে যান"
                 >
-                  <ArrowLeft className="w-3.5 h-3.5" /> <span className="inline">মেইন এডিটর</span>
+                  <ArrowLeft className="w-3.5 h-3.5" /> <span className="hidden sm:inline">মেইন এডিটর</span>
                 </Button>
-                <Link href="/my-questions">
+                <Link href="/my-questions" className="shrink-0">
                   <Button
                     variant="outline"
                     size="sm"
-                    className="h-8 gap-1 font-bold border-slate-300 text-slate-700 bg-white hover:bg-slate-50 px-2 sm:px-2.5 shrink-0 text-xs"
+                    className="h-8 gap-1 font-bold border-slate-300 text-slate-700 bg-white hover:bg-slate-50 px-2 shrink-0 text-xs"
                     title="আমার লাইব্রেরিতে যান"
                   >
-                    <Library className="w-3.5 h-3.5 text-indigo-600" /> <span className="hidden sm:inline">লাইব্রেরি</span>
+                    <Library className="w-3.5 h-3.5 text-indigo-600" /> <span className="hidden lg:inline">লাইব্রেরি</span>
                   </Button>
                 </Link>
-                <Link href="/question-bank">
+                <Link href="/question-bank" className="shrink-0">
                   <Button
                     variant="outline"
                     size="sm"
-                    className="h-8 gap-1 font-bold border-indigo-200 text-indigo-700 bg-white hover:bg-indigo-50 px-2 sm:px-2.5 shrink-0 text-xs"
+                    className="h-8 gap-1 font-bold border-indigo-200 text-indigo-700 bg-white hover:bg-indigo-50 px-2 shrink-0 text-xs"
                     title="প্রশ্ন ব্যাংকে যান"
                   >
-                    <BrainCircuit className="w-3.5 h-3.5 text-indigo-600" /> <span className="hidden sm:inline">প্রশ্ন ব্যাংক</span>
+                    <BrainCircuit className="w-3.5 h-3.5 text-indigo-600" /> <span className="hidden lg:inline">প্রশ্ন ব্যাংক</span>
                   </Button>
                 </Link>
-                <h3 className="font-bold text-sm hidden lg:inline text-slate-800 truncate max-w-xs xl:max-w-md ml-1">
+                <h3
+                  className="font-bold text-xs hidden xl:block text-slate-800 truncate min-w-0 ml-1"
+                  title={`প্রিন্ট প্রিভিউ ও লেআউট${data.topic ? ` - ${data.topic}` : ''}`}
+                >
                   প্রিন্ট প্রিভিউ ও লেআউট {data.topic ? `- ${data.topic}` : ''}
                 </h3>
               </div>
 
               {/* Desktop Middle Tools (Font, Zoom, Ruler, Page Count) */}
-              <div className="hidden md:flex items-center gap-1.5 sm:gap-2">
+              <div className="hidden md:flex items-center gap-1 lg:gap-1.5 shrink-0">
                 {/* ফন্ট সাইজ কন্ট্রোল */}
                 <div className="flex items-center bg-slate-100 rounded-lg p-0.5 border border-slate-200 gap-0.5 shrink-0" title="ফন্ট সাইজ পরিবর্তন করুন">
                   <button
@@ -4788,26 +4791,26 @@ function CreateLectureSheetContent() {
                   variant={showRuler ? "secondary" : "ghost"}
                   size="sm"
                   onClick={() => setShowRuler(prev => !prev)}
-                  className={cn("h-8 text-xs font-bold gap-1 px-2.5", showRuler && "bg-indigo-100 text-indigo-700")}
+                  className={cn("h-8 text-xs font-bold gap-1 px-2 shrink-0", showRuler && "bg-indigo-100 text-indigo-700")}
                   title="রুলার দেখান / লুকান"
                 >
                   <Ruler className="w-3.5 h-3.5" />
-                  <span>রুলার</span>
+                  <span className="hidden lg:inline">রুলার</span>
                 </Button>
 
                 {/* পেজ সংখ্যা ব্যাজ */}
-                <div className="text-[11px] font-bold text-slate-600 bg-slate-100 px-2 py-1 rounded-md border border-slate-200 shrink-0">
-                  মোট পাতা: {toBengaliNumber(paginatedPages.length)}
+                <div className="text-[11px] font-bold text-slate-600 bg-slate-100 px-2 py-1 rounded-md border border-slate-200 shrink-0 whitespace-nowrap">
+                  পাতা: {toBengaliNumber(paginatedPages.length)}
                 </div>
               </div>
 
               {/* Right: Save & Print (ALWAYS 100% visible on both mobile and desktop!) */}
-              <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+              <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
                 <Button 
                   size="sm" 
                   onClick={handleOpenSaveModal} 
                   disabled={saving} 
-                  className="h-8 gap-1 font-bold bg-green-600 hover:bg-green-700 text-white px-2.5 sm:px-3 shrink-0 text-xs shadow-xs" 
+                  className="h-8 gap-1 font-bold bg-green-600 hover:bg-green-700 text-white px-2 sm:px-2.5 shrink-0 text-xs shadow-xs whitespace-nowrap" 
                   title="সেভ ও PDF তৈরি করুন"
                 >
                   {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />} <span>সেভ ও PDF</span>
@@ -4815,7 +4818,7 @@ function CreateLectureSheetContent() {
                 <Button 
                   size="sm" 
                   onClick={() => window.print()} 
-                  className="h-8 gap-1 font-bold bg-primary hover:bg-primary/90 text-white px-2.5 sm:px-3.5 shrink-0 text-xs shadow-xs" 
+                  className="h-8 gap-1 font-bold bg-primary hover:bg-primary/90 text-white px-2 sm:px-3 shrink-0 text-xs shadow-xs whitespace-nowrap" 
                   title="প্রিন্ট করুন"
                 >
                   <Printer className="w-3.5 h-3.5" /> <span>প্রিন্ট</span>
@@ -4823,8 +4826,8 @@ function CreateLectureSheetContent() {
               </div>
             </div>
 
-            {/* Tier 2 / Mobile-only Formatting & Zoom Bar: 100% visible, perfectly sized */}
-            <div className="flex md:hidden items-center justify-between px-2 py-1 bg-slate-50 border-t border-slate-200 text-xs gap-1">
+            {/* Tier 2 / Mobile-only Formatting & Zoom Bar: 100% visible, horizontally safe */}
+            <div className="flex md:hidden items-center justify-between px-2 py-1 bg-slate-50 border-t border-slate-200 text-xs gap-1 overflow-x-auto">
               {/* Mobile Font Size +/- */}
               <div className="flex items-center bg-white rounded-md p-0.5 border border-slate-300 gap-0.5 shrink-0">
                 <button
@@ -5510,6 +5513,16 @@ function CreateLectureSheetContent() {
         .content-area table { width: 100% !important; border-collapse: collapse !important; margin: 10px 0 !important; border: 1.5px solid #222 !important; }
         .content-area table td, .content-area table th { border: 1px solid #333 !important; min-width: 35px !important; height: 32px !important; min-height: 32px !important; padding: 8px 10px !important; vertical-align: top !important; word-break: break-word !important; }
         .content-area table th { background-color: #f1f5f9 !important; font-weight: bold !important; }
+        .content-area .answer-sheet-header,
+        .content-area .answer-meta-table,
+        .content-area .mcq-answer-grid-section { column-span: all !important; -webkit-column-span: all !important; }
+        .content-area table.answer-meta-table,
+        .content-area table.mcq-answer-table { margin: 4px 0 8px 0 !important; border: 1px solid #000 !important; table-layout: auto !important; }
+        .content-area table.answer-meta-table td,
+        .content-area table.mcq-answer-table td { min-width: 0 !important; height: auto !important; min-height: 0 !important; padding: 3px 5px !important; border: 1px solid #000 !important; word-break: normal !important; }
+        .content-area .answer-q-row,
+        .content-area .answer-a-header,
+        .content-area .answer-a-line { box-sizing: border-box !important; }
         .content-area p { margin: 0 0 4px 0; }
         @media screen {
           body { pointer-events: auto !important; }

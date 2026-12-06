@@ -3,7 +3,7 @@
 /**
  * @fileOverview Dedicated Answer Sheet & Solution AI Flow.
  * Strictly solves questions of any subject/class (CQ, MCQ, Short, Math, Science, English, Bangla)
- * from Question Bank selections, saved project files, chapter specs, pasted text, or scanned PDF/image pages.
+ * and returns structured Question + Answer pairs (with MCQ option letter extraction) formatted for boxed Answer Sheets.
  */
 
 import { createAiClient, getAvailableApiKeys, CANDIDATE_MODELS } from '@/ai/genkit';
@@ -14,6 +14,15 @@ export interface AnswerSheetQuestionItem {
   type?: 'creative' | 'mcq' | 'short' | 'other';
   text: string;
   boardTag?: string;
+  imageUrl?: string;
+}
+
+export interface SolvedQaItem {
+  number: number;
+  questionType?: 'creative' | 'mcq' | 'short' | 'other';
+  mcqOption?: string;
+  questionText: string;
+  answerText: string;
   imageUrl?: string;
 }
 
@@ -32,6 +41,7 @@ export interface SolveAnswerSheetFromImagesInput {
   mcqStyle?: 'with_explanation' | 'key_only';
   pageImages: string[];
   pageRangeLabel?: string;
+  startingQuestionNumber?: number;
 }
 
 export interface SolveAnswerSheetByChapterInput {
@@ -45,42 +55,95 @@ export interface SolveAnswerSheetByChapterInput {
 export interface SolveAnswerSheetResult {
   success: boolean;
   solutionText: string;
+  qaItems?: SolvedQaItem[];
   error?: string;
 }
 
-function getCoreSolverInstructions(mcqStyle: 'with_explanation' | 'key_only' = 'with_explanation'): string {
+function isGeminiSupportedRasterImage(url?: string): boolean {
+  if (!url) return false;
+  const lower = url.trim().toLowerCase();
+  if (lower.startsWith('data:image/svg+xml')) return false;
+  if (
+    lower.startsWith('data:image/jpeg;base64,') ||
+    lower.startsWith('data:image/jpg;base64,') ||
+    lower.startsWith('data:image/png;base64,') ||
+    lower.startsWith('data:image/webp;base64,')
+  ) {
+    return true;
+  }
+  if ((lower.startsWith('https://') || lower.startsWith('http://')) && !lower.endsWith('.svg')) {
+    return true;
+  }
+  return false;
+}
+
+function extractSvgTextLabels(svgDataUri?: string): string {
+  if (!svgDataUri || !svgDataUri.toLowerCase().includes('svg')) return '';
+  try {
+    const commaIdx = svgDataUri.indexOf(',');
+    const raw = commaIdx >= 0 ? svgDataUri.slice(commaIdx + 1) : svgDataUri;
+    const decoded = svgDataUri.includes(';base64,')
+      ? Buffer.from(raw, 'base64').toString('utf8')
+      : decodeURIComponent(raw);
+    const labels = [...decoded.matchAll(/<text[^>]*>([\s\S]*?)<\/text>/gi)]
+      .map(m => m[1].replace(/<[^>]+>/g, '').trim())
+      .filter(Boolean);
+    return labels.length > 0 ? `[চিত্রের টেক্সট/লেবেল: ${labels.join(', ')}]` : '';
+  } catch {
+    return '';
+  }
+}
+
+function getCoreSolverInstructions(mcqStyle: 'with_explanation' | 'key_only' = 'key_only'): string {
   const mcqRule =
     mcqStyle === 'key_only'
-      ? `বহুনির্বাচনী (MCQ) উত্তরের নিয়ম: প্রতিটি MCQ-এর শুধু সঠিক অপশন ও উত্তর লিখো (যেমন: "উত্তর: (গ) $\\sqrt{2}$") — বাড়তি ব্যাখ্যা দিবে না।`
-      : `বহুনির্বাচনী (MCQ) উত্তরের নিয়ম: প্রতিটি MCQ-এর সঠিক অপশন লিখে এক-দুই লাইনে সংক্ষিপ্ত ও নির্ভুল কারণ/হিসাব দেখাও (যেমন: "উত্তর: (গ) $\\frac{3}{4}$ — কারণ: ...")।`;
+      ? `বহুনির্বাচনী (MCQ) উত্তরের নিয়ম: TYPE: MCQ লিখবে, MCQ_OPTION অংশে শুধুমাত্র সঠিক অপশনের অক্ষর (যেমন: ক বা খ বা গ বা ঘ, ইংরেজি হলে a/b/c/d) লিখবে এবং ANSWER অংশে শুধু সঠিক অপশন ও উত্তর লিখবে (যেমন: "(গ) $\\sqrt{2}$")।`
+      : `বহুনির্বাচনী (MCQ) উত্তরের নিয়ম: TYPE: MCQ লিখবে, MCQ_OPTION অংশে সঠিক অপশনের অক্ষর (ক/খ/গ/ঘ বা a/b/c/d) লিখবে এবং ANSWER অংশে সঠিক অপশনসহ ১-২ লাইনে সংক্ষিপ্ত ও নির্ভুল কারণ/হিসাব লিখবে।`;
 
   return `তুমি একজন শীর্ষস্থানীয় সর্বজনীন অ্যাকাডেমিক পরীক্ষক ও “উত্তরপত্র বিশেষজ্ঞ AI”।
 তোমার একমাত্র কাজ হলো প্রদত্ত যেকোনো শ্রেণি ও বিষয়ের প্রতিটি প্রশ্নের শতভাগ নির্ভুল, ধাপে ধাপে এবং বোর্ড ও পাঠ্যবই-মানের আদর্শ উত্তরপত্র তৈরি করা।
 
+আউটপুট ফরম্যাট (অবশ্যই প্রতিটি প্রশ্ন ও উত্তর নিচের হুবহু কাঠামোতে আলাদা ব্লকে দেবে):
+===Q_START===
+TYPE: CQ অথবা MCQ অথবা SHORT
+MCQ_OPTION: শুধুমাত্র ক, খ, গ, ঘ (বা ইংরেজি হলে a, b, c, d) — যদি TYPE: MCQ না হয় তবে এটি খালি বা NONE লিখবে
+QUESTION: [এখানে মূল প্রশ্নটি সংক্ষেপে কিন্তু পরিপূর্ণভাবে লিখবে — উদ্দীপক/ক,খ,গ,ঘ বা MCQ অপশনসহ যদি থাকে]
+ANSWER:
+[এখানে প্রশ্নটির সম্পূর্ণ ও নিখুঁত উত্তর বা সমাধান লিখবে]
+===Q_END===
+
 কঠোর নিয়মাবলী (অবশ্যই মেনে চলবে):
-১. কোনো অপ্রয়োজনীয় ভূমিকা ("অবশ্যই", "নিচে উত্তর দেওয়া হলো", "আশা করি বুঝতে পেরেছেন") বা সমাপনী কথা লিখবে না। সরাসরি ১ম প্রশ্নের উত্তর থেকে শুরু করো।
-২. কোনো প্রশ্নের সম্পূর্ণ লেখা নতুন করে কপি করবে না; শুধু প্রশ্নের মূল নম্বর (যেমন: "১ নং প্রশ্নের উত্তর:" বা MCQ-এর জন্য "১।") এবং সংক্ষিপ্ত রেফারেন্স দিয়ে সরাসরি নিখুঁত উত্তর দাও। প্রদত্ত কোনো প্রশ্ন বাদ দিবে না।
-৩. সৃজনশীল (CQ) প্রশ্নের ক্ষেত্রে প্রতিটি উপ-প্রশ্ন (ক, খ, গ, ঘ) আলাদাভাবে শিরোনাম দিয়ে লিখবে:
-   - ক (জ্ঞানমূলক - ১ নম্বর): এক বা দুই বাক্যে সরাসরি নির্ভুল তথ্য/সংজ্ঞা।
-   - খ (অনুধাবনমূলক - ২ নম্বর): ১ম প্যারায় মূল উত্তর/জ্ঞান, ২য় প্যারায় প্রাসঙ্গিক কারণ/ব্যাখ্যা।
-   - গ (প্রয়োগমূলক - ৩ নম্বর) ও ঘ (উচ্চতর দক্ষতা - ৪ নম্বর): গণিত/বিজ্ঞানের ক্ষেত্রে "দেওয়া আছে", প্রয়োজনীয় সূত্র/তত্ত্ব, ধাপ-বাই-ধাপ নির্ভুল হিসাব ও একক, এবং শেষে "সুতরাং / অতএব ... (উত্তর)" লিখবে; মানবিক/সাহিত্য বিষয়ে উদ্দীপকের সাথে পাঠ্যবইয়ের সাদৃশ্য-বৈসাদৃশ্য, যুক্তি ও সিদ্ধান্ত স্পষ্টভাবে প্যারা আকারে লিখবে।
+১. কোনো অপ্রয়োজনীয় ভূমিকা ("অবশ্যই", "নিচে উত্তর দেওয়া হলো", "আশা করি...") বা সমাপনী কথা লিখবে না। সরাসরি প্রথম ===Q_START=== ব্লক দিয়ে শুরু করো।
+২. প্রদত্ত একটি প্রশ্নও বাদ দিবে না। প্রতিটি প্রশ্নের জন্য আলাদা ===Q_START=== ... ===Q_END=== ব্লক তৈরি করবে।
+৩. সৃজনশীল (CQ) প্রশ্নের ক্ষেত্রে TYPE: CQ লিখে ANSWER অংশে ক, খ, গ, ঘ প্রতিটি উপ-প্রশ্ন আলাদা প্যারা ও শিরোনাম দিয়ে লিখবে:
+   - ক (জ্ঞানমূলক): সরাসরি ১-২ বাক্যে নির্ভুল উত্তর।
+   - খ (অনুধাবনমূলক): মূল উত্তর + কারণ/ব্যাখ্যা।
+   - গ (প্রয়োগমূলক) ও ঘ (উচ্চতর দক্ষতা): গণিত/বিজ্ঞানের ক্ষেত্রে "দেওয়া আছে", সূত্র, ধাপে ধাপে নির্ভুল হিসাব ও একক, এবং শেষে "অতএব / সুতরাং ... (উত্তর)"; মানবিক/সাহিত্য বিষয়ে যুক্তি ও সিদ্ধান্ত।
 ৪. ${mcqRule}
 ৫. গাণিতিক, ভৌত ও রাসায়নিক সমীকরণ লেখার কঠোর নিয়ম:
    - সকল ভগ্নাংশ, বর্গমূল, ত্রিকোণমিতি, সূচক, লগারিদম, সমীকরণ ও প্রতীক অবশ্যই $...$ অথবা আলাদা লাইনে $$...$$ (LaTeX)-এর ভেতরে লিখবে। যেমন: $\\frac{a}{b}$, $\\sqrt{5}$, $\\sin^2\\theta + \\cos^2\\theta = 1$, $H_2SO_4$, $\\rightarrow$।
-   - LaTeX ব্যাকস্ল্যাশ (যেমন \\frac, \\theta, \\right) যেন সম্পূর্ণ অক্ষত থাকে; সাধারণ টেক্সট অংশ পরিষ্কার বাংলা বা ইংরেজিতে লিখবে।
-৬. ইংরেজি বিষয়ের ক্ষেত্রে (Passage MCQ, Question-Answer, Gap Filling/Cloze Test, Right Form of Verbs, Transformation, Narration, Punctuation, Writing): প্রতিটি আইটেম (a), (b), (c)... অনুসারে গ্রামাটিক্যাল ব্যাখ্যা/কারণসহ নির্ভুল উত্তর দিবে।
-৭. মার্কডাউন প্রতীক (যেমন ###, ##, **, *) যথাসম্ভব এড়িয়ে চলো; এর বদলে স্পষ্ট বাংলা শিরোনাম ও <strong>...</strong> বা সাধারণ পরিচ্ছন্ন লাইন ব্যবহার করো।
-৮. প্রতিটি হিসাব নিজে পুনরায় যাচাই করে নিশ্চিত হও যেন উত্তর শতভাগ সঠিক হয়।`;
+   - LaTeX ব্যাকস্ল্যাশ (যেমন \\frac, \\theta, \\right) সম্পূর্ণ অক্ষত রাখবে।
+৬. ইংরেজি বিষয়ের ক্ষেত্রে (Passage, Cloze Test, Right Form of Verbs, Transformation, Narration, Punctuation, Writing): প্রতিটি আইটেম (a), (b), (c)... অনুসারে নির্ভুল উত্তর ও প্রয়োজনীয় গ্রামার ব্যাখ্যা দেবে।
+৭. মার্কডাউন চিহ্ন (###, ##, **, *) ব্যবহার করবে না; গুরুত্বপূর্ণ শিরোনামে <strong>...</strong> ব্যবহার করতে পারো। QUESTION অংশে "প্রশ্ন-১:" লিখবে না এবং ANSWER অংশে "উত্তর বা সমাধানঃ" লিখবে না।
+৮. ভাষার কঠোর নিয়ম: ইংরেজি বিষয় ছাড়া অন্যান্য সব বিষয়ের (গণিত, বিজ্ঞান, ইতিহাস, ভূগোল, বাংলা ইত্যাদি) সম্পূর্ণ উত্তর ও ব্যাখ্যা ১০০% প্রাঞ্জল বাংলা ভাষায় লিখবে। কখনোই ইংরেজিতে কোনো অভ্যন্তরীণ চিন্তা, মন্তব্য বা "Wait...", "Let's...", "Actually...", "This is..." জাতীয় কথা লিখবে না। কোনো প্রশ্নে ত্রুটি মনে হলে অতিরিক্ত মন্তব্য না করে সরাসরি প্রদত্ত তথ্য অনুযায়ী বাংলায় সমাধান দেবে।
+৯. প্রতিটি হিসাব নিজে পুনরায় যাচাই করে শতভাগ নির্ভুল উত্তর দেবে।`;
 }
 
-function cleanSolutionOutput(raw: string): string {
+function cleanBlockText(raw: string): string {
   if (!raw) return '';
   let text = repairCorruptedLatex(raw.trim());
-
-  // Remove accidental markdown code fences
   text = text.replace(/^```(?:html|markdown|text)?\s*/i, '').replace(/```\s*$/i, '').trim();
 
-  // Convert markdown bold **text** safely outside $...$ math expressions
+  // Strip any leaked template/block tags or English internal reasoning lines
+  text = text
+    .replace(/===Q_START===|===Q_END===/gi, '')
+    .replace(/^\s*(?:TYPE|MCQ_OPTION)\s*:.*$/gim, '')
+    .replace(/^\s*(?:QUESTION|ANSWER)\s*:\s*/gim, '')
+    .replace(
+      /^\s*(?:Wait,|Let's|Let me|Actually,|This is (?:getting|usually)|I will solve|Looking at Q\d+|Let us assume|Let's start the output).*$/gim,
+      ''
+    );
+
   const mathTokens: string[] = [];
   text = text.replace(/(\$\$[\s\S]+?\$\$|\$[^$\n]+?\$)/g, (m) => {
     const idx = mathTokens.length;
@@ -92,14 +155,101 @@ function cleanSolutionOutput(raw: string): string {
     .replace(/^#{1,6}\s*(.+)$/gm, '<strong>$1</strong>')
     .replace(/\*\*([^*]+?)\*\*/g, '<strong>$1</strong>')
     .replace(/^[\*\-]\s+/gm, '• ')
-    .replace(/\*/g, '');
+    .replace(/\*/g, '')
+    // Remove stray unmatched single $ left over from truncated formulas
+    .replace(/\$/g, '');
 
   text = text.replace(/\uE004M(\d+)\uE005/g, (_, idx) => mathTokens[Number(idx)] ?? '');
-
-  return text.trim();
+  return text.replace(/\n{3,}/g, '\n\n').trim();
 }
 
-async function generateWithTimeout(client: any, options: any, timeoutMs = 42000): Promise<any> {
+function extractMcqLetter(rawOption: string, answerText: string): string {
+  const fromField = rawOption.trim().match(/([কখগঘ]|[a-d])/i);
+  if (fromField) return fromField[1].toLowerCase() === fromField[1] && /[a-d]/.test(fromField[1]) ? fromField[1] : fromField[1];
+
+  const fromAns = answerText.trim().match(/(?:সঠিক\s*উত্তর\s*[:ঃ]?\s*|উত্তর\s*[:ঃ]?\s*)?\(?([কখগঘ]|[a-d])\)?[।.)\s]/i);
+  if (fromAns) return fromAns[1];
+  return '';
+}
+
+function mapRawType(rawType: string): 'creative' | 'mcq' | 'short' | 'other' {
+  const t = rawType.trim().toUpperCase();
+  if (t.includes('MCQ') || t.includes('বহুনির্বাচনী')) return 'mcq';
+  if (t.includes('CQ') || t.includes('CREATIVE') || t.includes('সৃজনশীল')) return 'creative';
+  if (t.includes('SHORT') || t.includes('সংক্ষিপ্ত')) return 'short';
+  return 'other';
+}
+
+function parseQaBlocks(rawOutput: string, startNum = 1): SolvedQaItem[] {
+  let cleanedRaw = repairCorruptedLatex(rawOutput.trim());
+  const firstStartIdx = cleanedRaw.indexOf('===Q_START===');
+  if (firstStartIdx >= 0) {
+    cleanedRaw = cleanedRaw.slice(firstStartIdx);
+  }
+
+  const blockRegex = /===Q_START===([\s\S]*?)(?====Q_END===|===Q_START===|$)/gi;
+  const matches = [...cleanedRaw.matchAll(blockRegex)];
+
+  if (matches.length > 0) {
+    const parsed: SolvedQaItem[] = [];
+    matches.forEach((m, idx) => {
+      const inner = (m[1] || '').trim();
+      const typeMatch = inner.match(/TYPE\s*:\s*([^\n]+)/i);
+      const optMatch = inner.match(/MCQ_OPTION\s*:\s*([^\n]+)/i);
+      const qMatch = inner.match(/QUESTION\s*:\s*([\s\S]*?)(?=\n\s*ANSWER\s*:)/i);
+      const aMatch = inner.match(/ANSWER\s*:\s*([\s\S]*)$/i);
+
+      let qText = qMatch ? qMatch[1].trim() : '';
+      let aText = aMatch ? aMatch[1].trim() : inner;
+
+      qText = qText.replace(/^(?:প্রশ্ন\s*[-–]?\s*[০-৯0-9]+\s*[:।.)]?\s*)/i, '').trim();
+      aText = aText.replace(/^(?:উত্তর\s*(?:বা\s*সমাধান)?\s*[:ঃ]?\s*)/i, '').trim();
+
+      let qType = mapRawType(typeMatch ? typeMatch[1] : '');
+      const rawOpt = optMatch ? optMatch[1].trim() : '';
+      const validRawOpt = rawOpt && !/none|n\/a|খালি|নেই/i.test(rawOpt) ? rawOpt : '';
+      const mcqOption = qType === 'mcq' || validRawOpt ? extractMcqLetter(validRawOpt, aText) : '';
+      if (qType === 'other' && /\(ক\).*\(খ\)/.test(qText) && mcqOption) {
+        qType = 'mcq';
+      }
+
+      parsed.push({
+        number: startNum + idx,
+        questionType: qType,
+        mcqOption: mcqOption || undefined,
+        questionText: cleanBlockText(qText),
+        answerText: cleanBlockText(aText),
+      });
+    });
+    if (parsed.length > 0) return parsed;
+  }
+
+  // Fallback if model returned unstructured text
+  const splitChunks = cleanedRaw
+    .split(/\n(?=(?:<strong>)?\s*(?:প্রশ্ন\s*[-–]?\s*[০-৯0-9]+|[০-৯0-9]+\s*নং প্রশ্নের উত্তর))/i)
+    .map(s => s.trim())
+    .filter(Boolean);
+
+  if (splitChunks.length > 0) {
+    return splitChunks.map((chunk, idx) => ({
+      number: startNum + idx,
+      questionType: 'other',
+      questionText: '',
+      answerText: cleanBlockText(chunk),
+    }));
+  }
+
+  return [
+    {
+      number: startNum,
+      questionType: 'other',
+      questionText: '',
+      answerText: cleanBlockText(cleanedRaw),
+    },
+  ];
+}
+
+async function generateWithTimeout(client: any, options: any, timeoutMs = 45000): Promise<any> {
   return Promise.race([
     client.generate(options),
     new Promise((_, reject) =>
@@ -123,15 +273,26 @@ async function runPromptWithFallback(promptParts: Array<{ text?: string; media?:
             prompt: promptParts,
             config: {
               temperature: 0.2,
-              maxOutputTokens: 8192,
+              maxOutputTokens: 16384,
             },
           },
-          42000
+          55000
         );
 
-        const text = response?.text || '';
+        // Extract only final answer text parts, excluding any model reasoning/thought parts
+        const contentParts = response?.message?.content;
+        let text = '';
+        if (Array.isArray(contentParts)) {
+          text = contentParts
+            .filter((p: any) => p && typeof p.text === 'string' && !p.reasoning)
+            .map((p: any) => p.text)
+            .join('');
+        }
+        if (!text) {
+          text = response?.text || '';
+        }
         if (text && text.trim().length > 10) {
-          return cleanSolutionOutput(text);
+          return text;
         }
         lastError = 'AI থেকে খালি উত্তর পাওয়া গেছে।';
       } catch (err: any) {
@@ -141,7 +302,7 @@ async function runPromptWithFallback(promptParts: Array<{ text?: string; media?:
           continue;
         }
         if (msg.includes('429') || msg.includes('quota') || msg.includes('limit') || msg.includes('API key')) {
-          break; // Try next API key
+          break;
         }
       }
     }
@@ -150,49 +311,98 @@ async function runPromptWithFallback(promptParts: Array<{ text?: string; media?:
   throw new Error(`সমাধান তৈরি ব্যর্থ হয়েছে: ${lastError}`);
 }
 
+function itemsToPlainText(items: SolvedQaItem[]): string {
+  return items
+    .map(item =>
+      item.questionType === 'mcq' && item.mcqOption
+        ? `${item.number}। ${item.mcqOption}${item.answerText ? ` (${item.answerText})` : ''}`
+        : `প্রশ্ন-${item.number}: ${item.questionText}\nউত্তর বা সমাধানঃ\n${item.answerText}`
+    )
+    .join('\n\n');
+}
+
 export async function solveAnswerSheetQuestions(
   input: SolveAnswerSheetQuestionsInput
 ): Promise<SolveAnswerSheetResult> {
   try {
     if (!input.questions || input.questions.length === 0) {
-      return { success: false, solutionText: '', error: 'সমাধান করার জন্য কোনো প্রশ্ন পাওয়া যায়নি।' };
+      return { success: false, solutionText: '', qaItems: [], error: 'সমাধান করার জন্য কোনো প্রশ্ন পাওয়া যায়নি।' };
     }
 
     const promptParts: Array<{ text?: string; media?: { url: string } }> = [
       {
-        text: `${getCoreSolverInstructions(input.mcqStyle || 'with_explanation')}
+        text: `${getCoreSolverInstructions(input.mcqStyle || 'key_only')}
 
 শ্রেণি: ${input.className}
 বিষয়: ${input.subject}
 ${input.chapter ? `অধ্যায় / শিরোনাম: ${input.chapter}\n` : ''}
-নিচে প্রদত্ত প্রতিটি প্রশ্নের (চিত্রসহ থাকলে চিত্র বিশ্লেষণ করে) ধারাবাহিক ও সম্পূর্ণ নির্ভুল উত্তরপত্র তৈরি করো:`,
+নিচে মোট ${input.questions.length}টি প্রশ্ন দেওয়া হয়েছে। প্রতিটি প্রশ্নের জন্য হুবহু ===Q_START=== ... ===Q_END=== কাঠামোতে TYPE, MCQ_OPTION (যদি MCQ হয়), QUESTION এবং ANSWER তৈরি করো:`,
       },
     ];
 
     for (const q of input.questions) {
       const typeLabel =
         q.type === 'creative'
-          ? 'সৃজনশীল প্রশ্ন'
+          ? 'সৃজনশীল প্রশ্ন (TYPE: CQ)'
           : q.type === 'mcq'
-          ? 'বহুনির্বাচনী (MCQ)'
+          ? 'বহুনির্বাচনী প্রশ্ন (TYPE: MCQ)'
           : q.type === 'short'
-          ? 'সংক্ষিপ্ত/লিখিত প্রশ্ন'
+          ? 'সংক্ষিপ্ত/লিখিত প্রশ্ন (TYPE: SHORT)'
           : 'প্রশ্ন';
       const tagStr = q.boardTag ? ` [${q.boardTag}]` : '';
+      const svgLabels = !isGeminiSupportedRasterImage(q.imageUrl) ? extractSvgTextLabels(q.imageUrl) : '';
+
       promptParts.push({
-        text: `\n---\nপ্রশ্ন ${q.index} (${typeLabel})${tagStr}:\n${repairCorruptedLatex(q.text)}`,
+        text: `\n---\nপ্রশ্ন ${q.index} (${typeLabel})${tagStr}:\n${repairCorruptedLatex(q.text)}${svgLabels ? `\n${svgLabels}` : ''}`,
       });
-      if (q.imageUrl && (q.imageUrl.startsWith('data:image') || q.imageUrl.startsWith('http'))) {
-        promptParts.push({ media: { url: q.imageUrl } });
+      if (isGeminiSupportedRasterImage(q.imageUrl)) {
+        promptParts.push({ media: { url: q.imageUrl! } });
       }
     }
 
-    const solutionText = await runPromptWithFallback(promptParts);
-    return { success: true, solutionText };
+    const raw = await runPromptWithFallback(promptParts);
+    const startNum = input.questions[0]?.index || 1;
+    const parsed = parseQaBlocks(raw, startNum);
+
+    const mergedItems: SolvedQaItem[] =
+      parsed.length === input.questions.length
+        ? parsed.map((item, idx) => {
+            const orig = input.questions[idx];
+            const forcedType = orig.type && orig.type !== 'other' ? orig.type : item.questionType;
+            const resolvedOpt =
+              forcedType === 'mcq'
+                ? item.mcqOption || extractMcqLetter('', item.answerText)
+                : item.mcqOption;
+            return {
+              number: orig.index,
+              questionType: forcedType,
+              mcqOption: resolvedOpt || undefined,
+              questionText: cleanBlockText(orig.text) || item.questionText,
+              answerText: item.answerText,
+              imageUrl: orig.imageUrl,
+            };
+          })
+        : parsed.map((item, idx) => {
+            const orig = input.questions[idx];
+            const forcedType = orig?.type && orig.type !== 'other' ? orig.type : item.questionType;
+            return {
+              ...item,
+              questionType: forcedType,
+              questionText: item.questionText || cleanBlockText(orig?.text || ''),
+              imageUrl: orig?.imageUrl,
+            };
+          });
+
+    return {
+      success: true,
+      solutionText: itemsToPlainText(mergedItems),
+      qaItems: mergedItems,
+    };
   } catch (err: any) {
     return {
       success: false,
       solutionText: '',
+      qaItems: [],
       error: err?.message || 'প্রশ্নগুলোর সমাধান তৈরি করা যায়নি।',
     };
   }
@@ -203,32 +413,43 @@ export async function solveAnswerSheetFromImages(
 ): Promise<SolveAnswerSheetResult> {
   try {
     if (!input.pageImages || input.pageImages.length === 0) {
-      return { success: false, solutionText: '', error: 'কোনো ছবি বা PDF পৃষ্ঠা পাওয়া যায়নি।' };
+      return { success: false, solutionText: '', qaItems: [], error: 'কোনো ছবি বা PDF পৃষ্ঠা পাওয়া যায়নি।' };
     }
 
+    const validImages = input.pageImages.filter(img => isGeminiSupportedRasterImage(img));
+    if (validImages.length === 0) {
+      return { success: false, solutionText: '', qaItems: [], error: 'সমর্থিত ছবি (JPG/PNG) পাওয়া যায়নি।' };
+    }
+
+    const startNo = input.startingQuestionNumber || 1;
     const promptParts: Array<{ text?: string; media?: { url: string } }> = [
       {
-        text: `${getCoreSolverInstructions(input.mcqStyle || 'with_explanation')}
+        text: `${getCoreSolverInstructions(input.mcqStyle || 'key_only')}
 
 শ্রেণি: ${input.className}
 বিষয়: ${input.subject}
 ${input.chapter ? `অধ্যায়: ${input.chapter}\n` : ''}${input.pageRangeLabel ? `পৃষ্ঠা: ${input.pageRangeLabel}\n` : ''}
-নিচে দেওয়া স্ক্যান করা প্রশ্নপত্রের ছবি/পৃষ্ঠাগুলো মনোযোগ দিয়ে পড়ো। ছবিতে থাকা প্রতিটি প্রশ্ন (সৃজনশীল ক/খ/গ/ঘ, MCQ, সংক্ষিপ্ত, ইংরেজি বা গণিত/বিজ্ঞানের চিত্র ও সমীকরণসহ) ক্রমিক নম্বর অনুযায়ী একটিও বাদ না দিয়ে ধারাবাহিক ও নির্ভুল উত্তরপত্র তৈরি করো:`,
+নিচে দেওয়া স্ক্যান করা প্রশ্নপত্রের ছবি/পৃষ্ঠাগুলো মনোযোগ দিয়ে পড়ো। ছবিতে থাকা প্রতিটি প্রশ্ন (সৃজনশীল হলে TYPE: CQ, বহুনির্বাচনী হলে TYPE: MCQ এবং MCQ_OPTION-এ সঠিক অক্ষর, সংক্ষিপ্ত হলে TYPE: SHORT) প্রথমে QUESTION অংশে তুলে ধরো এবং ANSWER অংশে নির্ভুল সমাধান দাও। কোনো প্রশ্ন বাদ দেবে না:`,
       },
     ];
 
-    for (const imgUri of input.pageImages) {
-      if (imgUri && imgUri.startsWith('data:image')) {
-        promptParts.push({ media: { url: imgUri } });
-      }
+    for (const imgUri of validImages) {
+      promptParts.push({ media: { url: imgUri } });
     }
 
-    const solutionText = await runPromptWithFallback(promptParts);
-    return { success: true, solutionText };
+    const raw = await runPromptWithFallback(promptParts);
+    const parsed = parseQaBlocks(raw, startNo);
+
+    return {
+      success: true,
+      solutionText: itemsToPlainText(parsed),
+      qaItems: parsed,
+    };
   } catch (err: any) {
     return {
       success: false,
       solutionText: '',
+      qaItems: [],
       error: err?.message || 'স্ক্যান করা ফাইল থেকে সমাধান তৈরি করা যায়নি।',
     };
   }
@@ -239,16 +460,16 @@ export async function solveAnswerSheetByChapter(
 ): Promise<SolveAnswerSheetResult> {
   try {
     if (!input.subject || !input.chapter) {
-      return { success: false, solutionText: '', error: 'বিষয় ও অধ্যায় নির্বাচন করুন।' };
+      return { success: false, solutionText: '', qaItems: [], error: 'বিষয় ও অধ্যায় নির্বাচন করুন।' };
     }
 
     const customFocus = input.customInstruction?.trim()
       ? `\nবিশেষ নির্দেশনা / নির্দিষ্ট প্রশ্ন: ${input.customInstruction.trim()}`
-      : `\nনির্দেশনা: বাংলাদেশের NCTB পাঠ্যবই ও বোর্ড পরীক্ষার সিলেবাস অনুযায়ী এই অধ্যায়ের অনুশীলনীর গুরুত্বপূর্ণ অংক/প্রশ্ন ও বোর্ড-মানের সৃজনশীল-সংক্ষিপ্ত প্রশ্নের আদর্শ উত্তরপত্র সাজিয়ে সমাধান দাও (প্রশ্ন সংক্ষেপে উল্লেখ করে সরাসরি পূর্ণাঙ্গ উত্তর দাও)।`;
+      : `\nনির্দেশনা: বাংলাদেশের NCTB পাঠ্যবই ও বোর্ড পরীক্ষার সিলেবাস অনুযায়ী এই অধ্যায়ের অনুশীলনীর গুরুত্বপূর্ণ অংক/প্রশ্ন ও বোর্ড-মানের সৃজনশীল-সংক্ষিপ্ত প্রশ্নগুলোর আদর্শ উত্তরপত্র তৈরি করো। প্রতিটি প্রশ্নের পূর্ণ বিবরণ QUESTION অংশে এবং বিস্তারিত সমাধান ANSWER অংশে লিখো।`;
 
     const promptParts: Array<{ text?: string; media?: { url: string } }> = [
       {
-        text: `${getCoreSolverInstructions(input.mcqStyle || 'with_explanation')}
+        text: `${getCoreSolverInstructions(input.mcqStyle || 'key_only')}
 
 শ্রেণি: ${input.className}
 বিষয়: ${input.subject}
@@ -256,12 +477,19 @@ export async function solveAnswerSheetByChapter(
       },
     ];
 
-    const solutionText = await runPromptWithFallback(promptParts);
-    return { success: true, solutionText };
+    const raw = await runPromptWithFallback(promptParts);
+    const parsed = parseQaBlocks(raw, 1);
+
+    return {
+      success: true,
+      solutionText: itemsToPlainText(parsed),
+      qaItems: parsed,
+    };
   } catch (err: any) {
     return {
       success: false,
       solutionText: '',
+      qaItems: [],
       error: err?.message || 'অধ্যায়ভিত্তিক উত্তরপত্র তৈরি করা যায়নি।',
     };
   }
