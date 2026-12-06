@@ -61,10 +61,31 @@ function toCloudDocId(questionId: string): string {
   return questionId.startsWith('qb_') ? questionId : `qb_${questionId}`;
 }
 
+let inFlightSyncPromise: Promise<BankSyncResult> | null = null;
+
+function withTimeout<T>(promise: Promise<T>, ms: number, timeoutMessage: string): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(timeoutMessage)), ms);
+    promise.then(
+      (val) => {
+        clearTimeout(timer);
+        resolve(val);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
+
 function sanitizeForFirestore<T extends Record<string, any>>(obj: T): Record<string, any> {
   const out: Record<string, any> = {};
   for (const [k, v] of Object.entries(obj)) {
-    if (v !== undefined) {
+    if (v === undefined) continue;
+    if (Array.isArray(v)) {
+      out[k] = v.filter((item) => item !== undefined);
+    } else {
       out[k] = v;
     }
   }
@@ -193,20 +214,67 @@ function saveLocalBankQuestions(list: BankQuestion[]) {
 
 /**
  * Batch-write individual question documents to Firestore (`questions/{id}` with `isQuestionBank: true`).
+ * Uses small byte-safe chunks (<= 20 docs AND <= 150 KB UTF-8 per batch) + per-batch timeout so slow mobile networks never hang.
  */
-async function pushQuestionsToCloudCollection(db: Firestore, items: BankQuestion[]): Promise<void> {
-  if (!db || items.length === 0) return;
-  const BATCH_LIMIT = 350;
-  for (let i = 0; i < items.length; i += BATCH_LIMIT) {
-    const batch = writeBatch(db);
-    const slice = items.slice(i, i + BATCH_LIMIT);
-    for (const q of slice) {
-      if (!q?.id || !q?.content) continue;
-      const ref = doc(db, CLOUD_COLLECTION, toCloudDocId(q.id));
-      batch.set(ref, toCloudDocPayload(q), { merge: true });
+async function pushQuestionsToCloudCollection(
+  db: Firestore,
+  items: BankQuestion[],
+  onProgress?: (uploadedSoFar: number, total: number) => void
+): Promise<{ uploadedCount: number; failedError?: string }> {
+  if (!db || items.length === 0) return { uploadedCount: 0 };
+
+  // Group items into small byte-safe batches (max 20 docs & max 150 KB UTF-8 per batch)
+  const batches: Array<{ docs: BankQuestion[]; payloads: Record<string, any>[] }> = [];
+  let curDocs: BankQuestion[] = [];
+  let curPayloads: Record<string, any>[] = [];
+  let curBytes = 0;
+
+  for (const q of items) {
+    if (!q?.id || !q?.content) continue;
+    const payload = toCloudDocPayload(q);
+    const estBytes = typeof Blob !== 'undefined'
+      ? new Blob([JSON.stringify(payload)]).size
+      : JSON.stringify(payload).length * 2;
+
+    if (curDocs.length > 0 && (curDocs.length >= 15 || curBytes + estBytes > 80_000)) {
+      batches.push({ docs: curDocs, payloads: curPayloads });
+      curDocs = [];
+      curPayloads = [];
+      curBytes = 0;
     }
-    await batch.commit();
+    curDocs.push(q);
+    curPayloads.push(payload);
+    curBytes += estBytes;
   }
+  if (curDocs.length > 0) {
+    batches.push({ docs: curDocs, payloads: curPayloads });
+  }
+
+  let uploadedCount = 0;
+  for (const chunk of batches) {
+    const batch = writeBatch(db);
+    chunk.docs.forEach((q, idx) => {
+      const ref = doc(db, CLOUD_COLLECTION, toCloudDocId(q.id));
+      batch.set(ref, chunk.payloads[idx], { merge: true });
+    });
+
+    try {
+      await withTimeout(
+        batch.commit(),
+        25000,
+        'সার্ভারে আপলোড করতে বেশি সময় লাগছে (নেটওয়ার্ক ধীর)।'
+      );
+      uploadedCount += chunk.docs.length;
+      onProgress?.(uploadedCount, items.length);
+    } catch (err: any) {
+      return {
+        uploadedCount,
+        failedError: err?.message || 'আপলোড মাঝপথে আটকে গেছে; পুনরায় সিঙ্ক করলে বাকি অংশ আপলোড হবে।',
+      };
+    }
+  }
+
+  return { uploadedCount };
 }
 
 /**
@@ -264,132 +332,176 @@ export interface BankSyncResult {
 }
 
 /**
- * Detailed sync with status so callers know truthfully whether Firestore cloud sync succeeded.
+ * Detailed sync with status + bounded timeouts + single-flight lock so Mobile never hangs spinning forever.
  */
-export async function syncBankWithServerDetailed(providedDb?: Firestore | null): Promise<BankSyncResult> {
-  const localList = getBankQuestions();
-  const deletedIds = getLocalDeletedIds();
-  const db = getQuestionBankDb(providedDb);
+export async function syncBankWithServerDetailed(
+  providedDb?: Firestore | null,
+  onProgress?: (uploadedSoFar: number, totalToUpload: number) => void
+): Promise<BankSyncResult> {
+  if (inFlightSyncPromise) {
+    return inFlightSyncPromise;
+  }
 
-  // Best-effort local API read (works in local dev; gracefully ignored on serverless)
-  const apiItems: BankQuestion[] = [];
-  if (typeof window !== 'undefined') {
-    try {
-      const res = await fetch('/api/question-bank', { method: 'GET', cache: 'no-store' });
-      if (res.ok) {
-        const data = await res.json();
-        if (data?.success && Array.isArray(data.questions)) {
-          for (const sq of data.questions) {
-            if (sq && sq.id && sq.content && !deletedIds.has(sq.id)) {
-              apiItems.push(sq);
+  inFlightSyncPromise = (async (): Promise<BankSyncResult> => {
+    const localList = getBankQuestions();
+    const deletedIds = getLocalDeletedIds();
+    const db = getQuestionBankDb(providedDb);
+
+    // Best-effort local API read with strict 2.5s timeout so Vercel/mobile never blocks
+    const apiItems: BankQuestion[] = [];
+    if (typeof window !== 'undefined') {
+      const controller = new AbortController();
+      const abortTimer = setTimeout(() => controller.abort(), 2500);
+      try {
+        const res = await fetch('/api/question-bank', {
+          method: 'GET',
+          cache: 'no-store',
+          signal: controller.signal,
+        });
+        if (res.ok) {
+          const data = await res.json();
+          if (data?.success && Array.isArray(data.questions)) {
+            for (const sq of data.questions) {
+              if (sq && sq.id && sq.content && !deletedIds.has(sq.id)) {
+                apiItems.push(sq);
+              }
             }
           }
         }
+      } catch {
+        // Ignore timeout/offline/serverless API errors
+      } finally {
+        clearTimeout(abortTimer);
       }
-    } catch {
-      // Ignore offline/serverless API errors
     }
-  }
 
-  const mergedSeedMap = new Map<string, BankQuestion>();
-  for (const q of [...apiItems, ...localList]) {
-    if (q && q.id && q.content && !deletedIds.has(q.id)) {
-      mergedSeedMap.set(q.id, q);
+    const mergedSeedMap = new Map<string, BankQuestion>();
+    for (const q of [...apiItems, ...localList]) {
+      if (q && q.id && q.content && !deletedIds.has(q.id)) {
+        mergedSeedMap.set(q.id, q);
+      }
     }
-  }
-  const seedList = ensureSequentialSerials(Array.from(mergedSeedMap.values())).list;
-  saveLocalBankQuestions(seedList);
+    const seedList = ensureSequentialSerials(Array.from(mergedSeedMap.values())).list;
+    saveLocalBankQuestions(seedList);
 
-  if (!db) {
-    return {
-      questions: seedList,
-      cloudSynced: false,
-      cloudCount: 0,
-      uploadedCount: 0,
-      error: 'ক্লাউড ডাটাবেজ পাওয়া যায়নি।',
-    };
-  }
+    if (!db) {
+      return {
+        questions: seedList,
+        cloudSynced: false,
+        cloudCount: 0,
+        uploadedCount: 0,
+        error: 'ক্লাউড ডাটাবেজ পাওয়া যায়নি।',
+      };
+    }
 
-  if (!isFirebaseUserSignedIn()) {
-    return {
-      questions: seedList,
-      cloudSynced: false,
-      cloudCount: 0,
-      uploadedCount: 0,
-      error: 'সার্ভার সিঙ্কের জন্য অনুগ্রহ করে আগে লগইন করুন।',
-    };
-  }
+    if (!isFirebaseUserSignedIn()) {
+      return {
+        questions: seedList,
+        cloudSynced: false,
+        cloudCount: 0,
+        uploadedCount: 0,
+        error: 'সার্ভার সিঙ্কের জন্য অনুগ্রহ করে আগে লগইন করুন।',
+      };
+    }
+
+    try {
+      // 1. Read all per-question docs in `questions` where `isQuestionBank == true` (bounded by 15s timeout)
+      const qbQuery = query(collection(db, CLOUD_COLLECTION), where('isQuestionBank', '==', true));
+      const snap = await withTimeout(
+        getDocs(qbQuery),
+        15000,
+        'মেইন সার্ভার থেকে প্রশ্ন ডাউনলোড করতে বেশি সময় লাগছে।'
+      );
+      const cloudDocsData: Array<Record<string, any>> = [];
+      snap.forEach((docSnap) => {
+        if (docSnap.id === LEGACY_CENTRAL_DOC_ID) return;
+        const d = docSnap.data();
+        if (d) {
+          cloudDocsData.push({ ...d, id: d.id || docSnap.id });
+        }
+      });
+
+      // 2. Check legacy central doc quickly (max 4s timeout, non-blocking on slow networks)
+      const legacyCandidates: BankQuestion[] = [...seedList];
+      const seenIds = new Set(legacyCandidates.map(q => q.id));
+      try {
+        const legacyRef = doc(db, CLOUD_COLLECTION, LEGACY_CENTRAL_DOC_ID);
+        const legacySnap = await withTimeout(getDoc(legacyRef), 4000, 'legacy timeout');
+        if (legacySnap.exists()) {
+          const legacyData = legacySnap.data();
+          if (Array.isArray(legacyData?.questions)) {
+            for (const fq of legacyData.questions) {
+              if (fq && fq.id && fq.content && !seenIds.has(fq.id)) {
+                seenIds.add(fq.id);
+                legacyCandidates.push(fq);
+              }
+            }
+          }
+        }
+      } catch {
+        // Legacy doc optional
+      }
+
+      const { unifiedList, localOnlyToUpload } = reconcileCloudSnapshot(
+        cloudDocsData,
+        legacyCandidates,
+        deletedIds
+      );
+
+      // 3. Upload local-only questions in small fast batches with progress
+      let uploadedCount = 0;
+      if (localOnlyToUpload.length > 0) {
+        onProgress?.(0, localOnlyToUpload.length);
+        const pushRes = await pushQuestionsToCloudCollection(db, localOnlyToUpload, onProgress);
+        uploadedCount = pushRes.uploadedCount;
+        if (pushRes.failedError) {
+          return {
+            questions: unifiedList,
+            cloudSynced: false,
+            cloudCount: cloudDocsData.length + uploadedCount,
+            uploadedCount,
+            error: `${toBengaliNumberLocal(uploadedCount)}টি আপলোড হয়েছে — ${pushRes.failedError}`,
+          };
+        }
+      }
+
+      // Best-effort mirror to local dev /api/question-bank
+      if (typeof window !== 'undefined' && unifiedList.length > 0 && apiItems.length < unifiedList.length) {
+        fetch('/api/question-bank', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ questions: unifiedList }),
+        }).catch(() => {});
+      }
+
+      return {
+        questions: unifiedList,
+        cloudSynced: true,
+        cloudCount: unifiedList.length,
+        uploadedCount,
+      };
+    } catch (err: any) {
+      console.warn('[QuestionBank] Firestore sync error:', err);
+      return {
+        questions: seedList,
+        cloudSynced: false,
+        cloudCount: 0,
+        uploadedCount: 0,
+        error: err?.message || 'ফায়ারবেস ক্লাউড সার্ভারে সংযোগ করা যায়নি।',
+      };
+    }
+  })();
 
   try {
-    // 1. Read all per-question docs in `questions` where `isQuestionBank == true`
-    const qbQuery = query(collection(db, CLOUD_COLLECTION), where('isQuestionBank', '==', true));
-    const snap = await getDocs(qbQuery);
-    const cloudDocsData: Array<Record<string, any>> = [];
-    snap.forEach((docSnap) => {
-      if (docSnap.id === LEGACY_CENTRAL_DOC_ID) return;
-      const d = docSnap.data();
-      if (d) {
-        cloudDocsData.push({ ...d, id: d.id || docSnap.id });
-      }
-    });
-
-    // 2. Gather un-migrated legacy questions from `questions/central_question_bank_items` (if it exists)
-    const legacyCandidates: BankQuestion[] = [...seedList];
-    const seenIds = new Set(legacyCandidates.map(q => q.id));
-    try {
-      const legacyRef = doc(db, CLOUD_COLLECTION, LEGACY_CENTRAL_DOC_ID);
-      const legacySnap = await getDoc(legacyRef);
-      if (legacySnap.exists()) {
-        const legacyData = legacySnap.data();
-        if (Array.isArray(legacyData?.questions)) {
-          for (const fq of legacyData.questions) {
-            if (fq && fq.id && fq.content && !seenIds.has(fq.id)) {
-              seenIds.add(fq.id);
-              legacyCandidates.push(fq);
-            }
-          }
-        }
-      }
-    } catch {
-      // Legacy doc optional
-    }
-
-    const { unifiedList, localOnlyToUpload } = reconcileCloudSnapshot(
-      cloudDocsData,
-      legacyCandidates,
-      deletedIds
-    );
-
-    // 3. Upload any local/API/legacy questions missing in Firestore `questions` (`isQuestionBank: true`)
-    if (localOnlyToUpload.length > 0) {
-      await pushQuestionsToCloudCollection(db, localOnlyToUpload);
-    }
-
-    // Best-effort mirror to local dev /api/question-bank
-    if (typeof window !== 'undefined' && unifiedList.length > 0 && apiItems.length < unifiedList.length) {
-      fetch('/api/question-bank', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ questions: unifiedList }),
-      }).catch(() => {});
-    }
-
-    return {
-      questions: unifiedList,
-      cloudSynced: true,
-      cloudCount: unifiedList.length,
-      uploadedCount: localOnlyToUpload.length,
-    };
-  } catch (err: any) {
-    console.warn('[QuestionBank] Firestore sync error:', err);
-    return {
-      questions: seedList,
-      cloudSynced: false,
-      cloudCount: 0,
-      uploadedCount: 0,
-      error: err?.message || 'ফায়ারবেস ক্লাউড সার্ভারে সংযোগ করা যায়নি।',
-    };
+    return await inFlightSyncPromise;
+  } finally {
+    inFlightSyncPromise = null;
   }
+}
+
+function toBengaliNumberLocal(n: number): string {
+  const digits = ['০', '১', '২', '৩', '৪', '৫', '৬', '৭', '৮', '৯'];
+  return String(n).replace(/\d/g, d => digits[parseInt(d, 10)] ?? d);
 }
 
 /**
@@ -411,9 +523,7 @@ export function subscribeToBankQuestions(
   const db = getQuestionBankDb(providedDb);
   if (!db || !isFirebaseUserSignedIn()) return () => {};
 
-  let isFirstSnapshot = true;
   const qbQuery = query(collection(db, CLOUD_COLLECTION), where('isQuestionBank', '==', true));
-
   const unsubscribe = onSnapshot(
     qbQuery,
     (snapshot) => {
@@ -426,21 +536,13 @@ export function subscribeToBankQuestions(
 
       const localList = getBankQuestions();
       const deletedIds = getLocalDeletedIds();
-      const { unifiedList, localOnlyToUpload } = reconcileCloudSnapshot(
+      const { unifiedList } = reconcileCloudSnapshot(
         docsData,
         localList,
         deletedIds
       );
 
       onUpdate(unifiedList, true);
-
-      if (isFirstSnapshot && localOnlyToUpload.length > 0) {
-        isFirstSnapshot = false;
-        pushQuestionsToCloudCollection(db, localOnlyToUpload).catch((err) => {
-          console.warn('[QuestionBank] Initial upload during live sync failed:', err);
-        });
-      }
-      isFirstSnapshot = false;
     },
     (err) => {
       console.warn('[QuestionBank] Real-time listener warning:', err);

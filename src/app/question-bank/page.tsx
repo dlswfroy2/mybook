@@ -571,6 +571,7 @@ export default function QuestionBankPage() {
   const [newChapter, setNewChapter] = useState('১ম অধ্যায়: বাস্তব সংখ্যা');
   const [newContent, setNewContent] = useState('');
   const [isSyncingCloud, setIsSyncingCloud] = useState(false);
+  const [syncProgressText, setSyncProgressText] = useState('');
   const [cloudSyncLive, setCloudSyncLive] = useState<boolean | null>(null);
   const [boardPdfModalOpen, setBoardPdfModalOpen] = useState(false);
   const [includeBoardTagInPrint, setIncludeBoardTagInPrint] = useState(false);
@@ -585,8 +586,11 @@ export default function QuestionBankPage() {
 
     if (db) {
       setIsSyncingCloud(true);
+      setSyncProgressText('');
       try {
-        const res = await syncBankWithServerDetailed(db);
+        const res = await syncBankWithServerDetailed(db, (done, total) => {
+          setSyncProgressText(`${toBengaliNumber(done)}/${toBengaliNumber(total)}`);
+        });
         setQuestions(res.questions);
         setCloudSyncLive(res.cloudSynced);
         if (isManual) {
@@ -598,7 +602,7 @@ export default function QuestionBankPage() {
           } else {
             toast({
               variant: 'destructive',
-              title: 'ক্লাউড সার্ভার সিঙ্ক হয়নি ⚠️',
+              title: 'ক্লাউড সার্ভার সিঙ্ক সম্পূর্ণ হয়নি ⚠️',
               description: res.error || 'মূল সার্ভারে সংযোগ পাওয়া যায়নি; শুধু লোকাল ক্যাশ দেখানো হচ্ছে।'
             });
           }
@@ -615,6 +619,7 @@ export default function QuestionBankPage() {
         }
       } finally {
         setIsSyncingCloud(false);
+        setSyncProgressText('');
       }
     }
   }, [db, toast]);
@@ -1646,7 +1651,11 @@ export default function QuestionBankPage() {
               title="কেন্দ্রীয় ক্লাউড সার্ভারের সাথে রিয়েলটাইম সিঙ্ক করুন"
             >
               <Cloud className={cn("w-3.5 h-3.5 text-emerald-600", isSyncingCloud && "animate-spin")} />
-              <span>{isSyncingCloud ? 'সার্ভার সিঙ্ক হচ্ছে...' : 'সার্ভার সিঙ্ক'}</span>
+              <span>
+                {isSyncingCloud
+                  ? (syncProgressText ? `আপলোড হচ্ছে (${syncProgressText})...` : 'সার্ভার সিঙ্ক হচ্ছে...')
+                  : 'সার্ভার সিঙ্ক'}
+              </span>
             </Button>
             {canManageQuestionBank && (
             <>
