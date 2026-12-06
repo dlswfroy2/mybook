@@ -29,6 +29,7 @@ import {
   FileUp
 } from 'lucide-react';
 import { BoardPdfUploadDialog } from '@/components/question-bank/BoardPdfUploadDialog';
+import { AnswerSheetAiDialog } from '@/components/question-bank/AnswerSheetAiDialog';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -574,6 +575,7 @@ export default function QuestionBankPage() {
   const [syncProgressText, setSyncProgressText] = useState('');
   const [cloudSyncLive, setCloudSyncLive] = useState<boolean | null>(null);
   const [boardPdfModalOpen, setBoardPdfModalOpen] = useState(false);
+  const [answerSheetModalOpen, setAnswerSheetModalOpen] = useState(false);
   const [includeBoardTagInPrint, setIncludeBoardTagInPrint] = useState(false);
   const [lectureSheetModalOpen, setLectureSheetModalOpen] = useState(false);
   const [lectureSheetIncludeRules, setLectureSheetIncludeRules] = useState(false);
@@ -1688,6 +1690,13 @@ export default function QuestionBankPage() {
               <BookOpen className="w-3.5 h-3.5" /> লেকচার শিট তৈরি করুন {selectedIds.size > 0 ? `(${toBengaliNumber(selectedIds.size)})` : ''}
             </Button>
             <Button
+              onClick={() => setAnswerSheetModalOpen(true)}
+              className="bg-amber-600 hover:bg-amber-700 text-white font-black text-xs h-8 px-3 gap-1.5 shadow-sm"
+              title="সিলেক্ট করা প্রশ্ন, অধ্যায়, প্রজেক্টের ফাইল বা স্ক্যান করা PDF/ছবির উত্তরপত্র তৈরি করুন"
+            >
+              <Sparkles className="w-3.5 h-3.5" /> উত্তরপত্র AI {selectedIds.size > 0 ? `(${toBengaliNumber(selectedIds.size)})` : ''}
+            </Button>
+            <Button
               onClick={handleOpenSetupModal}
               disabled={selectedIds.size === 0}
               className="bg-indigo-600 hover:bg-indigo-700 text-white font-black text-xs h-8 px-4 gap-1.5 shadow-sm"
@@ -1908,6 +1917,13 @@ export default function QuestionBankPage() {
               className="bg-teal-600 hover:bg-teal-700 text-white font-black text-xs h-8 px-3 gap-1.5 shadow"
             >
               <BookOpen className="w-3.5 h-3.5" /> লেকচার শিট তৈরি করুন
+            </Button>
+            <Button
+              size="sm"
+              onClick={() => setAnswerSheetModalOpen(true)}
+              className="bg-amber-600 hover:bg-amber-700 text-white font-black text-xs h-8 px-3 gap-1.5 shadow"
+            >
+              <Sparkles className="w-3.5 h-3.5" /> উত্তরপত্র AI
             </Button>
             <Button
               size="sm"
@@ -2573,6 +2589,20 @@ export default function QuestionBankPage() {
           setSelectedChapter('all');
           reloadQuestions();
         }}
+      />
+
+      {/* Dedicated Answer Sheet & Solution AI Modal */}
+      <AnswerSheetAiDialog
+        open={answerSheetModalOpen}
+        onOpenChange={setAnswerSheetModalOpen}
+        selectedClass={selectedClass}
+        selectedSubject={selectedSubject}
+        selectedChapter={selectedChapter}
+        selectedQuestions={selectedQuestions}
+        chapterFilteredQuestions={filteredQuestions}
+        institutionName={institutionName || appName}
+        db={db}
+        userId={user?.uid}
       />
 
       {/* Add New Question Modal */}
