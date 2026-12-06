@@ -64,6 +64,7 @@ import { addQuestionsToBank } from '@/lib/question-bank-storage';
 import { performAiOcr } from '@/ai/flows/ocr-flow';
 import { QuestionPrintView } from '@/components/QuestionPrintView';
 import { formatQuestionToBoardStandardHtml, stripAnswers, parseGeneratedQuestions, ensureQuestionIntegrity } from '@/lib/question-formatter';
+import { repairCorruptedLatex } from '@/lib/math-formatter';
 import { format } from 'date-fns';
 
 type Question = {
@@ -90,6 +91,7 @@ function stripDirtyHtml(html: string): string {
 
 function formatMath(text: string): string {
   if (!text) return '';
+  text = repairCorruptedLatex(text);
   const preservedHtml: string[] = [];
   let formatted = text.replace(/<svg[\s\S]*?<\/svg>|<img\b[^>]*>/gi, (m) => {
     const idx = preservedHtml.length;

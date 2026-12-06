@@ -523,6 +523,7 @@ export function subscribeToBankQuestions(
   const db = getQuestionBankDb(providedDb);
   if (!db || !isFirebaseUserSignedIn()) return () => {};
 
+  let isFirstSnapshot = true;
   const qbQuery = query(collection(db, CLOUD_COLLECTION), where('isQuestionBank', '==', true));
   const unsubscribe = onSnapshot(
     qbQuery,
@@ -536,13 +537,22 @@ export function subscribeToBankQuestions(
 
       const localList = getBankQuestions();
       const deletedIds = getLocalDeletedIds();
-      const { unifiedList } = reconcileCloudSnapshot(
+      const { unifiedList, localOnlyToUpload } = reconcileCloudSnapshot(
         docsData,
         localList,
         deletedIds
       );
 
       onUpdate(unifiedList, true);
+
+      // Upload local-only questions once on first snapshot if no manual sync is already in flight
+      if (isFirstSnapshot && localOnlyToUpload.length > 0 && !inFlightSyncPromise) {
+        isFirstSnapshot = false;
+        pushQuestionsToCloudCollection(db, localOnlyToUpload).catch((err) => {
+          console.warn('[QuestionBank] Background initial upload warning:', err);
+        });
+      }
+      isFirstSnapshot = false;
     },
     (err) => {
       console.warn('[QuestionBank] Real-time listener warning:', err);

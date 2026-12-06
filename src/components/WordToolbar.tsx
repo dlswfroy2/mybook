@@ -114,6 +114,8 @@ export interface WordToolbarProps {
   onSpacingChange?: (type: 'before' | 'after', delta: number) => void;
   currentFontSize?: number | string;
   onFontSizeChange?: (size: number) => void;
+  currentFontFamily?: string;
+  onFontFamilyChange?: (fontFamily: string) => void;
   className?: string;
 }
 
@@ -151,6 +153,8 @@ export function WordToolbar({
   onSpacingChange,
   currentFontSize = 10.5,
   onFontSizeChange,
+  currentFontFamily = "'Kalpurush', sans-serif",
+  onFontFamilyChange,
   className
 }: WordToolbarProps) {
   const [internalTab, setInternalTab] = useState<'home' | 'insert' | 'layout'>('home');
@@ -530,14 +534,17 @@ export function WordToolbar({
 
   // Font families supported
   const FONT_FAMILIES = [
-    { label: 'কালপুরুষ (Kalpurush)', value: "'Kalpurush', sans-serif" },
-    { label: 'সোলাইমান লিপি (SolaimanLipi)', value: "'SolaimanLipi', sans-serif" },
-    { label: 'সুতোন্নীএমজে (SutonnyMJ)', value: "'SutonnyMJ', sans-serif" },
-    { label: 'Noto Sans Bengali', value: "'Noto Sans Bengali', sans-serif" },
-    { label: 'Arial', value: 'Arial, Helvetica, sans-serif' },
-    { label: 'Times New Roman', value: "'Times New Roman', Times, serif" },
-    { label: 'Courier New (মোনোস্পেস)', value: "'Courier New', Courier, monospace" },
+    { label: 'কালপুরুষ (Kalpurush)', shortLabel: 'কালপুরুষ', value: "'Kalpurush', sans-serif" },
+    { label: 'সোলাইমান লিপি (SolaimanLipi)', shortLabel: 'সোলাইমান লিপি', value: "'SolaimanLipi', sans-serif" },
+    { label: 'নিকষ (Nikosh)', shortLabel: 'নিকষ', value: "'Nikosh', sans-serif" },
+    { label: 'সুতোন্নীএমজে (SutonnyMJ)', shortLabel: 'সুতোন্নীএমজে', value: "'SutonnyMJ', sans-serif" },
+    { label: 'Noto Sans Bengali', shortLabel: 'Noto Sans', value: "'Noto Sans Bengali', sans-serif" },
+    { label: 'Arial', shortLabel: 'Arial', value: 'Arial, Helvetica, sans-serif' },
+    { label: 'Times New Roman', shortLabel: 'Times New Roman', value: "'Times New Roman', Times, serif" },
+    { label: 'Courier New (মোনোস্পেস)', shortLabel: 'Courier New', value: "'Courier New', Courier, monospace" },
   ];
+
+  const activeFontOption = FONT_FAMILIES.find(f => f.value === currentFontFamily) || FONT_FAMILIES[0];
 
   const FONT_SIZES = [8, 9, 10, 10.5, 11, 12, 14, 16, 18, 20, 24, 28, 36, 48];
 
@@ -727,9 +734,58 @@ export function WordToolbar({
     setImageDialogOpen(false);
   };
 
-  // Change font family
+  // Change font family (works cleanly for both highlighted text selection and full page/document)
   const handleFontFamily = (fontVal: string) => {
-    exec('fontName', fontVal);
+    const sel = window.getSelection();
+    let activeRange: Range | null = null;
+    const targetArea = savedTargetAreaRef.current;
+
+    if (sel && sel.rangeCount > 0 && !sel.isCollapsed && sel.anchorNode) {
+      let node: Node | null = sel.anchorNode;
+      while (node) {
+        if (node.nodeType === Node.ELEMENT_NODE && (node as HTMLElement).classList.contains('content-area')) {
+          activeRange = sel.getRangeAt(0);
+          break;
+        }
+        node = node.parentNode;
+      }
+    } else if (savedRangeRef.current && !savedRangeRef.current.collapsed && targetArea && targetArea.contains(savedRangeRef.current.commonAncestorContainer)) {
+      activeRange = savedRangeRef.current;
+    }
+
+    if (activeRange && !activeRange.collapsed) {
+      try {
+        const span = document.createElement('span');
+        span.style.fontFamily = fontVal;
+        const fragment = activeRange.extractContents();
+        fragment.querySelectorAll('[style]').forEach((el) => {
+          (el as HTMLElement).style.fontFamily = '';
+        });
+        fragment.querySelectorAll('font[face]').forEach((el) => {
+          el.removeAttribute('face');
+        });
+        span.appendChild(fragment);
+        activeRange.insertNode(span);
+        const newRange = document.createRange();
+        newRange.selectNodeContents(span);
+        savedRangeRef.current = newRange;
+        if (sel) {
+          sel.removeAllRanges();
+          sel.addRange(newRange);
+        }
+        const hostArea = (span.closest('.content-area') || targetArea) as HTMLElement | null;
+        hostArea?.dispatchEvent(new Event('input', { bubbles: true }));
+        return;
+      } catch {
+        // Fallback below
+      }
+    }
+
+    if (onFontFamilyChange) {
+      onFontFamilyChange(fontVal);
+    } else {
+      exec('fontName', fontVal);
+    }
   };
 
   // Change font size
@@ -822,11 +878,11 @@ export function WordToolbar({
                   <label className="text-[10px] font-bold text-slate-500">ফন্ট ফ্যামিলি</label>
                   <select
                     className="w-full h-8 text-xs font-bold bg-white rounded-md border border-slate-200 px-2 outline-none focus:border-indigo-500"
+                    value={activeFontOption.value}
                     onChange={e => handleFontFamily(e.target.value)}
-                    defaultValue="'Kalpurush', sans-serif"
                   >
                     {FONT_FAMILIES.map(f => (
-                      <option key={f.value} value={f.value}>{f.label}</option>
+                      <option key={f.value} value={f.value} style={{ fontFamily: f.value }}>{f.label}</option>
                     ))}
                   </select>
                 </div>
@@ -1410,7 +1466,7 @@ export function WordToolbar({
                   onMouseDown={e => e.preventDefault()}
                   className="h-8 px-2.5 text-xs font-bold bg-white border border-slate-300 rounded hover:bg-slate-100 flex items-center gap-1.5 min-w-[130px] justify-between shadow-xs"
                 >
-                  <span className="truncate">কালপুরুষ</span>
+                  <span className="truncate">{activeFontOption.shortLabel}</span>
                   <ChevronDown className="w-3.5 h-3.5 opacity-60" />
                 </button>
               </DropdownMenuTrigger>

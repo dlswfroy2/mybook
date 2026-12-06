@@ -625,11 +625,14 @@ export default function QuestionBankPage() {
   }, [db, toast]);
 
   useEffect(() => {
-    if (userLoading) return;
-    reloadQuestions();
-  }, [reloadQuestions, userLoading, user?.uid]);
+    setQuestions(getBankQuestions());
+    // When not logged in, still attempt best-effort local API merge
+    if (!userLoading && !user?.uid) {
+      reloadQuestions();
+    }
+  }, [userLoading, user?.uid, reloadQuestions]);
 
-  // Real-time cloud listener so saves/deletes on PC or Mobile update everywhere automatically
+  // Single real-time cloud listener (avoids duplicate getDocs reads to protect Firebase daily quota)
   useEffect(() => {
     if (!db || userLoading || !user?.uid) return;
     const unsubscribe = subscribeToBankQuestions(db, (syncedList, isSynced) => {

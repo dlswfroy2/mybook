@@ -1,5 +1,6 @@
 import { createAiClient, getAvailableApiKeys, CANDIDATE_MODELS } from '@/ai/genkit';
 import { CHAPTERS_DATA } from '@/lib/subject-chapters';
+import { repairCorruptedLatex } from '@/lib/math-formatter';
 
 export interface ParseBoardPdfBatchInput {
   mediaDataUris: string[];
@@ -104,8 +105,8 @@ function getChaptersList(classId: string, subject: string, provided?: string[]):
 
 function cleanQuestionBody(raw: string): string {
   if (!raw) return '';
-  return raw
-    // Remove stray markdown code backticks
+  return repairCorruptedLatex(raw)
+    .replace(/```[a-z]*\n?/gi, '')
     .replace(/`([^`]*)`/g, '$1')
     // Unwrap \text{...} safely
     .replace(/\\text\{([^}]+)\}/g, '$1')
@@ -264,11 +265,16 @@ function snapChapterToOfficial(rawChapter: string | undefined, chapters: string[
 }
 
 function tryParseJsonWithRepair(jsonCandidate: string): any {
+  // Always protect single-escaped LaTeX sequences (\frac, \theta, \right, \times, etc.) before JSON.parse
+  // so \f, \t, \r, \b inside math strings do not turn into control characters (♠rac, heta, ight).
+  const preEscaped = jsonCandidate.replace(
+    /(?<!\\)\\(?=(?:frac|forall|theta|times|text|triangle|tau|tan|to(?![a-zA-Z])|rightarrow|right|rho|beta|begin|because|binom|bar|neq|nu|nabla|nless))/g,
+    '\\\\'
+  );
   try {
-    return JSON.parse(jsonCandidate);
+    return JSON.parse(preEscaped);
   } catch {
-    // Repair invalid LaTeX backslash escapes like \frac, \sqrt, \angle, \Delta inside JSON strings
-    const repaired = jsonCandidate.replace(/\\(?!["\\/bfnrtu])/g, '\\\\');
+    const repaired = preEscaped.replace(/\\(?!["\\/bfnrtu])/g, '\\\\');
     return JSON.parse(repaired);
   }
 }

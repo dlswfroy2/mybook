@@ -73,8 +73,35 @@ export function renderMarkdownTableBlock(tableLines: string[]): string {
  * Universal math, physics, and chemistry formatter that transforms LaTeX,
  * math equations, and scientific symbols into HTML rendered with KaTeX and standard Unicode.
  */
+/**
+ * Repair LaTeX strings corrupted when JSON.parse or HTML transforms turn
+ * `\frac` -> `\x0c + rac` (`♠rac` / `rac`), `\theta` -> `\t + heta` (` heta`),
+ * `\right` -> `\r + ight` (` ight`), `\times` -> `\t + imes`, `\text` -> `\t + ext`,
+ * `\beta` -> `\x08 + eta`, etc.
+ */
+export function repairCorruptedLatex(input: string): string {
+  if (!input) return '';
+  return input
+    // Control chars from single-escaped JSON: \f (0x0C / ♠), \t (0x09), \r (0x0D), \b (0x08)
+    .replace(/[\x0c\u2660]rac\b/g, '\\frac')
+    .replace(/[\x0c\u2660]orall\b/g, '\\forall')
+    .replace(/[\x0c\u2660]/g, '')
+    .replace(/\x09(heta|imes|ext|riangle|au|an)\b/g, '\\t$1')
+    .replace(/\x09o(?![a-zA-Z])/g, '\\to')
+    .replace(/[\x0d](ightarrow|ight|ho)\b/g, '\\r$1')
+    .replace(/\x08(egin|eta|ecause|inom|ar)\b/g, '\\b$1')
+    // When HTML/whitespace normalization converted \t or \r into space or stripped \f completely:
+    .replace(/(?<![a-zA-Z\\])rac\s*(?=\{)/g, '\\frac')
+    .replace(/(?<![a-zA-Z\\])rac([A-Z])([A-Z])(?![a-zA-Z])/g, '\\frac{$1}{$2}')
+    .replace(/(?<![a-zA-Z\\])heta(?![a-zA-Z])/g, '\\theta')
+    .replace(/(?<![a-zA-Z\\])imes(?![a-zA-Z])/g, '\\times')
+    .replace(/(?<![a-zA-Z\\])ight(?=[)\]}\\|.\s,]|$)/g, '\\right');
+}
+
 export function formatMathToHtml(text: string): string {
   if (!text) return '';
+
+  text = repairCorruptedLatex(text);
 
   const tokens: string[] = [];
   const stashToken = (html: string) => {
@@ -119,7 +146,7 @@ export function formatMathToHtml(text: string): string {
   // 3. Convert $$ ... $$ (display math)
   text = text.replace(/\$\$([\s\S]+?)\$\$/g, (_, math) => {
     try {
-      return stashToken(katex.renderToString(math.trim(), { throwOnError: false, displayMode: true, output: 'html' }));
+      return stashToken(katex.renderToString(math.trim(), { throwOnError: false, errorColor: '#1e293b', displayMode: true, output: 'html' }));
     } catch {
       return `$$${math}$$`;
     }
@@ -128,7 +155,7 @@ export function formatMathToHtml(text: string): string {
   // 4. Convert $ ... $ (inline math)
   text = text.replace(/\$([^$\n]+?)\$/g, (_, math) => {
     try {
-      return stashToken(katex.renderToString(math.trim(), { throwOnError: false, displayMode: false, output: 'html' }));
+      return stashToken(katex.renderToString(math.trim(), { throwOnError: false, errorColor: '#1e293b', displayMode: false, output: 'html' }));
     } catch {
       return `$${math}$`;
     }
@@ -137,14 +164,14 @@ export function formatMathToHtml(text: string): string {
   // 5. Convert \[ ... \] and \( ... \)
   text = text.replace(/\\\[([\s\S]+?)\\\]/g, (_, math) => {
     try {
-      return stashToken(katex.renderToString(math.trim(), { throwOnError: false, displayMode: true, output: 'html' }));
+      return stashToken(katex.renderToString(math.trim(), { throwOnError: false, errorColor: '#1e293b', displayMode: true, output: 'html' }));
     } catch {
       return math;
     }
   });
   text = text.replace(/\\\(([\s\S]+?)\\\)/g, (_, math) => {
     try {
-      return stashToken(katex.renderToString(math.trim(), { throwOnError: false, displayMode: false, output: 'html' }));
+      return stashToken(katex.renderToString(math.trim(), { throwOnError: false, errorColor: '#1e293b', displayMode: false, output: 'html' }));
     } catch {
       return math;
     }
@@ -161,7 +188,7 @@ export function formatMathToHtml(text: string): string {
 
   text = text.replace(combinedLatexRegex, (math) => {
     try {
-      return stashToken(katex.renderToString(math.trim(), { throwOnError: false, displayMode: false, output: 'html' }));
+      return stashToken(katex.renderToString(math.trim(), { throwOnError: false, errorColor: '#1e293b', displayMode: false, output: 'html' }));
     } catch {
       return math;
     }
@@ -239,6 +266,8 @@ export function formatMathToHtml(text: string): string {
     .replace(/\\parallel/g, '∥')
     .replace(/\\cong/g, '≅')
     .replace(/\\text\{([^}]+)\}/g, '$1')
+    .replace(/\\(?:sin|cos|tan|cot|sec|csc|ln|det)\b/g, (m) => m.slice(1))
+    .replace(/\\(?:left|right)\s*([()[\]{}|])/g, '$1')
     .replace(/\\left\(/g, '(')
     .replace(/\\right\)/g, ')')
     .replace(/\\\{/g, '{')

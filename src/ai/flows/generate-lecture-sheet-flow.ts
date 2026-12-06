@@ -90,9 +90,11 @@ async function generateWithTimeout(client: any, options: any, timeoutMs = 12000)
 
 export interface LectureTopicItem {
   topicNumber: string; // যেমন: "১.১", "১.২" ... "১.২০"
-  topicTitle: string; // যেমন: "বাস্তব সংখ্যার ধারণা ও শ্রেণিবিন্যাস"
-  detailedExplanation: string; // পাঠ্যবই অনুযায়ী বিস্তারিত ও গভীর ব্যাখ্যা
-  examples?: Array<{ question: string; solution: string } | string>; // প্রতিটি টপিকের উদাহরণ ও সমাধান
+  topicTitle: string; // যেমন: "বাস্তব সংখ্যার ধারণা ও শ্রেণিবিন্যাস" বা "Present Continuous Tense"
+  detailedExplanation: string; // পাঠ্যবই ও বোর্ডমান অনুযায়ী বিস্তারিত, সহজবোধ্য ও স্বয়ংসম্পূর্ণ ব্যাখ্যা
+  keyFormulaOrStructure?: string; // সূত্র, একক ও মাত্রা অথবা Grammar Structure (Aff/Neg/Int) ও চেনার উপায়
+  examples?: Array<{ question: string; solution: string } | string>; // প্রতিটি টপিকের পর্যাপ্ত উদাহরণ ও ধাপে ধাপে সমাধান
+  boardTipsOrExceptions?: string; // ব্যতিক্রম, সাধারণ ভুল ও বোর্ড পরীক্ষার কৌশল
 }
 
 export interface GenerateLectureSheetInput {
@@ -112,8 +114,86 @@ export interface GenerateLectureSheetOutput {
   keyConcepts: Array<{ heading: string; details: string }>;
   formulasOrRules?: string[];
   solvedExamples?: Array<{ question: string; solution: string }>;
+  commonMistakes?: Array<{ wrong: string; right: string; reason: string }>;
   practiceTasks: string[];
   fullFormattedContent: string;
+}
+
+/**
+ * Clean AI artifacts into print-ready HTML text while keeping KaTeX math ($...$) and SVGs intact.
+ */
+function sanitizeRichLectureText(text: string): string {
+  if (!text) return '';
+  const mathTokens: string[] = [];
+  let protectedText = text.replace(/\$\$[\s\S]*?\$\$|\$[^$\n]+?\$/g, (m) => {
+    const idx = mathTokens.length;
+    mathTokens.push(m);
+    return `\uE004MATH${idx}\uE005`;
+  });
+
+  protectedText = protectedText
+    .replace(/^#{1,6}\s*(.+)$/gm, '<strong>$1</strong>')
+    .replace(/\*\*([^*]+?)\*\*/g, '<strong>$1</strong>')
+    .replace(/(^|\s)\*([^*\n]+?)\*(?=\s|[.,।!?]|$)/g, '$1<em>$2</em>')
+    .replace(/^[\*\-]\s+/gm, '• ')
+    .replace(/[*#]/g, '');
+
+  return protectedText
+    .replace(/\uE004MATH(\d+)\uE005/g, (_, idx) => mathTokens[Number(idx)] ?? '')
+    .trim();
+}
+
+function sanitizeGeneratedSheetOutput(parsed: GenerateLectureSheetOutput): GenerateLectureSheetOutput {
+  return {
+    ...parsed,
+    title: sanitizeRichLectureText(parsed.title || ''),
+    summary: sanitizeRichLectureText(parsed.summary || ''),
+    topics: Array.isArray(parsed.topics)
+      ? parsed.topics.map((t) => ({
+          topicNumber: String(t.topicNumber || '').trim(),
+          topicTitle: sanitizeRichLectureText(t.topicTitle || ''),
+          detailedExplanation: sanitizeRichLectureText(t.detailedExplanation || ''),
+          ...(t.keyFormulaOrStructure ? { keyFormulaOrStructure: sanitizeRichLectureText(t.keyFormulaOrStructure) } : {}),
+          ...(t.boardTipsOrExceptions ? { boardTipsOrExceptions: sanitizeRichLectureText(t.boardTipsOrExceptions) } : {}),
+          examples: Array.isArray(t.examples)
+            ? t.examples.map((ex) =>
+                typeof ex === 'string'
+                  ? sanitizeRichLectureText(ex)
+                  : {
+                      question: sanitizeRichLectureText(ex?.question || ''),
+                      solution: sanitizeRichLectureText(ex?.solution || ''),
+                    }
+              )
+            : [],
+        }))
+      : [],
+    keyConcepts: Array.isArray(parsed.keyConcepts)
+      ? parsed.keyConcepts.map((c) => ({
+          heading: sanitizeRichLectureText(c?.heading || ''),
+          details: sanitizeRichLectureText(c?.details || ''),
+        }))
+      : [],
+    formulasOrRules: Array.isArray(parsed.formulasOrRules)
+      ? parsed.formulasOrRules.map((f) => sanitizeRichLectureText(String(f || '')))
+      : [],
+    solvedExamples: Array.isArray(parsed.solvedExamples)
+      ? parsed.solvedExamples.map((ex) => ({
+          question: sanitizeRichLectureText(ex?.question || ''),
+          solution: sanitizeRichLectureText(ex?.solution || ''),
+        }))
+      : [],
+    commonMistakes: Array.isArray(parsed.commonMistakes)
+      ? parsed.commonMistakes.map((m) => ({
+          wrong: sanitizeRichLectureText(m?.wrong || ''),
+          right: sanitizeRichLectureText(m?.right || ''),
+          reason: sanitizeRichLectureText(m?.reason || ''),
+        }))
+      : [],
+    practiceTasks: Array.isArray(parsed.practiceTasks)
+      ? parsed.practiceTasks.map((t) => sanitizeRichLectureText(String(t || '')))
+      : [],
+    fullFormattedContent: parsed.fullFormattedContent ? cleanMarkdownSymbols(parsed.fullFormattedContent) : '',
+  };
 }
 
 const TYPE_NAMES: Record<string, string> = {
@@ -157,43 +237,59 @@ export async function generateLectureSheet(
 
   const typeDescription = getSubjectTypeDesc();
 
-  let subjectSpecificRules = `১. পাঠ্যবইয়ের সম্পূর্ণ ও সকল টপিক কাভারেজ (১.১ থেকে ১.২০ বা তদূর্ধ্ব - অত্যন্ত বাধ্যতামূলক):
-   - পাঠ্যবইয়ের সংশ্লিষ্ট অধ্যায়ে যতগুলো অনুচ্ছেদ বা টপিক রয়েছে (যেমন ১.১, ১.২, ১.৩, ১.৪ ... ১.১৫, ১.২০ বা তার বেশি যতগুলো টপিক পাঠ্যবইয়ে রয়েছে), তার সবকটি টপিক ক্রমানুসারে শুরু থেকে শেষ পর্যন্ত একে একে প্রতিটি অন্তর্ভুক্ত করতে হবে।
-   - কোনো অবস্থাতেই কেবল ৩ থেকে ৫টি টপিক দিয়ে সংক্ষিপ্ত করবে না! যদি অধ্যায়ে ১০টি, ১৫টি বা ২০টি টপিক থাকে, তবে প্রতিটিই বিস্তারিত তালিকাভুক্ত করতে হবে।
-   - প্রতিটি টপিকের অধীনে:
-     * টপিকের সঠিক ক্রমিক নম্বর ও নাম
-     * মূল বিষয়বস্তু, তত্ত্ব ও পুঙ্খানুপুঙ্খ সংজ্ঞা
-     * প্রতিটি টপিকের জন্য বাস্তবধর্মী বা গাণিতিক উদাহরণ ও ধাপে ধাপে সমাধান
-২. প্রশ্ন তৈরির ক্ষেত্রে নম্বরিং ও বিন্যাস নিয়ম:
-   - সৃজনশীল প্রশ্ন: "সৃজনশীল প্রশ্ন ১" বা "উদ্দীপক:" এভাবে বাড়তি কোনো শিরোনাম লিখবে না! সরাসরি ধারাবাহিক নম্বর দিয়ে শুরু করবে (১। ... নিচে আলাদা লাইনে ক., খ., গ., ঘ.)।
-   - সংক্ষিপ্ত প্রশ্ন: সরাসরি "১। ", "২। ", "৩। " ধারাবাহিক নম্বরে প্রশ্ন দিবে।
-   - বহুনির্বাচনী প্রশ্ন (MCQ): সরাসরি "১। ", "২। " ধারাবাহিক নম্বরে প্রশ্ন ও ৪টি অপশন (ক), (খ), (গ), (ঘ) পাশাপাশি এক লাইনে সাজাবে।`;
+  const isTenseFocus = `${input.chapter} ${input.topic || ''}`.toLowerCase().includes('tense');
+
+  const humanAuthorStandard = `মানব-লিখিত মাস্টারপিস স্ট্যান্ডার্ড ও সম্পূর্ণতা নির্দেশিকা (সবচেয়ে জরুরি — অক্ষরে অক্ষরে মেনে চলবে):
+- লেখাটি এমনভাবে সাজাও যেন বাংলাদেশের শীর্ষস্থানীয় অভিজ্ঞ শ্রেণিশিক্ষক ও খ্যাতনামা বোর্ড-গাইড সম্পাদক নিজে হাতে শিক্ষার্থীদের জন্য স্বয়ংসম্পূর্ণ ক্লাস-হ্যান্ডআউট তৈরি করেছেন — কোনোভাবেই যেন যান্ত্রিক/AI-এর তৈরি সাধারণ বা অসম্পূর্ণ লেখা মনে না হয়।
+- "নিচে আলোচনা করা হলো", "আশা করি এটি সাহায্য করবে", "এটি একটি অত্যন্ত গুরুত্বপূর্ণ অধ্যায় যা আমাদের জীবনে..." বা "...", "ইত্যাদি অনেক কিছু" ধরনের কোনো কৃত্রিম ভূমিকা, অস্পষ্ট সংক্ষিপ্তকরণ বা দায়সারা কথা সম্পূর্ণ নিষিদ্ধ। সরাসরি নির্ভুল পাঠ্যবস্তু দিয়ে শুরু করবে।
+- শিক্ষার্থী বা শিক্ষকের যেন এই বিষয়টি বোঝার জন্য আর কোনো বই বা শিক্ষকের সাহায্য নিতে না হয় — প্রতিটি ধারণা, সংজ্ঞা, সূত্র, ব্যতিক্রম, কারণ ("কেন হয়?"), বাস্তব উদাহরণ ও সমাধান ১০০% স্বয়ংসম্পূর্ণ হতে হবে।
+- সংশ্লিষ্ট অধ্যায়ের/টপিকের মূল NCTB পাঠ্যবইয়ের কোনো একটি টপিক বা উপ-টপিকও বাদ দেওয়া যাবে না। অধ্যায়ে যতগুলো অনুচ্ছেদ আছে (যেমন ৪.১, ৪.২, ৪.৩... বা ১ থেকে শেষ পর্যন্ত), শুরু থেকে শেষ পর্যন্ত প্রতিটিই আলাদা topics আইটেমে বিস্তারিত আনতে হবে।`;
+
+  let subjectSpecificRules = `১. পাঠ্যবইয়ের শতভাগ পূর্ণাঙ্গ ও অখণ্ড টপিক কাভারেজ (একটি টপিকও বাদ পড়বে না):
+   - NCTB মূল পাঠ্যবইয়ের এই অধ্যায়ের ("${input.chapter}") শুরু থেকে শেষ পর্যন্ত যতগুলো অনুচ্ছেদ ও উপ-টপিক আছে, তার প্রতিটিই ক্রমিক নম্বরসহ (৪.১, ৪.২ বা ১.১, ১.২...) topics অ্যারেতে আনতে হবে — কখনোই ৩–৫টি টপিক দিয়ে সংক্ষিপ্ত করবে না।
+   - প্রতিটি টপিকের ভেতরে অবশ্যই থাকবে:
+     * detailedExplanation: পাঠ্যবইসম্মত নির্ভুল সংজ্ঞা, মূলনীতি, গাণিতিক প্রতিপাদন/ব্যাখ্যা ও বাস্তব উদাহরণসহ সহজবোধ্য আলোচনা। (প্যারাগ্রাফ/ব্যাখ্যায় গুরুত্বপূর্ণ শব্দগুলোর ওপর <strong>...</strong> ব্যবহার করো; গাণিতিক ও বৈজ্ঞানিক রাশি $...$ বা $$...$$ KaTeX ফরম্যাটে লিখবে)।
+     * keyFormulaOrStructure: ওই টপিকের সব সূত্র, প্রতিপাদিত রূপ, এস.আই (SI) একক, মাত্রা ও ধ্রুবকের মান।
+     * examples: ওই টপিকের কমপক্ষে ২–৩টি পূর্ণাঙ্গ সমাধানকৃত উদাহরণ/গাণিতিক সমস্যা — প্রতিটিতে question ও solution (দেওয়া আছে → সূত্র → মান বসিয়ে ধাপে ধাপে হিসাব → এককসহ চূড়ান্ত উত্তর) থাকবে।
+     * boardTipsOrExceptions: বোর্ড পরীক্ষায় ক/খ নম্বরের অনুধাবনমূলক ব্যাখ্যা, MCQ ফাঁদ ও সাধারণ ভুল এড়ানোর পরামর্শ।
+২. অতিরিক্ত স্বয়ংসম্পূর্ণ অংশ:
+   - formulasOrRules: অধ্যায়ের সবকটি সূত্র, একক, মাত্রা ও রূপান্তর সম্পর্ক।
+   - keyConcepts: বোর্ড পরীক্ষায় বারবার আসা জ্ঞানমূলক [১] ও অনুধাবনমূলক [২] প্রশ্ন ও আদর্শ উত্তর।
+   - solvedExamples: বোর্ড স্ট্যান্ডার্ড সমন্বিত গাণিতিক বা সৃজনশীল নমুনা সমস্যা ও ধাপে ধাপে সমাধান (মান-বণ্টন অনুযায়ী)।
+   - commonMistakes: শিক্ষার্থীরা সাধারণত কোথায় ভুল করে এবং সঠিক নিয়ম কী।`;
 
   if (category === 'bangla_2nd') {
-    subjectSpecificRules = `১. বাংলা ২য় পত্র (NCTB মূল ব্যাকরণ ও নির্মিতি বই অনুযায়ী) পূর্ণাঙ্গ ও বিস্তারিত কাভারেজ:
-   - নির্বাচিত পরিচ্ছেদ/অধ্যায়ের ("${input.chapter}") মূল পাঠ্যবইয়ে থাকা প্রতিটি সংজ্ঞা, শ্রেণিবিভাগ, ব্যাকরণিক সূত্র/নিয়ম, ব্যতিক্রম, উদাহরণ ও প্রয়োগবিধি ধাপে ধাপে বিস্তারিত আলোচনা করবে।
-   - যদি ব্যাকরণ অংশ হয় (যেমন: ধ্বনি, সন্ধি, সমাস, উপসর্গ, প্রত্যয়, কারক, বাচ্য, উক্তি, বাক্য, যতিচিহ্ন, বাগধারা, প্রতিশব্দ ইত্যাদি): প্রতিটি প্রকারভেদ, গঠনপ্রক্রিয়া, মনে রাখার কৌশল (Shortcut/Tips), পাঠ্যবইয়ের মূল উদাহরণ এবং বোর্ড পরীক্ষায় আসা নমুনা প্রশ্ন অনুশীলনীর জন্য অন্তর্ভুক্ত করবে।
-   - যদি নির্মিতি অংশ হয় (যেমন: সারাংশ, সারমর্ম, ভাবসম্প্রসারণ, অনুচ্ছেদ, পত্র/আবেদনপত্র, সংবাদ প্রতিবেদন বা প্রবন্ধ): লেখার নিয়মাবলী, নম্বর বণ্টন, কাঠামো এবং ২-৩টি বোর্ড স্ট্যান্ডার্ড পূর্ণাঙ্গ নমুনা অন্তর্ভুক্ত করবে।
-২. **সতর্কতা**: বাংলা ২য় পত্রে কোনো সৃজনশীল প্রশ্ন (উদ্দীপক + ক, খ, গ, ঘ) তৈরি করবে না!
-৩. অনুশীলনী হিসেবে প্রাসঙ্গিক ব্যাকরণ MCQ (৪টি অপশন পাশাপাশি এক লাইনে) ও সংক্ষিপ্ত অনুশীলনী অন্তর্ভুক্ত করবে।`;
+    subjectSpecificRules = `১. বাংলা ২য় পত্র (NCTB মূল ব্যাকরণ ও নির্মিতি বই অনুযায়ী) পূর্ণাঙ্গ ও স্বয়ংসম্পূর্ণ লেকচার শিট:
+   - নির্বাচিত পরিচ্ছেদ/অধ্যায়ের ("${input.chapter}") মূল পাঠ্যবইয়ে থাকা প্রতিটি সংজ্ঞা, শ্রেণিবিভাগ, প্রতিটি প্রকারভেদের বিস্তারিত বর্ণনা, ব্যাকরণিক সূত্র, শর্ত ও ব্যতিক্রম ধাপে ধাপে সহজ ভাষায় বুঝিয়ে দেবে যাতে অন্য কোনো বই দেখার প্রয়োজন না পড়ে।
+   - প্রতিটি নিয়মের অধীনে keyFormulaOrStructure-এ সংক্ষিপ্ত সূত্র/চেনার উপায় এবং examples-এ কমপক্ষে ৪–৫টি বৈচিত্র্যময় পাঠ্যবই ও বোর্ডমানের উদাহরণ (কারণ ও বিশ্লেষণসহ) দেবে।
+   - যদি নির্মিতি অংশ হয় (সারাংশ/সারমর্ম, ভাবসম্প্রসারণ, অনুচ্ছেদ, পত্র/আবেদনপত্র, প্রতিবেদন বা প্রবন্ধ): নম্বর বণ্টন, লেখার কৌশল, অংশবিভাগ ও কমপক্ষে ২–৩টি পূর্ণাঙ্গ বোর্ড-স্ট্যান্ডার্ড রচনা/পত্র নমুনা অন্তর্ভুক্ত করবে।
+   - commonMistakes-এ সাধারণ বানান/ব্যাকরণগত ভুল ও তার শুদ্ধ রূপ দেখাবে।
+২. সতর্কতা: বাংলা ২য় পত্রে কখনোই সৃজনশীল (উদ্দীপক + ক, খ, গ, ঘ) বা বিজ্ঞান/গণিতের সূত্র/SVG দেবে না।
+৩. অনুশীলনী (practiceTasks) ও keyConcepts-এ প্রাসঙ্গিক ব্যাকরণিক সংক্ষিপ্ত প্রশ্নোত্তর এবং বোর্ডমানের MCQ অনুশীলনী (৪টি অপশন ক) খ) গ) ঘ) পাশাপাশি) দেবে।`;
   } else if (category === 'bangla_1st') {
-    subjectSpecificRules = `১. বাংলা ১ম পত্র (সাহিত্য) পূর্ণাঙ্গ কাভারেজ:
-   - নির্বাচিত গদ্য/পদ্য/উপন্যাস/নাটকের ("${input.chapter}") জন্য লেখক/কবি পরিচিতি, পাঠ পরিচিতি, মূলভাব/নামকরণের সার্থকতা, গুরুত্বপূর্ণ শব্দার্থ ও টীকা এবং তাৎপর্যপূর্ণ চরণ/উক্তি বিশ্লেষণ অন্তর্ভুক্ত করবে।
-   - বোর্ড মানের জ্ঞানমূলক ও অনুধাবনমূলক প্রশ্নোত্তর, এবং অনুশীলনের জন্য সাহিত্যিক দৃশ্যকল্পমূলক সৃজনশীল (১। উদ্দীপক + ক [১], খ [২], গ [৩], ঘ [৪]) ও MCQ (পাশাপাশি অপশনসহ) দেবে।
+    subjectSpecificRules = `১. বাংলা ১ম পত্র (সাহিত্য — গদ্য/পদ্য/সহপাঠ) পূর্ণাঙ্গ ও স্বয়ংসম্পূর্ণ লেকচার শিট:
+   - নির্বাচিত রচনার ("${input.chapter}") জন্য লেখক/কবি পরিচিতি (জন্ম, মৃত্যু, উল্লেখযোগ্য রচনা, সাহিত্যিক বৈশিষ্ট্য ও পুরস্কার), পাঠ পরিচিতি ও রচনার উৎস, মূলভাব ও নামকরণের সার্থকতা, এবং পাঠের ধারাবাহিক বিশ্লেষণ প্রতিটি আলাদা টপিকে (topics) সাজাবে।
+   - গুরুত্বপূর্ণ ও জটিল শব্দার্থ, টীকা এবং তাৎপর্যপূর্ণ উক্তি/চরণসমূহের পূর্ণাঙ্গ সপ্রসঙ্গ ব্যাখ্যা অন্তর্ভুক্ত করবে।
+   - keyConcepts-এ বোর্ড পরীক্ষায় কমন উপযোগী জ্ঞানমূলক [১] ও অনুধাবনমূলক [২] প্রশ্নোত্তর, এবং practiceTasks-এ সাহিত্যিক দৃশ্যকল্পমূলক সৃজনশীল অনুশীলন ও MCQ অনুশীলন দেবে।
    - কোনো বিজ্ঞান বা জ্যামিতির কৃত্রিম চিত্র (SVG) দেবে না।`;
   } else if (category === 'english_1st') {
-    subjectSpecificRules = `1. STRICT ENGLISH 1ST PAPER (NCTB) SYLLABUS COVERAGE:
-   - Write the lecture sheet content in clear, textbook-accurate English (with concise Bengali word meanings for Vocabulary if helpful).
-   - Include: Unit Overview & Summary, Key Vocabulary Table (Word, Meaning, Synonym, Antonym), Important Textual Passages/Themes, Comprehension Q&A, Information Transfer / Flow Chart practice, and Guided Writing tips/models (Paragraph/Story/Dialogue/Email).
-   - NO Creative Question (ক, খ, গ, ঘ) format and NO science diagrams.`;
+    subjectSpecificRules = `1. COMPREHENSIVE NCTB ENGLISH 1ST PAPER LECTURE SHEET (ZERO-OMISSION & SELF-CONTAINED):
+   - Write cleanly like a top Bangladeshi English board textbook/guide author (clear English explanations + accurate Bengali meanings for key words/expressions where students benefit).
+   - Cover every unit/lesson element systematically in topics: Context & Lesson Background, Complete Lesson Summary & Core Theme, Paragraph-by-paragraph Line & Vocabulary Analysis (Word, Parts of Speech, Bengali Meaning, English Synonym, Antonym & Example Sentence), Textual Seen-Passage Comprehension Strategies, Information Transfer / Flow Chart Guidelines, and Guided Writing Models (Paragraph / Story / Dialogue / Letter / Email with full sample answers).
+   - Include keyConcepts (Board Q&A models), commonMistakes (typical student grammar/comprehension errors), and practiceTasks (NCTB unseen/writing practice without CQ ক, খ, গ, ঘ).`;
   } else if (category === 'english_2nd') {
-    subjectSpecificRules = `1. STRICT ENGLISH 2ND PAPER (NCTB GRAMMAR & COMPOSITION) COVERAGE:
-   - Cover every rule, sentence structure, tense/voice/narration/transformation formula, exception, and board exam trick for "${input.chapter}".
-   - Provide rich, clear examples in English for each rule (plus brief Bengali rule clarification only where helpful for Class 6-10 students, or clear English explanations), followed by board-standard Practice Exercises (Gap filling, Right form of verbs, Changing sentences, Narration, Tag questions, Connectors, Punctuation, or Composition formats).
-   - NO Creative Question (ক, খ, গ, ঘ) format and NO science diagrams.`;
+    const tenseDirective = isTenseFocus
+      ? `\n   - MANDATORY 12-TENSE COMPLETE MASTERY REQUIREMENT: Because this sheet covers TENSE, you MUST cover ALL 12 Tenses systematically without skipping a single one (1. Present Indefinite, 2. Present Continuous, 3. Present Perfect, 4. Present Perfect Continuous, 5. Past Indefinite, 6. Past Continuous, 7. Past Perfect, 8. Past Perfect Continuous, 9. Future Indefinite, 10. Future Continuous, 11. Future Perfect, 12. Future Perfect Continuous) PLUS Tense Comparison/Sequence of Tenses & Board Special Rules (Conditional sentences, Since/For, Before/After, Universal truth/Habitual fact, Stative verbs not used in continuous, It is high time, No sooner had...than, As if/As though)!\n   - For EACH of the 12 Tenses in topics:\n     * detailedExplanation: Clear conceptual explanation in bilingual clarity (English rules + concise Bengali explanation of when it happens & Bengali verb ending recognition clues / চেনার উপায় like করি/করছি/করেছি/করছিলাম).\n     * keyFormulaOrStructure: Exact Affirmative, Negative, Interrogative, and Negative-Interrogative structures + Clue/Marker words (always, right now, already, since, for, yesterday, before, by next month etc.).\n     * examples: At least 4 rich bilingual/English examples covering Affirmative, Negative, Question, and a Board-standard tricky sentence transformation or right-form-of-verbs usage!\n     * boardTipsOrExceptions: Exam-hall traps (e.g., 3rd person singular -s/-es, did + V1, before/after clause rule, since/for duration vs point of time).`
+      : '';
+    subjectSpecificRules = `1. COMPREHENSIVE NCTB ENGLISH 2ND PAPER (GRAMMAR & COMPOSITION) LECTURE SHEET:
+   - Write like a master Bangladeshi English Grammarian so a student mastering this sheet needs NO other guidebook or tutor for "${input.chapter}".
+   - Break "${input.chapter}" down into EVERY rule, sub-rule, structure, transformation pattern, and exception as distinct items in topics.
+   - Use clear English rules paired with concise Bengali clarifications ("চেনার উপায় / ব্যবহারের ক্ষেত্র") where helpful for Bangladeshi Class 6-10 learners, exact sentence structures (keyFormulaOrStructure), 3-5 varied examples per rule (examples), and Board exam exceptions (boardTipsOrExceptions).${tenseDirective}
+   - Include commonMistakes (Incorrect vs Correct with reason), formulasOrRules (quick-revision rule checklist), solvedExamples (board-standard Right Form of Verbs / Changing Sentences / Gap-filling / Narration / Completing Sentences with full explained answers), and practiceTasks (board exercises).
+   - NO Creative Questions (CQ ক, খ, গ, ঘ) and NO science diagrams.`;
   }
 
-  const prompt = `তুমি বাংলাদেশের জাতীয় শিক্ষাক্রম ও পাঠ্যপুস্তক বোর্ড (NCTB)-এর একজন অত্যন্ত অভিজ্ঞ মাস্টার ট্রেইনার ও সেরা শিক্ষক।
+  const prompt = `তুমি বাংলাদেশের জাতীয় শিক্ষাক্রম ও পাঠ্যপুস্তক বোর্ড (NCTB)-এর একজন শীর্ষস্থানীয় অভিজ্ঞ শ্রেণিশিক্ষক ও খ্যাতনামা পাঠ্যবই/লেকচার-গাইড সম্পাদক।
 প্রতিষ্ঠান: "${school}"
 শ্রেণি: ${input.className} শ্রেণি
 বিষয়: ${input.subject}
@@ -201,48 +297,50 @@ export async function generateLectureSheet(
 শিটের ধরণ: ${typeDescription}
 ${topicText}
 
-উপরের শ্রেণি, বিষয় ও অধ্যায়ের ওপর ভিত্তি করে শিক্ষার্থীদের জন্য একটি অত্যন্ত সমৃদ্ধ, ১০০% বোর্ড ও মূল পাঠ্যবই স্ট্যান্ডার্ড "${typeDescription}" তৈরি করো।
+${humanAuthorStandard}
 
-কঠোর ও অলঙ্ঘনীয় নিয়মাবলী:
+বিষয় ও সিলেবাসভিত্তিক বিস্তারিত নির্দেশনা:
 ${subjectSpecificRules}
-৩. ভাষা হবে প্রাঞ্জল, নির্ভুল ও স্ট্যান্ডার্ড। কোনো অপ্রয়োজনীয় মার্কডাউন চিহ্ন (*, **, #, ## ইত্যাদি) ব্যবহার করবে না।
 
 ${getSheetStandardsPrompt(input.subject)}
 
-Output must be in JSON format only (no markdown backticks):
+Output strictly in valid JSON only (no markdown code fences around the JSON, and inside strings avoid raw markdown like # or ** — use <strong>...</strong> for emphasis and $...$ / $$...$$ for math formulas):
 {
-  "title": "অধ্যায়ের আকর্ষণীয় মূল শিরোনাম",
-  "summary": "অধ্যায়ের মূল প্রতিপাদ্য ও সারসংক্ষেপ",
+  "title": "পাঠ্যবই ও বোর্ডমান অনুযায়ী স্পষ্ট শিরোনাম",
+  "summary": "অধ্যায় বা টপিকের পূর্ণাঙ্গ পরিচিতি, গুরুত্ব ও মূল প্রতিপাদ্য (বিস্তারিত ৩-৫ বাক্যে, কোনো কৃত্রিম ভূমিকা ছাড়া)",
   "topics": [
     {
-      "topicNumber": "১.১",
-      "topicTitle": "প্রথম টপিকের নাম",
-      "detailedExplanation": "পাঠ্যবই অনুযায়ী এই টপিকের পুঙ্খানুপুঙ্খ সহজবোধ্য বিস্তারিত ব্যাখ্যা ও মূল সংজ্ঞা",
+      "topicNumber": "৪.১ / ১",
+      "topicTitle": "টপিকের সুনির্দিষ্ট শিরোনাম",
+      "detailedExplanation": "পাঠ্যবই অনুযায়ী পুঙ্খানুপুঙ্খ সংজ্ঞা, মূলনীতি, প্রতিপাদন/নিয়ম ও বিস্তারিত ব্যাখ্যা (একাধিক প্যারাগ্রাফে গভীর ও সহজবোধ্য)",
+      "keyFormulaOrStructure": "মূল সূত্র, একক ও মাত্রা (অথবা Grammar Structure, চেনার উপায় ও Clue Words)",
       "examples": [
-        "উদাহরণ ১: সমস্যা ও ধাপে ধাপে সমাধান",
-        "উদাহরণ ২: ব্যবহারিক বা গাণিতিক প্রয়োগ"
-      ]
-    },
-    {
-      "topicNumber": "১.২",
-      "topicTitle": "দ্বিতীয় টপিকের নাম",
-      "detailedExplanation": "পাঠ্যবই অনুযায়ী এই টপিকের বিস্তারিত আলোচনা",
-      "examples": [
-        "উদাহরণ ১: সমস্যা ও সমাধান"
-      ]
+        { "question": "সমস্যা বা বাক্যের প্রশ্ন ১", "solution": "ধাপে ধাপে পূর্ণাঙ্গ সমাধান ও যুক্তিসহ ব্যাখ্যা" },
+        { "question": "সমস্যা বা বোর্ড নমুনা ২", "solution": "ধাপে ধাপে সমাধান" }
+      ],
+      "boardTipsOrExceptions": "বোর্ড পরীক্ষার বিশেষ নিয়ম, ব্যতিক্রম ও সাধারণ ভুল এড়ানোর কৌশল"
     }
   ],
-  "formulasOrRules": ["প্রয়োজনীয় সূত্র বা নিয়ম ১", "প্রয়োজনীয় সূত্র বা নিয়ম ২"],
-  "practiceTasks": ["অনুশীলন কাজ ১", "অনুশীলন কাজ ২", "বাড়ির পড়া"],
-  "fullFormattedContent": "প্রিন্ট করার জন্য সম্পূর্ণ পাঠ্য"
+  "formulasOrRules": ["গুরুত্বপূর্ণ সূত্র / একক-মাত্রা / ব্যাকরণ নিয়ম ১", "সূত্র বা নিয়ম ২"],
+  "keyConcepts": [
+    { "heading": "বোর্ডমান জ্ঞানমূলক/অনুধাবন প্রশ্ন বা মূল ধারণা ১", "details": "পূর্ণ নম্বর পাওয়ার উপযোগী নিখুঁত উত্তর ও ব্যাখ্যা" }
+  ],
+  "solvedExamples": [
+    { "question": "বোর্ড স্ট্যান্ডার্ড সমন্বিত/গাণিতিক/ব্যাকরণ সমস্যা ১", "solution": "সম্পূর্ণ ধাপে ধাপে সমাধান (দেওয়া আছে → সূত্র → হিসাব → উত্তর অথবা নিয়মসহ ব্যাখ্যা)" }
+  ],
+  "commonMistakes": [
+    { "wrong": "সাধারণ ভুল উদাহরণ", "right": "সঠিক রূপ", "reason": "কেন এটি সঠিক তার সংক্ষিপ্ত ও স্পষ্ট ব্যাখ্যা" }
+  ],
+  "practiceTasks": ["বোর্ডমান অনুশীলন প্রশ্ন ১", "অনুশীলন প্রশ্ন ২", "বাড়ির কাজ / অনুশীলন প্রশ্ন ৩"],
+  "fullFormattedContent": ""
 }`;
 
   const availableKeys = getAvailableApiKeys();
   const candidateModels = Array.from(
     new Set([
-      ...CANDIDATE_MODELS,
-      'googleai/gemini-flash-lite-latest',
       'googleai/gemini-flash-latest',
+      'googleai/gemini-3-flash-preview',
+      ...CANDIDATE_MODELS,
     ])
   );
 
@@ -259,11 +357,11 @@ Output must be in JSON format only (no markdown backticks):
             prompt,
             config: { 
               responseMimeType: 'application/json',
-              maxOutputTokens: 16384,
-              temperature: 0.15,
+              maxOutputTokens: 32768,
+              temperature: 0.25,
             },
           },
-          30000
+          55000
         );
         rawText = resp.text?.trim() || '';
         if (rawText) break;
@@ -279,11 +377,11 @@ Output must be in JSON format only (no markdown backticks):
   try {
     const clean = rawText.replace(/```json|```/g, '').trim();
     const parsed = JSON.parse(clean) as GenerateLectureSheetOutput;
-    return parsed;
+    return sanitizeGeneratedSheetOutput(parsed);
   } catch {
     return {
       title: `${input.subject} - ${input.chapter}`,
-      summary: cleanMarkdownSymbols(rawText),
+      summary: sanitizeRichLectureText(rawText),
       keyConcepts: [],
       practiceTasks: [],
       fullFormattedContent: cleanMarkdownSymbols(rawText),
@@ -891,31 +989,31 @@ ${questionsRequirement}
 ৮. গাণিতিক বা বৈজ্ঞানিক সমীকরণের ক্ষেত্রে KaTeX সামঞ্জস্যপূর্ণ ফরম্যাট ব্যবহার করবে যেমন $x^2 + y^2 = r^2$, $\\frac{a}{b}$, $\\sqrt{x}$।`;
     }
   } else {
+    const isTenseAssistant = `${input.chapter || ''} ${input.topicPrompt || ''}`.toLowerCase().includes('tense');
     const notesRuleBySubject =
       category === 'bangla_2nd'
-        ? `১. বাংলা ২য় পত্র (NCTB মূল ব্যাকরণ ও নির্মিতি বই অনুযায়ী) পূর্ণাঙ্গ আলোচনা:
-   - নির্বাচিত পরিচ্ছেদ/অধ্যায়ের ("${input.chapter || ''}") মূল পাঠ্যবইয়ে থাকা প্রতিটি সংজ্ঞা, শ্রেণিবিভাগ, ব্যাকরণিক নিয়ম, শর্ত ও ব্যতিক্রম, মনে রাখার সহজ কৌশল এবং বইয়ের মূল উদাহরণসমূহ ক্রমানুসারে বিস্তারিত আলোচনা করো।
-   - যদি নির্মিতি অংশ হয় (অনুচ্ছেদ, সারাংশ/সারমর্ম, ভাবসম্প্রসারণ, পত্র, প্রতিবেদন, প্রবন্ধ), তবে লেখার নিয়ম ও কাঠামোসহ পূর্ণাঙ্গ বোর্ড-মানের নমুনা দাও।
-   - কোনো সৃজনশীল (CQ) প্রশ্ন বা বিজ্ঞান/গণিতের সূত্র দেবে না।`
+        ? `১. বাংলা ২য় পত্র (NCTB মূল ব্যাকরণ ও নির্মিতি বই অনুযায়ী) পূর্ণাঙ্গ ও স্বয়ংসম্পূর্ণ আলোচনা:
+   - নির্বাচিত পরিচ্ছেদ/অধ্যায়ের ("${input.chapter || ''}") মূল পাঠ্যবইয়ে থাকা প্রতিটি সংজ্ঞা, শ্রেণিবিভাগ, প্রতিটি প্রকারভেদের বিস্তারিত বর্ণনা, ব্যাকরণিক নিয়ম, শর্ত ও ব্যতিক্রম, মনে রাখার সহজ কৌশল এবং প্রতিটির সাথে ৩–৫টি পর্যাপ্ত উদাহরণ ও বিশ্লেষণ ক্রমানুসারে সাজাও।
+   - যদি নির্মিতি অংশ হয়, তবে লেখার নিয়ম, কাঠামো ও পূর্ণাঙ্গ বোর্ড-মানের নমুনা দাও। কোনো সৃজনশীল (CQ) বা বিজ্ঞান/গণিতের সূত্র দেবে না।`
         : category === 'bangla_1st'
-          ? `১. বাংলা ১ম পত্র (সাহিত্য) পূর্ণাঙ্গ লেকচার নোট:
-   - নির্বাচিত গদ্য/পদ্য/সহপাঠের লেখক/কবি পরিচিতি, পাঠ পরিচিতি, মূলভাব, গুরুত্বপূর্ণ শব্দার্থ ও টীকা, তাৎপর্যপূর্ণ উক্তি/চরণের ব্যাখ্যা এবং বোর্ড মানের জ্ঞান ও অনুধাবনমূলক প্রশ্নোত্তর বিস্তারিত সাজাও।`
+          ? `১. বাংলা ১ম পত্র (সাহিত্য) পূর্ণাঙ্গ স্বয়ংসম্পূর্ণ লেকচার নোট:
+   - নির্বাচিত গদ্য/পদ্য/সহপাঠের লেখক/কবি পরিচিতি, পাঠ পরিচিতি, মূলভাব ও নামকরণের সার্থকতা, গুরুত্বপূর্ণ শব্দার্থ ও টীকা, তাৎপর্যপূর্ণ উক্তি/চরণের সপ্রসঙ্গ বিশ্লেষণ এবং বোর্ড মানের জ্ঞান ও অনুধাবনমূলক প্রশ্নোত্তর বিস্তারিত সাজাও।`
           : category === 'english_1st'
-            ? `1. English 1st Paper (NCTB) Unit Lecture Notes:
-   - Cover Unit summary, key vocabulary with meanings/synonyms/antonyms, important lines & theme analysis, and model Q&A in clear English.`
+            ? `1. English 1st Paper (NCTB) Self-Contained Master Lecture Notes:
+   - Cover Unit overview & full summary, comprehensive key vocabulary (Meaning in English & Bengali, Synonym, Antonym, Example sentence), core textual themes, board-standard Comprehension Q&A with answers, and Guided Writing model solutions in natural teacher-authored quality.`
             : category === 'english_2nd'
-              ? `1. English 2nd Paper (NCTB Grammar & Composition) Lecture Notes:
-   - Cover every grammar rule, sentence structure, exception, shortcut tips, and plenty of board-standard examples & solved exercises for the selected topic.`
-              : `১. পাঠ্যবইয়ের সম্পূর্ণ ও সকল টপিক কাভারেজ (১.১ থেকে ১.২০ বা তদূর্ধ্ব):
-   - নির্বাচিত অধ্যায়ের জন্য NCTB মূল পাঠ্যবইয়ে যতগুলো ক্রমিক টপিক রয়েছে (যেমন অধ্যায় ১ হলে: ১.১, ১.২, ১.৩, ১.৪ ... ১.১৫, ১.২০ বা তার বেশি যতগুলো টপিক পাঠ্যবইয়ে রয়েছে), পাঠ্যবইয়ের ঠিক সেই ক্রমিক নম্বর ধরে প্রতিটি টপিক শুরু থেকে শেষ পর্যন্ত ক্রমানুসারে পুঙ্খানুপুঙ্খভাবে আলোচনা করতে হবে।
-   - কোনো অবস্থাতেই কেবল ৩-৫টি টপিক দিয়ে সংক্ষিপ্ত করবে না। অধ্যায়ের সম্পূর্ণ সিলেবাসের প্রতিটি টপিক (১.১ থেকে ১.২০ বা তদূর্ধ্ব সবকটি) অবশ্যই অন্তর্ভুক্ত করতে হবে।
+              ? `1. English 2nd Paper (NCTB Grammar & Composition) Complete Self-Contained Lecture Notes:
+   - Cover EVERY grammar rule, sentence structure (Affirmative/Negative/Interrogative), usage context, Bengali recognition cues (চেনার উপায়) where helpful, exceptions, common mistakes vs corrections, and 3-5 varied examples per rule + board-standard solved exercises.${isTenseAssistant ? '\n   - Since this focuses on TENSE: cover ALL 12 Tenses systematically (Present/Past/Future x Indefinite/Continuous/Perfect/Perfect Continuous) with Bengali recognition cues, exact structures, time markers, 3-4 examples each, PLUS Sequence of Tenses, Conditionals, Stative verbs, and Board Exceptions so the student needs no external teacher or book.' : ''}`
+              : `১. পাঠ্যবইয়ের শতভাগ পূর্ণাঙ্গ ও সকল টপিক কাভারেজ (একটি টপিকও বাদ পড়বে না):
+   - নির্বাচিত অধ্যায়ের মূল NCTB পাঠ্যবইয়ে যতগুলো ক্রমিক টপিক রয়েছে (যেমন ৪.১, ৪.২, ৪.৩... শুরু থেকে শেষ পর্যন্ত সবকটি), প্রতিটি টপিক শুরু থেকে শেষ পর্যন্ত ক্রমানুসারে বিস্তারিত আলোচনা করবে। কখনোই ৩–৫টি টপিক দিয়ে সংক্ষিপ্ত করবে না।
    - প্রতিটি টপিকের অধীনে:
-     * টপিকের ক্রমিক নম্বর ও স্পষ্ট শিরোনাম (যেমন: ১.১ ...)
-     * মূল তত্ত্ব, বিশদ আলোচনা ও সংজ্ঞা।
-     * প্রতিটি টপিকের জন্য পর্যাপ্ত বাস্তবধর্মী বা গাণিতিক উদাহরণ ও তার সুস্পষ্ট সমাধান।`;
+     * টপিকের ক্রমিক নম্বর ও স্পষ্ট শিরোনাম
+     * মূল সংজ্ঞা, তত্ত্ব, প্রতিপাদন/নিয়ম, এস.আই একক ও মাত্রা (প্রযোজ্য ক্ষেত্রে) এবং কেন/কীভাবে কাজ করে তার সহজবোধ্য বিশ্লেষণ
+     * প্রতিটি টপিকের সাথে পর্যাপ্ত বাস্তব বা গাণিতিক উদাহরণ ও ধাপে ধাপে পূর্ণাঙ্গ সমাধান (দেওয়া আছে → সূত্র → হিসাব → এককসহ উত্তর)
+     * বোর্ড পরীক্ষায় আসা অনুধাবন প্রশ্ন, ব্যতিক্রম ও সাধারণ ভুল এড়ানোর পরামর্শ।`;
 
-    prompt = `তুমি বাংলাদেশের জাতীয় শিক্ষাক্রম ও পাঠ্যপুস্তক বোর্ড (NCTB)-এর একজন অভিজ্ঞ মাস্টার ট্রেইনার ও সেরা শিক্ষক।
-নিচের বিষয়ের ওপর ভিত্তি করে শিক্ষার্থীদের জন্য পাঠ্যবই স্ট্যান্ডার্ড পূর্ণাঙ্গ লেকচার শিট তৈরি করো।
+    prompt = `তুমি বাংলাদেশের জাতীয় শিক্ষাক্রম ও পাঠ্যপুস্তক বোর্ড (NCTB)-এর একজন শীর্ষস্থানীয় অভিজ্ঞ শ্রেণিশিক্ষক ও খ্যাতনামা পাঠ্যবই সম্পাদক।
+শিক্ষার্থীরা যেন এই লেকচার শিট পড়েই সম্পূর্ণ বিষয়টি স্পষ্টভাবে বুঝে যায় এবং আর কোনো বই বা শিক্ষকের দ্বারস্থ হতে না হয়—সেভাবে একটি মানব-লিখিত মানসম্পন্ন, স্বয়ংসম্পূর্ণ ও প্রিন্ট-উপযোগী লেকচার শিট রচনা করো।
 প্রতিষ্ঠান: "টপ গ্রেড টিউটোরিয়ালস"
 শ্রেণি: ${input.className || 'সাধারণ'} শ্রেণি
 বিষয়: ${input.subject || 'সাধারণ'}
@@ -925,9 +1023,9 @@ ${input.chapter ? `অধ্যায়/পরিচ্ছেদ: ${input.chapter}
 
 কঠোর ও অলঙ্ঘনীয় নিয়মাবলী (১০০% বাধ্যতামূলক):
 ${notesRuleBySubject}
-২. সরাসরি লেকচার শিটে বসানোর উপযোগী পরিচ্ছন্ন টেক্সট প্রদান করো। কোনো অপ্রয়োজনীয় ভূমিকা বা সম্ভাষণ রাখবে না, সরাসরি পাঠ্য বিষয় শুরু করো।
-৩. কোনো অপ্রয়োজনীয় মার্কডাউন চিহ্ন (*, **, #, ## ইত্যাদি) ব্যবহার করবে না।
-৪. প্রমিত বাংলা এবং বৈজ্ঞানিক/গাণিতিক চিহ্নের সঠিক রূপ ($ KaTeX $ সহ) ব্যবহার করো।`;
+২. AI-এর মতো কোনো কৃত্রিম ভূমিকা বা সম্ভাষণ ("অবশ্যই", "নিচে দেওয়া হলো", "আশা করি...") বা দায়সারা সংক্ষেপণ ("ইত্যাদি অনেক কিছু", "...") রাখবে না—সরাসরি প্রিন্ট-যোগ্য পরিচ্ছন্ন পাঠ্য শুরু করো।
+৩. কাঁচা মার্কডাউন শিরোনাম (#, ##) ব্যবহার করবে না; গুরুত্বপূর্ণ শিরোনাম বা শব্দ হাইলাইট করতে <strong>...</strong> অথবা সরাসরি পরিষ্কার অনুচ্ছেদ ও টেবিল ব্যবহার করবে।
+৪. প্রমিত বাংলা এবং বৈজ্ঞানিক/গাণিতিক চিহ্নের সঠিক রূপ ($...$ এবং $$...$$ KaTeX সহ) ব্যবহার করো।`;
   }
 
   const isEngMode = category === 'english_1st' || category === 'english_2nd';
@@ -945,11 +1043,11 @@ ${notesRuleBySubject}
 
   const availableKeys = getAvailableApiKeys();
   const candidateModels = Array.from(
-    new Set([
-      ...CANDIDATE_MODELS,
-      'googleai/gemini-flash-lite-latest',
-      'googleai/gemini-flash-latest',
-    ])
+    new Set(
+      isQuestionsMode
+        ? [...CANDIDATE_MODELS, 'googleai/gemini-flash-lite-latest', 'googleai/gemini-flash-latest']
+        : ['googleai/gemini-flash-latest', 'googleai/gemini-3-flash-preview', ...CANDIDATE_MODELS]
+    )
   );
 
   let rawText = '';
@@ -963,11 +1061,11 @@ ${notesRuleBySubject}
             model,
             prompt,
             config: {
-              maxOutputTokens: 12288,
-              temperature: 0.15,
+              maxOutputTokens: isQuestionsMode ? 12288 : 24576,
+              temperature: isQuestionsMode ? 0.15 : 0.25,
             },
           },
-          25000
+          isQuestionsMode ? 25000 : 45000
         );
         rawText = resp.text?.trim() || '';
         if (rawText) break;
@@ -980,5 +1078,5 @@ ${notesRuleBySubject}
     throw new Error('কন্টেন্ট জেনারেট করা সম্ভব হয়নি। পুনরায় চেষ্টা করুন।');
   }
 
-  return cleanMarkdownSymbols(rawText);
+  return isQuestionsMode ? cleanMarkdownSymbols(rawText) : sanitizeRichLectureText(rawText);
 }

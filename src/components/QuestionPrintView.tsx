@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import Link from 'next/link';
 import { formatQuestionToBoardStandardHtml, stripAnswers, ensureQuestionIntegrity, parseGeneratedQuestions, QuestionIntegrityOffsets } from '@/lib/question-formatter';
+import { repairCorruptedLatex } from '@/lib/math-formatter';
 import { addQuestionsToBank } from '@/lib/question-bank-storage';
 import { getSubjectCategory } from '@/lib/subject-utils';
 import 'katex/dist/katex.min.css';
@@ -315,7 +316,7 @@ function repairLatex(math: string): string {
 
 function formatMath(text: string): string {
   if (!text) return '';
-  text = stripDirtyHtml(text);
+  text = repairCorruptedLatex(stripDirtyHtml(text));
 
   // Clean markdown headers like # or ## or ### into bold title (even if inside <p>)
   text = text.replace(/(?:^|<p[^>]*>)\s*#{1,6}\s*(.*?)(?:<\/p>|$)/gim, '<p style="font-weight: bold; font-size: 1.1em; margin: 6px 0 3px 0;">$1</p>');
@@ -340,7 +341,7 @@ function formatMath(text: string): string {
   // 1. Convert $$ ... $$ (display math) with output: 'html' (prevents unstyled MathML stacking)
   text = text.replace(/\$\$([\s\S]+?)\$\$/g, (_, math) => {
     try {
-      return katex.renderToString(math.trim(), { throwOnError: false, displayMode: true, output: 'html' });
+      return katex.renderToString(math.trim(), { throwOnError: false, displayMode: true, output: 'html', errorColor: '#1e293b' });
     } catch {
       return `$$${math}$$`;
     }
@@ -349,7 +350,7 @@ function formatMath(text: string): string {
   // 2. Convert $ ... $ (inline math) with output: 'html'
   text = text.replace(/\$([^$\n]+?)\$/g, (_, math) => {
     try {
-      return katex.renderToString(math.trim(), { throwOnError: false, displayMode: false, output: 'html' });
+      return katex.renderToString(math.trim(), { throwOnError: false, displayMode: false, output: 'html', errorColor: '#1e293b' });
     } catch {
       return `$${math}$`;
     }
@@ -358,14 +359,14 @@ function formatMath(text: string): string {
   // 3. Convert \[ ... \] and \( ... \)
   text = text.replace(/\\\[([\s\S]+?)\\\]/g, (_, math) => {
     try {
-      return katex.renderToString(math.trim(), { throwOnError: false, displayMode: true, output: 'html' });
+      return katex.renderToString(math.trim(), { throwOnError: false, displayMode: true, output: 'html', errorColor: '#1e293b' });
     } catch {
       return math;
     }
   });
   text = text.replace(/\\\(([\s\S]+?)\\\)/g, (_, math) => {
     try {
-      return katex.renderToString(math.trim(), { throwOnError: false, displayMode: false, output: 'html' });
+      return katex.renderToString(math.trim(), { throwOnError: false, displayMode: false, output: 'html', errorColor: '#1e293b' });
     } catch {
       return math;
     }
@@ -375,7 +376,7 @@ function formatMath(text: string): string {
   const leftRightRegex = /\\left\([\s\S]*?\\right\)(?:\^\{[^}]+\}|\^[\w\d-]+)?(?:\s*(?:\\times|\\cdot|\+|-|\/|\*|=)\s*(?:\\left\([\s\S]*?\\right\)(?:\^\{[^}]+\}|\^[\w\d-]+)?|[0-9a-zA-Z\\]+))*(?:\s*=\s*[0-9a-zA-Z]+)?/g;
   text = text.replace(leftRightRegex, (math) => {
     try {
-      return katex.renderToString(math.trim(), { throwOnError: false, displayMode: false, output: 'html' });
+      return katex.renderToString(math.trim(), { throwOnError: false, displayMode: false, output: 'html', errorColor: '#1e293b' });
     } catch {
       return math;
     }
@@ -385,7 +386,7 @@ function formatMath(text: string): string {
   const letterFracExpRegex = /[A-Za-z]\^\{[^{}]*(?:\\frac\{[^{}]+\}\{[^{}]+\}[^{}]*)*\}(?:\s*(?:\\times|\\cdot|\+|-|\*|=)\s*[A-Za-z]\^\{[^{}]*(?:\\frac\{[^{}]+\}\{[^{}]+\}[^{}]*)*\})*(?:\s*=\s*[0-9a-zA-Z]+)?/g;
   text = text.replace(letterFracExpRegex, (math) => {
     try {
-      return katex.renderToString(math.trim(), { throwOnError: false, displayMode: false, output: 'html' });
+      return katex.renderToString(math.trim(), { throwOnError: false, displayMode: false, output: 'html', errorColor: '#1e293b' });
     } catch {
       return math;
     }
@@ -395,7 +396,7 @@ function formatMath(text: string): string {
   const sqrtChainedRegex = /\\sqrt(?:\[[^\]]+\])?\{[^}]+\}(?:\s*(?:\\cdot|\\times|\+|-|\/|\*|=)\s*\\sqrt(?:\[[^\]]+\])?\{[^}]+\})*/g;
   text = text.replace(sqrtChainedRegex, (math) => {
     try {
-      return katex.renderToString(math.trim(), { throwOnError: false, displayMode: false, output: 'html' });
+      return katex.renderToString(math.trim(), { throwOnError: false, displayMode: false, output: 'html', errorColor: '#1e293b' });
     } catch {
       return math;
     }
@@ -404,7 +405,7 @@ function formatMath(text: string): string {
   // 7. Convert standalone \frac{...}{...}
   text = text.replace(/\\frac\{((?:[^{}]|\{[^{}]*\})*)\}\s*\{((?:[^{}]|\{[^{}]*\})*)\}/g, (match, num, den) => {
     try {
-      return katex.renderToString(`\\frac{${num}}{${den}}`, { throwOnError: false, displayMode: false, output: 'html' });
+      return katex.renderToString(`\\frac{${num}}{${den}}`, { throwOnError: false, displayMode: false, output: 'html', errorColor: '#1e293b' });
     } catch {
       return `<span class="math-frac"><span class="math-num">${num}</span><span class="math-den">${den}</span></span>`;
     }
@@ -415,7 +416,7 @@ function formatMath(text: string): string {
   text = text.replace(logRegex, (match) => {
     if (!match.includes('\\log')) return match;
     try {
-      return katex.renderToString(match.trim(), { throwOnError: false, displayMode: false, output: 'html' });
+      return katex.renderToString(match.trim(), { throwOnError: false, displayMode: false, output: 'html', errorColor: '#1e293b' });
     } catch {
       return match;
     }
@@ -3103,9 +3104,13 @@ export function QuestionPrintView({
       }
 
       const newHtmlBlocks = res.questions.map((q, i) => {
-        const nextNum = questions.length + i + 1;
-        const num = isEnglish ? `${nextNum}.` : `${toBengaliNumber(nextNum)}।`;
-        return `<div class="question-block my-2" style="margin: 10px 0;"><p style="margin: 0 0 4px 0; font-weight: bold;"><span class="q-num" style="display: inline; font-weight: bold; margin-right: 6px;">${num}</span> ${q.formattedText}</p></div>`;
+        return formatQuestionToBoardStandardHtml(
+          q.formattedText,
+          questions.length + i,
+          Boolean(isEnglish),
+          q.type,
+          q.diagramSvg
+        );
       }).join('\n\n');
 
       const updated = documentContent ? (documentContent + '\n\n' + newHtmlBlocks) : newHtmlBlocks;
@@ -4340,6 +4345,20 @@ export function QuestionPrintView({
             display: inline-block !important;
             user-select: text !important;
           }
+          .content-area .mcq-item,
+          .content-area .cq-item,
+          .content-area .short-item,
+          .content-area .question-block {
+            break-inside: avoid !important;
+            -webkit-column-break-inside: avoid !important;
+            page-break-inside: avoid !important;
+          }
+          .content-area .mcq-options-row,
+          .content-area .mcq-options-row > div,
+          .content-area .mcq-options-row > span {
+            text-align: left !important;
+            word-spacing: normal !important;
+          }
         }
         @media print {
           :root,
@@ -4445,6 +4464,20 @@ export function QuestionPrintView({
             text-shadow: none !important;
             box-shadow: none !important;
             filter: none !important;
+          }
+          .paper .mcq-item,
+          .paper .cq-item,
+          .paper .short-item,
+          .paper .question-block {
+            break-inside: avoid !important;
+            -webkit-column-break-inside: avoid !important;
+            page-break-inside: avoid !important;
+          }
+          .paper .mcq-options-row,
+          .paper .mcq-options-row > div,
+          .paper .mcq-options-row > span {
+            text-align: left !important;
+            word-spacing: normal !important;
           }
           .paper:last-of-type,
           .paper:last-child {

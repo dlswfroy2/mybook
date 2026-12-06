@@ -8,6 +8,7 @@ import { useSearchParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { CLASSES, getSubjectsForClass, getChaptersForSubject } from '@/lib/constants';
 import { getSubjectCategory } from '@/lib/subject-utils';
+import { repairCorruptedLatex } from '@/lib/math-formatter';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -341,7 +342,7 @@ function repairLatex(math: string): string {
 
 function formatMath(text: string): string {
   if (!text) return '';
-  text = stripDirtyHtml(text);
+  text = repairCorruptedLatex(stripDirtyHtml(text));
 
   // Clean markdown headers like # or ## or ### into bold title (even if inside <p>)
   text = text.replace(/(?:^|<p[^>]*>)\s*#{1,6}\s*(.*?)(?:<\/p>|$)/gim, '<p style="font-weight: bold; font-size: 1.1em; margin: 6px 0 3px 0;">$1</p>');
@@ -366,7 +367,7 @@ function formatMath(text: string): string {
   // 1. Convert $$ ... $$ (display math) with output: 'html' (prevents unstyled MathML stacking)
   text = text.replace(/\$\$([\s\S]+?)\$\$/g, (_, math) => {
     try {
-      return katex.renderToString(math.trim(), { throwOnError: false, displayMode: true, output: 'html' });
+      return katex.renderToString(math.trim(), { throwOnError: false, displayMode: true, output: 'html', errorColor: '#1e293b' });
     } catch {
       return `$$${math}$$`;
     }
@@ -375,7 +376,7 @@ function formatMath(text: string): string {
   // 2. Convert $ ... $ (inline math) with output: 'html'
   text = text.replace(/\$([^$\n]+?)\$/g, (_, math) => {
     try {
-      return katex.renderToString(math.trim(), { throwOnError: false, displayMode: false, output: 'html' });
+      return katex.renderToString(math.trim(), { throwOnError: false, displayMode: false, output: 'html', errorColor: '#1e293b' });
     } catch {
       return `$${math}$`;
     }
@@ -384,14 +385,14 @@ function formatMath(text: string): string {
   // 3. Convert \[ ... \] and \( ... \)
   text = text.replace(/\\\[([\s\S]+?)\\\]/g, (_, math) => {
     try {
-      return katex.renderToString(math.trim(), { throwOnError: false, displayMode: true, output: 'html' });
+      return katex.renderToString(math.trim(), { throwOnError: false, displayMode: true, output: 'html', errorColor: '#1e293b' });
     } catch {
       return math;
     }
   });
   text = text.replace(/\\\(([\s\S]+?)\\\)/g, (_, math) => {
     try {
-      return katex.renderToString(math.trim(), { throwOnError: false, displayMode: false, output: 'html' });
+      return katex.renderToString(math.trim(), { throwOnError: false, displayMode: false, output: 'html', errorColor: '#1e293b' });
     } catch {
       return math;
     }
@@ -401,7 +402,7 @@ function formatMath(text: string): string {
   const leftRightRegex = /\\left\([\s\S]*?\\right\)(?:\^\{[^}]+\}|\^[\w\d-]+)?(?:\s*(?:\\times|\\cdot|\+|-|\/|\*|=)\s*(?:\\left\([\s\S]*?\\right\)(?:\^\{[^}]+\}|\^[\w\d-]+)?|[0-9a-zA-Z\\]+))*(?:\s*=\s*[0-9a-zA-Z]+)?/g;
   text = text.replace(leftRightRegex, (math) => {
     try {
-      return katex.renderToString(math.trim(), { throwOnError: false, displayMode: false, output: 'html' });
+      return katex.renderToString(math.trim(), { throwOnError: false, displayMode: false, output: 'html', errorColor: '#1e293b' });
     } catch {
       return math;
     }
@@ -411,7 +412,7 @@ function formatMath(text: string): string {
   const letterFracExpRegex = /[A-Za-z]\^\{[^{}]*(?:\\frac\{[^{}]+\}\{[^{}]+\}[^{}]*)*\}(?:\s*(?:\\times|\\cdot|\+|-|\*|=)\s*[A-Za-z]\^\{[^{}]*(?:\\frac\{[^{}]+\}\{[^{}]+\}[^{}]*)*\})*(?:\s*=\s*[0-9a-zA-Z]+)?/g;
   text = text.replace(letterFracExpRegex, (math) => {
     try {
-      return katex.renderToString(math.trim(), { throwOnError: false, displayMode: false, output: 'html' });
+      return katex.renderToString(math.trim(), { throwOnError: false, displayMode: false, output: 'html', errorColor: '#1e293b' });
     } catch {
       return math;
     }
@@ -421,7 +422,7 @@ function formatMath(text: string): string {
   const sqrtChainedRegex = /\\sqrt(?:\[[^\]]+\])?\{[^}]+\}(?:\s*(?:\\cdot|\\times|\+|-|\/|\*|=)\s*\\sqrt(?:\[[^\]]+\])?\{[^}]+\})*/g;
   text = text.replace(sqrtChainedRegex, (math) => {
     try {
-      return katex.renderToString(math.trim(), { throwOnError: false, displayMode: false, output: 'html' });
+      return katex.renderToString(math.trim(), { throwOnError: false, displayMode: false, output: 'html', errorColor: '#1e293b' });
     } catch {
       return math;
     }
@@ -430,7 +431,7 @@ function formatMath(text: string): string {
   // 7. Convert standalone \frac{...}{...}
   text = text.replace(/\\frac\{((?:[^{}]|\{[^{}]*\})*)\}\s*\{((?:[^{}]|\{[^{}]*\})*)\}/g, (match, num, den) => {
     try {
-      return katex.renderToString(`\\frac{${num}}{${den}}`, { throwOnError: false, displayMode: false, output: 'html' });
+      return katex.renderToString(`\\frac{${num}}{${den}}`, { throwOnError: false, displayMode: false, output: 'html', errorColor: '#1e293b' });
     } catch {
       return `<span class="math-frac"><span class="math-num">${num}</span><span class="math-den">${den}</span></span>`;
     }
@@ -441,7 +442,7 @@ function formatMath(text: string): string {
   text = text.replace(logRegex, (match) => {
     if (!match.includes('\\log')) return match;
     try {
-      return katex.renderToString(match.trim(), { throwOnError: false, displayMode: false, output: 'html' });
+      return katex.renderToString(match.trim(), { throwOnError: false, displayMode: false, output: 'html', errorColor: '#1e293b' });
     } catch {
       return match;
     }
@@ -583,23 +584,37 @@ function setCursor(el: HTMLElement, position: 'start' | 'end') {
   sel.addRange(range);
 }
 
-// Accurately measure the bottom of content inside a container (works even when clientHeight is fixed)
+function getEffectiveZoomScale(el: HTMLElement): number {
+  let zoom = 1;
+  let cur: HTMLElement | null = el;
+  while (cur) {
+    const zStr = cur.style?.zoom || (typeof window !== 'undefined' ? (window.getComputedStyle(cur) as any).zoom : '');
+    if (zStr && zStr !== 'normal') {
+      const parsed = String(zStr).endsWith('%') ? parseFloat(String(zStr)) / 100 : parseFloat(String(zStr));
+      if (parsed > 0 && !isNaN(parsed)) zoom *= parsed;
+    }
+    cur = cur.parentElement;
+  }
+  return zoom > 0 ? zoom : 1;
+}
+
+// Accurately measure the bottom of content inside a container (zoom-normalized, works even when clientHeight is fixed)
 function getContentBottom(el: HTMLElement): number {
   if (el.childNodes.length === 0) return 0;
+  const zoom = getEffectiveZoomScale(el);
+  const elRect = el.getBoundingClientRect();
   let maxBottom = 0;
   for (let i = 0; i < el.children.length; i++) {
     const child = el.children[i] as HTMLElement;
     const childRect = child.getBoundingClientRect();
-    const elRect = el.getBoundingClientRect();
-    const bottom = childRect.bottom - elRect.top;
+    const bottom = (childRect.bottom - elRect.top) / zoom;
     if (bottom > maxBottom) maxBottom = bottom;
   }
   try {
     const range = document.createRange();
     range.selectNodeContents(el);
     const rect = range.getBoundingClientRect();
-    const elRect = el.getBoundingClientRect();
-    const rangeBottom = rect.bottom - elRect.top;
+    const rangeBottom = (rect.bottom - elRect.top) / zoom;
     if (rangeBottom > maxBottom) maxBottom = rangeBottom;
   } catch {}
   return maxBottom;
@@ -607,12 +622,13 @@ function getContentBottom(el: HTMLElement): number {
 
 function getContentRight(el: HTMLElement): number {
   if (el.childNodes.length === 0) return 0;
+  const zoom = getEffectiveZoomScale(el);
   let maxRight = 0;
   const elRect = el.getBoundingClientRect();
   for (let i = 0; i < el.children.length; i++) {
     const child = el.children[i] as HTMLElement;
     const childRect = child.getBoundingClientRect();
-    const right = childRect.right - elRect.left;
+    const right = (childRect.right - elRect.left) / zoom;
     if (right > maxRight) maxRight = right;
   }
   return maxRight;
@@ -1098,30 +1114,55 @@ function EditableContentArea({
     isReflowingRef.current = true;
 
     try {
-      // If content is wrapped in a single container element, unwrap it so individual paragraphs/questions can flow
-      if (el.childNodes.length === 1 && el.firstChild && el.firstChild.nodeType === Node.ELEMENT_NODE) {
-        const wrapper = el.firstChild as HTMLElement;
-        if (wrapper.tagName === 'DIV' || wrapper.tagName === 'P' || wrapper.tagName === 'SECTION' || wrapper.tagName === 'ARTICLE') {
-          if (wrapper.childNodes.length > 1) {
-            while (wrapper.firstChild) {
-              el.insertBefore(wrapper.firstChild, wrapper);
-            }
-            el.removeChild(wrapper);
+      // If content has wrapper divs like .ai-generated-block or single container element, unwrap so individual paragraphs/lines can flow across pages
+      Array.from(el.children).forEach((child) => {
+        const ch = child as HTMLElement;
+        if (ch.classList?.contains('ai-generated-block') || (el.childNodes.length === 1 && /^(DIV|SECTION|ARTICLE)$/i.test(ch.tagName) && !ch.classList.contains('custom-table-container'))) {
+          while (ch.firstChild) {
+            el.insertBefore(ch.firstChild, ch);
           }
+          el.removeChild(ch);
         }
+      });
+
+      // Split any <br/>-heavy paragraph/div when overflowing so lines split cleanly onto the next page
+      const isColumnModeCheck = cols > 1;
+      const checkQuickOverflow = () =>
+        isColumnModeCheck
+          ? (el.scrollWidth > el.clientWidth + 4 || el.scrollHeight > maxH + 3 || getContentRight(el) > el.clientWidth + 4)
+          : (el.scrollHeight > maxH + 2 || getContentBottom(el) > maxH + 2);
+
+      if (checkQuickOverflow()) {
+        Array.from(el.querySelectorAll('p, div')).forEach((blk) => {
+          if (blk.parentElement !== el) return;
+          if (blk.closest('table, .katex, svg') || blk.classList.contains('custom-table-container')) return;
+          if (blk.querySelector('br')) {
+            const parts = blk.innerHTML.split(/<br\s*\/?>/i).map(s => s.trim()).filter(Boolean);
+            if (parts.length > 1) {
+              const frag = document.createDocumentFragment();
+              parts.forEach(part => {
+                const p = document.createElement('p');
+                p.style.margin = '0 0 4px 0';
+                p.innerHTML = part;
+                frag.appendChild(p);
+              });
+              el.replaceChild(frag, blk);
+            }
+          }
+        });
       }
 
       const isColumnMode = cols > 1;
       const isElOverflowing = () => {
         if (isColumnMode) {
-          if (el.scrollWidth > el.clientWidth + 6) return true;
-          if (el.scrollHeight > maxH + 4) return true;
+          if (el.scrollWidth > el.clientWidth + 4) return true;
+          if (el.scrollHeight > maxH + 3) return true;
           const maxR = getContentRight(el);
-          if (maxR > el.clientWidth + 6) return true;
+          if (maxR > el.clientWidth + 4) return true;
           return false;
         }
         const curBottom = getContentBottom(el);
-        return (el.scrollHeight > maxH + 3 || curBottom > maxH + 3);
+        return (el.scrollHeight > maxH + 2 || curBottom > maxH + 2);
       };
 
       // 1. OVERFLOW: content exceeds available page clientHeight or column capacity
@@ -1243,12 +1284,17 @@ function EditableContentArea({
 
 
 
-  // Load initial content once on mount
+  // Load initial content once on mount & immediately overflow-reflow if it exceeds page height
   useEffect(() => {
     if (ref.current && !isLoadedRef.current) {
       ref.current.innerHTML = formatMath(stripDirtyHtml(initialHtml));
       isLoadedRef.current = true;
+      const timer = setTimeout(() => {
+        checkAndReflow(false);
+      }, 90);
+      return () => clearTimeout(timer);
     }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // plain text থেকে LaTeX সহ HTML তৈরি করে (KaTeX render সহ, output: 'html')
@@ -1912,10 +1958,11 @@ function EditableContentArea({
           onBlur(val);
         }}
         className={cn(
-          "content-area w-full h-full font-kalpurush outline-none overflow-hidden",
+          "content-area w-full h-full outline-none overflow-hidden",
           isActive && "bg-blue-50/15 ring-1 ring-blue-300 rounded"
         )}
         style={{
+          fontFamily: style.fontFamily || "'Kalpurush', sans-serif",
           lineHeight: String(style.lineHeight),
           fontSize: `${style.fontSize}pt`,
           fontWeight: style.bold ? 'bold' : 'normal',
@@ -1990,44 +2037,59 @@ function CreateLectureSheetContent() {
   const [saveTopic, setSaveTopic] = useState<string>('');
 
   const formatGeneratedSheetHtml = useCallback((result: Awaited<ReturnType<typeof generateLectureSheet>>, fallbackTitle: string) => {
+    const stripDupExPrefix = (s: string) => s.replace(/^\s*(?:উদাহরণ|Example)\s*[০-৯0-9]*\s*[:।-]\s*/i, '').trim();
     let generatedDoc = `<h3><strong>${result.title || fallbackTitle}</strong></h3>\n\n`;
     if (result.summary) {
-      generatedDoc += `<p><strong>পাঠের সারসংক্ষেপ:</strong> ${result.summary}</p>\n\n`;
+      generatedDoc += `<p><strong>পাঠের মূল প্রতিপাদ্য ও সারসংক্ষেপ:</strong> ${result.summary}</p>\n\n`;
     }
     if (result.topics && result.topics.length > 0) {
-      generatedDoc += `<h4><strong>পাঠ্যবইয়ের অধ্যায়ভিত্তিক সকল টপিক ও বিস্তারিত আলোচনা:</strong></h4>\n`;
+      generatedDoc += `<h4><strong>পাঠ্যবইয়ের অধ্যায়ভিত্তিক পূর্ণাঙ্গ আলোচনা ও উদাহরণ:</strong></h4>\n`;
       result.topics.forEach((t) => {
         generatedDoc += `<div style="margin-bottom: 14px;">\n`;
         generatedDoc += `<p><strong>${t.topicNumber ? `${t.topicNumber} ` : ''}${t.topicTitle}:</strong> ${t.detailedExplanation}</p>\n`;
+        if (t.keyFormulaOrStructure) {
+          generatedDoc += `<p style="padding-left: 10px; margin: 4px 0; border-left: 3px solid #2563eb; background-color: #f8fafc;"><strong>মূল সূত্র / কাঠামো ও চেনার উপায়:</strong> ${t.keyFormulaOrStructure}</p>\n`;
+        }
         if (t.examples && t.examples.length > 0) {
           t.examples.forEach((ex, exIdx) => {
             if (typeof ex === 'string') {
-              generatedDoc += `<p style="padding-left: 12px; margin: 3px 0; color: #1e293b;"><em>উদাহরণ ${toBengaliNumber(exIdx + 1)}:</em> ${ex}</p>\n`;
+              generatedDoc += `<p style="padding-left: 12px; margin: 3px 0; color: #1e293b;"><em>উদাহরণ ${toBengaliNumber(exIdx + 1)}:</em> ${stripDupExPrefix(ex)}</p>\n`;
             } else if (ex && ex.question) {
-              generatedDoc += `<p style="padding-left: 12px; margin: 3px 0; color: #1e293b;"><em>উদাহরণ ${toBengaliNumber(exIdx + 1)}:</em> ${ex.question}<br/><strong>সমাধান:</strong> ${ex.solution}</p>\n`;
+              generatedDoc += `<p style="padding-left: 12px; margin: 3px 0; color: #1e293b;"><em>উদাহরণ ${toBengaliNumber(exIdx + 1)}:</em> ${stripDupExPrefix(ex.question)}<br/><strong>সমাধান:</strong> ${ex.solution}</p>\n`;
             }
           });
         }
+        if (t.boardTipsOrExceptions) {
+          generatedDoc += `<p style="padding-left: 10px; margin: 4px 0; color: #92400e;"><strong>বোর্ড টিপস ও ব্যতিক্রম:</strong> ${t.boardTipsOrExceptions}</p>\n`;
+        }
         generatedDoc += `</div>\n`;
       });
-    } else if (result.keyConcepts && result.keyConcepts.length > 0) {
-      generatedDoc += `<h4><strong>মূল আলোচ্য বিষয় ও সংজ্ঞাসমূহ:</strong></h4>\n`;
-      result.keyConcepts.forEach((c) => {
-        generatedDoc += `<p>• <strong>${c.heading}:</strong> ${c.details}</p>\n`;
-      });
-      generatedDoc += `\n`;
     }
     if (result.formulasOrRules && result.formulasOrRules.length > 0) {
-      generatedDoc += `<h4><strong>প্রয়োজনীয় সূত্র ও নিয়মাবলী:</strong></h4>\n`;
+      generatedDoc += `<h4><strong>প্রয়োজনীয় সূত্র, একক-মাত্রা ও নিয়মাবলি:</strong></h4>\n`;
       result.formulasOrRules.forEach((f) => {
         generatedDoc += `<p>✓ ${f}</p>\n`;
       });
       generatedDoc += `\n`;
     }
+    if (result.keyConcepts && result.keyConcepts.length > 0) {
+      generatedDoc += `<h4><strong>গুরুত্বপূর্ণ জ্ঞান ও অনুধাবনমূলক প্রশ্নোত্তর:</strong></h4>\n`;
+      result.keyConcepts.forEach((c) => {
+        generatedDoc += `<p>• <strong>${c.heading}:</strong> ${c.details}</p>\n`;
+      });
+      generatedDoc += `\n`;
+    }
     if (result.solvedExamples && result.solvedExamples.length > 0) {
-      generatedDoc += `<h4><strong>নমুনা সমস্যা ও সমাধান:</strong></h4>\n`;
+      generatedDoc += `<h4><strong>বোর্ড মানের সমাধানকৃত নমুনা সমস্যা:</strong></h4>\n`;
       result.solvedExamples.forEach((ex, i) => {
-        generatedDoc += `<p><strong>উদাহরণ ${toBengaliNumber(i + 1)}:</strong> ${ex.question}<br/><em>সমাধান:</em> ${ex.solution}</p>\n`;
+        generatedDoc += `<p><strong>নমুনা ${toBengaliNumber(i + 1)}:</strong> ${stripDupExPrefix(ex.question)}<br/><em>সমাধান:</em> ${ex.solution}</p>\n`;
+      });
+      generatedDoc += `\n`;
+    }
+    if (result.commonMistakes && result.commonMistakes.length > 0) {
+      generatedDoc += `<h4><strong>সাধারণ ভুল ও সঠিক রূপ (সতর্কতা):</strong></h4>\n`;
+      result.commonMistakes.forEach((m, i) => {
+        generatedDoc += `<p>${toBengaliNumber(i + 1)}. <strong>ভুল:</strong> ${m.wrong} → <strong>শুদ্ধ:</strong> ${m.right}${m.reason ? ` (${m.reason})` : ''}</p>\n`;
       });
       generatedDoc += `\n`;
     }
@@ -2114,6 +2176,18 @@ function CreateLectureSheetContent() {
   // New Lecture Sheet Editor Features: Voice, Templates, QR, AI Assistant
   const [isVoiceListening, setIsVoiceListening] = useState(false);
   const speechRecognitionRef = useRef<any>(null);
+  const repaginateDocumentRef = useRef<((opts?: {
+    newSize?: number;
+    newFont?: string;
+    newLineHeight?: number;
+    newCols?: number;
+    newOrientation?: string;
+    newMT?: number;
+    newMB?: number;
+    newML?: number;
+    newMR?: number;
+    sourceContent?: string;
+  }) => void) | null>(null);
 
   const [templateModalOpen, setTemplateModalOpen] = useState(false);
   const [qrModalOpen, setQrModalOpen] = useState(false);
@@ -2188,21 +2262,20 @@ function CreateLectureSheetContent() {
 
   const insertLectureSnippet = useCallback((snippet: string) => {
     const targetIdx = activeEditIdx !== null ? activeEditIdx : 0;
-    setPaginatedPages(prev => {
-      const updated = [...prev];
-      const current = updated[targetIdx] || '';
-      updated[targetIdx] = current ? current + '\n\n' + snippet : snippet;
-      return updated;
-    });
-    setManualPages(prev => {
-      const current = prev[targetIdx] || '';
-      return { ...prev, [targetIdx]: current ? current + '\n\n' + snippet : snippet };
-    });
-    setData(prev => ({
-      ...prev,
-      content: prev.content ? prev.content + '\n\n' + snippet : snippet
-    }));
-  }, [activeEditIdx]);
+    const liveAreas = typeof document !== 'undefined' ? document.querySelectorAll('.paper .content-area') : null;
+    const currentPages: string[] = liveAreas && liveAreas.length > 0
+      ? Array.from(liveAreas).map(el => (el as HTMLElement).innerHTML || '')
+      : paginatedPages.map((p, idx) => manualPages[idx] !== undefined ? manualPages[idx] : p);
+
+    const updatedPages = currentPages.length > 0 ? [...currentPages] : [''];
+    const cur = updatedPages[targetIdx] || '';
+    updatedPages[targetIdx] = cur ? `${cur}\n\n${snippet}` : snippet;
+    const mergedFull = updatedPages.filter(Boolean).join('\n\n');
+
+    setData(prev => ({ ...prev, content: mergedFull }));
+    hasInitiallyPaginatedRef.current = true;
+    repaginateDocumentRef.current?.({ sourceContent: mergedFull });
+  }, [activeEditIdx, paginatedPages, manualPages]);
 
   const toggleVoiceTyping = useCallback(() => {
     if (typeof window === 'undefined') return;
@@ -2310,7 +2383,11 @@ function CreateLectureSheetContent() {
         type: aiAssistantType
       });
       if (generated) {
-        insertLectureSnippet(`<div class="ai-generated-block" style="margin: 8px 0;">${generated.replace(/\n/g, '<br/>')}</div>`);
+        const hasBlockHtml = /<(?:p|h[1-6]|table|div|ul|ol)\b/i.test(generated);
+        const formattedHtml = hasBlockHtml
+          ? generated.replace(/>\s*\n+\s*</g, '><').replace(/\n/g, '<br/>')
+          : generated.replace(/\n/g, '<br/>');
+        insertLectureSnippet(`<div class="ai-generated-block" style="margin: 8px 0;">${formattedHtml}</div>`);
         toast({ title: 'AI কন্টেন্ট তৈরি সম্পন্ন! ✨', description: 'প্রশ্নমালা এডিটরে সফলভাবে যুক্ত হয়েছে।' });
         setAiAssistantOpen(false);
         setAiAssistantPrompt('');
@@ -2465,6 +2542,7 @@ function CreateLectureSheetContent() {
     }
   ], []);
   const [globalFontSize, setGlobalFontSize] = useState(10.5);
+  const [globalFontFamily, setGlobalFontFamily] = useState("'Kalpurush', sans-serif");
   const [globalLineHeight, setGlobalLineHeight] = useState(1.2);
   const [fontSizeDraft, setFontSizeDraft] = useState("");
   const [currentDetectedFontSize, setCurrentDetectedFontSize] = useState<number>(10.5);
@@ -2657,6 +2735,7 @@ function CreateLectureSheetContent() {
           if (docData.pageStyles) {
             setPageStyles(docData.pageStyles);
             if (docData.pageStyles[0]?.fontSize) { setGlobalFontSize(docData.pageStyles[0].fontSize); setFontSizeDraft(String(docData.pageStyles[0].fontSize)); }
+            if (docData.pageStyles[0]?.fontFamily) { setGlobalFontFamily(docData.pageStyles[0].fontFamily); }
             if (docData.pageStyles[0]?.lineHeight) { setGlobalLineHeight(docData.pageStyles[0].lineHeight); setLineHeightDraft(String(docData.pageStyles[0].lineHeight)); }
           }
           let finalManual: Record<number, string> = {};
@@ -2719,6 +2798,7 @@ function CreateLectureSheetContent() {
   // Bulletproof full-document repagination: preserves 100% of questions/content across all font sizes, columns, and layout changes
   const repaginateDocument = useCallback((opts?: {
     newFontSize?: number;
+    newFontFamily?: string;
     newLineHeight?: number;
     newCols?: number;
     newColumnRule?: boolean;
@@ -2731,6 +2811,7 @@ function CreateLectureSheetContent() {
     const currentFontSize = opts?.newFontSize ?? globalFontSize;
     const currentLineHeight = opts?.newLineHeight ?? globalLineHeight;
     const firstStyle = pageStyles[0] || pageStyles[activeEditIdx !== null ? activeEditIdx : 0] || {};
+    const currentFontFamily = opts?.newFontFamily ?? firstStyle.fontFamily ?? globalFontFamily;
     const currentCols = opts?.newCols ?? firstStyle.columns ?? 1;
     const currentOrientation = opts?.newOrientation ?? firstStyle.orientation ?? 'portrait';
     const isLandscape = currentOrientation === 'landscape';
@@ -2753,15 +2834,26 @@ function CreateLectureSheetContent() {
     container.style.width = colWidthInches + 'in';
     container.style.fontSize = currentFontSize + 'pt';
     container.style.lineHeight = String(currentLineHeight);
+    container.style.fontFamily = currentFontFamily;
 
-    // Retrieve master document content (always prioritize full data.content so no questions get dropped)
+    // Retrieve live DOM content first (preserves inline edits/fonts/typing), then manualPages, then data.content
     let sourceText = opts?.sourceContent;
+    if (!sourceText && typeof document !== 'undefined') {
+      const liveAreas = document.querySelectorAll('.paper .content-area');
+      if (liveAreas.length > 0) {
+        const liveHtml = Array.from(liveAreas)
+          .map(el => (el as HTMLElement).innerHTML?.trim() || '')
+          .filter(Boolean)
+          .join('\n\n');
+        if (liveHtml) sourceText = liveHtml;
+      }
+    }
     if (!sourceText) {
-      if (data.content && data.content.trim()) {
-        sourceText = data.content;
-      } else if (Object.keys(manualPages).length > 0) {
+      if (Object.keys(manualPages).length > 0) {
         const sorted = Object.keys(manualPages).map(Number).sort((a, b) => a - b);
         sourceText = sorted.map(k => manualPages[k] || '').filter(Boolean).join('\n\n');
+      } else if (data.content && data.content.trim()) {
+        sourceText = data.content;
       } else {
         sourceText = '';
       }
@@ -2781,7 +2873,16 @@ function CreateLectureSheetContent() {
         if (node.nodeType === Node.ELEMENT_NODE) {
           const el = node as HTMLElement;
           const tag = el.tagName.toUpperCase();
-          if (/^(P|H[1-6]|TABLE|BLOCKQUOTE|UL|OL|LI|DIV|HR|SECTION|ARTICLE)$/.test(tag)) {
+          if (el.classList.contains('ai-generated-block') || el.classList.contains('template-section')) {
+            extractBlocks(el);
+          } else if (/^(P|H[1-6]|TABLE|BLOCKQUOTE|UL|OL|LI|DIV|HR|SECTION|ARTICLE)$/.test(tag)) {
+            if (el.querySelector('br') && !el.closest('table') && !el.classList.contains('custom-table-container') && el.querySelectorAll('table, svg, img').length === 0) {
+              const parts = el.innerHTML.split(/<br\s*\/?>/i).map(s => s.trim()).filter(Boolean);
+              if (parts.length > 1) {
+                parts.forEach(pt => blocks.push(`<p style="margin: 0 0 4px 0;">${pt}</p>`));
+                return;
+              }
+            }
             blocks.push(el.outerHTML);
           } else {
             extractBlocks(el);
@@ -2800,9 +2901,9 @@ function CreateLectureSheetContent() {
     // Measure each block's height at the current column width and font size
     container.innerHTML = finalBlocks.map((b, i) => `<div class="measure-block" data-idx="${i}" style="margin: 0 0 4px 0;">${b}</div>`).join('');
 
-    const headerSpacePx = 135;
-    const footerSpacePx = 65;
-    const topicSpacePx = 60;
+    const headerSpacePx = 155;
+    const footerSpacePx = 75;
+    const topicSpacePx = 65;
     const totalPageHeightPx = baseHeight * 96;
     const colHeightPx = Math.max(200, totalPageHeightPx - (marginT * 96) - (marginB * 96) - headerSpacePx - footerSpacePx);
 
@@ -2845,6 +2946,7 @@ function CreateLectureSheetContent() {
       initialStyles[i] = {
         ...(pageStyles[i] || pageStyles[0] || {}),
         fontSize: currentFontSize,
+        fontFamily: currentFontFamily,
         lineHeight: currentLineHeight,
         columns: currentCols,
         orientation: currentOrientation,
@@ -2860,7 +2962,9 @@ function CreateLectureSheetContent() {
     setManualPages(initialManual);
     setRepaginateVersion(v => v + 1);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [globalFontSize, globalLineHeight, pageStyles, activeEditIdx, mT, mB, mL, mR, manualPages]);
+  }, [globalFontSize, globalFontFamily, globalLineHeight, pageStyles, activeEditIdx, mT, mB, mL, mR, manualPages]);
+
+  repaginateDocumentRef.current = repaginateDocument;
 
   // Reset pagination guard when user exits Print Mode so re-entering triggers fresh pagination
   useEffect(() => {
@@ -3478,7 +3582,7 @@ function CreateLectureSheetContent() {
 
   return (
     <div className="max-w-[1400px] mx-auto space-y-6 sm:space-y-8 px-2.5 sm:px-4 md:px-6 pb-16 font-kalpurush w-full max-w-full overflow-x-hidden box-border">
-      <div ref={measurementRef} className="font-kalpurush" style={{ position: 'fixed', top: '-10000px', left: '-10000px', visibility: 'hidden', pointerEvents: 'none', width: '7.27in', lineHeight: '1.2' }} />
+      <div ref={measurementRef} style={{ position: 'fixed', top: '-10000px', left: '-10000px', visibility: 'hidden', pointerEvents: 'none', width: '7.27in', lineHeight: '1.2' }} />
       <div className={cn("no-print space-y-6 sm:space-y-8 w-full max-w-full overflow-x-hidden", isPrintMode && "hidden")}>
         <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b pb-4">
           <div className="flex items-center gap-4">
@@ -5034,6 +5138,29 @@ function CreateLectureSheetContent() {
                         repaginateDocument({ newFontSize: size });
                       }
                     }}
+                    currentFontFamily={pageStyles[activeEditIdx !== null ? activeEditIdx : 0]?.fontFamily || globalFontFamily}
+                    onFontFamilyChange={(fontFamily) => {
+                      setGlobalFontFamily(fontFamily);
+                      if (applyScope === 'single' && activeEditIdx !== null) {
+                        updatePageStyle(activeEditIdx, 'fontFamily', fontFamily);
+                        const activeCa = document.querySelector(`.paper-idx-${activeEditIdx} .content-area`) as HTMLElement | null;
+                        if (activeCa) {
+                          activeCa.querySelectorAll('[style]').forEach(el => { (el as HTMLElement).style.fontFamily = ''; });
+                          activeCa.querySelectorAll('font[face]').forEach(el => { el.removeAttribute('face'); });
+                          handleSyncPageContent(activeEditIdx, activeCa.innerHTML);
+                        }
+                      } else {
+                        paginatedPages.forEach((_, i) => {
+                          updatePageStyle(i, 'fontFamily', fontFamily);
+                          const ca = document.querySelector(`.paper-idx-${i} .content-area`) as HTMLElement | null;
+                          if (ca) {
+                            ca.querySelectorAll('[style]').forEach(el => { (el as HTMLElement).style.fontFamily = ''; });
+                            ca.querySelectorAll('font[face]').forEach(el => { el.removeAttribute('face'); });
+                            handleSyncPageContent(i, ca.innerHTML);
+                          }
+                        });
+                      }
+                    }}
                     onIndentChange={(_dir, delta) => handleLineIndentChange(Math.max(0, activeLineIndent + delta))}
                   />
                 )}
@@ -5088,7 +5215,9 @@ function CreateLectureSheetContent() {
               )}
               <main className="print-main-area flex-1 overflow-x-auto overflow-y-auto bg-slate-200 py-3 sm:py-6 px-1 sm:px-4 flex flex-col items-center gap-4 sm:gap-8 relative overscroll-contain" style={{ zoom: effectiveZoom !== 100 ? `${effectiveZoom}%` : undefined }}>
                 {paginatedPages.map((pageHtml, idx) => {
-                 const style = pageStyles[idx] || { fontSize: globalFontSize, lineHeight: globalLineHeight, bold: false, italic: false, underline: false, color: '#000000', align: 'justify', mT: 0.5, mB: 0.5, mL: 0.5, mR: 0.5, pageSize: 'a4' };
+                 const baseStyle = pageStyles[idx] || { fontSize: globalFontSize, fontFamily: globalFontFamily, lineHeight: globalLineHeight, bold: false, italic: false, underline: false, color: '#000000', align: 'justify', mT: 0.5, mB: 0.5, mL: 0.5, mR: 0.5, pageSize: 'a4' };
+                 const pageFontFamily = baseStyle.fontFamily || globalFontFamily || "'Kalpurush', sans-serif";
+                 const style = { ...baseStyle, fontFamily: pageFontFamily };
                  const marginT = parseFloat(String(style.mT)) || 0.5, marginB = parseFloat(String(style.mB)) || 0.5, marginL = parseFloat(String(style.mL)) || 0.5, marginR = parseFloat(String(style.mR)) || 0.5;
                  const isLandscape = style.orientation === 'landscape';
                  const pSize = style.pageSize || 'a4';
@@ -5102,7 +5231,7 @@ function CreateLectureSheetContent() {
                  const cols = style.columns || 1;
                  const hasRule = style.columnRule || false;
                  return (
-                 <div key={`paper-${idx}-v${repaginateVersion}`} className={cn(`paper paper-idx-${idx} shadow-2xl bg-white relative overflow-hidden shrink-0 group transition-all`, activeEditIdx === idx && "ring-4 ring-blue-500 shadow-blue-200")} style={{ width: pWidth, height: pHeight, padding: `${marginT}in ${marginR}in ${marginB}in ${marginL}in`, lineHeight: '1.2', boxSizing: 'border-box', border: borderCss }}>
+                 <div key={`paper-${idx}-v${repaginateVersion}`} className={cn(`paper paper-idx-${idx} shadow-2xl bg-white relative overflow-hidden shrink-0 group transition-all`, activeEditIdx === idx && "ring-4 ring-blue-500 shadow-blue-200")} style={{ width: pWidth, height: pHeight, padding: `${marginT}in ${marginR}in ${marginB}in ${marginL}in`, fontFamily: pageFontFamily, lineHeight: '1.2', boxSizing: 'border-box', border: borderCss }}>
                     <div className="no-print absolute top-2 right-2 opacity-0 group-hover:opacity-100 transition-opacity z-50 flex gap-2"><Button size="sm" variant={activeEditIdx === idx ? 'default' : 'secondary'} className="gap-2 font-bold shadow-lg" onClick={() => setActiveEditIdx(idx)}><Edit3 className="w-3.5 h-3.5" /> এডিট করুন</Button><Button size="sm" variant="destructive" className="gap-2 font-bold shadow-lg" onClick={() => { if(!confirm("মুছে ফেলবেন?")) return; const newP = paginatedPages.filter((_, i) => i !== idx); setPaginatedPages(newP); }}><Trash2 className="w-3.5 h-3.5" /> মুছে ফেলুন</Button></div>
                     <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-0 overflow-hidden" style={{ opacity: (printSettings.watermarkOpacity || 0) / 100, transform: `rotate(${printSettings.watermarkRotation || 0}deg)`, whiteSpace: 'nowrap' }}>
                       {printSettings.watermarkType === 'image' && printSettings.watermarkImageUrl ? (<img src={printSettings.watermarkImageUrl} alt="Watermark" style={{ width: `${printSettings.watermarkImageSize || 70}%`, height: 'auto', objectFit: 'contain' }} />) : (<span className="font-black text-black" style={{ fontSize: `${(printSettings.watermarkImageSize || 80) * 1.2}pt` }}>{printSettings.watermarkText || data.institution || softwareConfig?.appName || 'টপ গ্রেড'}</span>)}
@@ -5374,7 +5503,7 @@ function CreateLectureSheetContent() {
         .math-sqrt-stem { border-top: 0.5pt solid black; padding-top: 1px; }
         .math-sup { font-size: 0.7em; vertical-align: super; }
         .math-sub { font-size: 0.7em; vertical-align: sub; }
-        .math-text { font-family: 'Kalpurush', sans-serif; font-style: normal; }
+        .math-text { font-family: inherit; font-style: normal; }
         .katex { font-size: 1.15em; line-height: 1.2; text-indent: 0; text-rendering: auto; }
         .katex .mfrac .vlist-t { display: inline-table; table-layout: fixed; vertical-align: middle; }
         .katex .mfrac .frac-line { border-bottom: 1.5px solid currentColor !important; display: inline-block; width: 100%; min-height: 1.5px; }
