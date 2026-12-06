@@ -336,7 +336,7 @@ export async function solveAnswerSheetQuestions(
 শ্রেণি: ${input.className}
 বিষয়: ${input.subject}
 ${input.chapter ? `অধ্যায় / শিরোনাম: ${input.chapter}\n` : ''}
-নিচে মোট ${input.questions.length}টি প্রশ্ন দেওয়া হয়েছে। প্রতিটি প্রশ্নের জন্য হুবহু ===Q_START=== ... ===Q_END=== কাঠামোতে TYPE, MCQ_OPTION (যদি MCQ হয়), QUESTION এবং ANSWER তৈরি করো:`,
+নিচে মোট ${input.questions.length}টি প্রশ্ন দেওয়া হয়েছে। প্রতিটি প্রশ্নের জন্য হুবহু ===Q_START=== ... ===Q_END=== কাঠামোতে TYPE, MCQ_OPTION (যদি MCQ হয়), QUESTION এবং ANSWER তৈরি করো। মোট ${input.questions.length}টি প্রশ্নের সবকটির উত্তর দিতে হবে—একটিও প্রশ্ন বাদ দেবে না:`,
       },
     ];
 
@@ -455,6 +455,140 @@ ${input.chapter ? `অধ্যায়: ${input.chapter}\n` : ''}${input.pageRang
   }
 }
 
+export interface ExtractQuestionsFromImagesInput {
+  className: string;
+  subject: string;
+  chapter?: string;
+  pageImages: string[];
+  pageRangeLabel?: string;
+}
+
+export interface ExtractQuestionsFromTextInput {
+  className: string;
+  subject: string;
+  chapter?: string;
+  rawText: string;
+}
+
+export interface ExtractedQuestionStub {
+  type: 'creative' | 'mcq' | 'short' | 'other';
+  text: string;
+}
+
+export interface ExtractQuestionsResult {
+  success: boolean;
+  questions: ExtractedQuestionStub[];
+  error?: string;
+}
+
+export async function extractQuestionsForAnswerSheetFromImages(
+  input: ExtractQuestionsFromImagesInput
+): Promise<ExtractQuestionsResult> {
+  try {
+    const validImages = (input.pageImages || []).filter(img => isGeminiSupportedRasterImage(img));
+    if (validImages.length === 0) {
+      return { success: false, questions: [], error: 'কোনো সমর্থিত ছবি পাওয়া যায়নি।' };
+    }
+
+    const promptParts: Array<{ text?: string; media?: { url: string } }> = [
+      {
+        text: `তুমি একজন নিখুঁত প্রশ্ন স্ক্যানার ও পরীক্ষক AI।
+শ্রেণি: ${input.className} | বিষয়: ${input.subject}${input.chapter ? ` | অধ্যায়: ${input.chapter}` : ''}${input.pageRangeLabel ? ` | ${input.pageRangeLabel}` : ''}
+
+নিচের ছবি/পৃষ্ঠাগুলোতে থাকা **সকল প্রশ্ন** (একটিও বাদ না দিয়ে প্রথম প্রশ্ন থেকে শেষ প্রশ্ন পর্যন্ত প্রতিটি সৃজনশীল, সংক্ষিপ্ত এবং বহুনির্বাচনী প্রশ্ন) বের করে তালিকাভুক্ত করো।
+এখন উত্তর লিখবে না—শুধুমাত্র প্রশ্নগুলো হুবহু নিচের কাঠামোতে বের করবে:
+
+===Q_ITEM===
+TYPE: CQ অথবা MCQ অথবা SHORT
+TEXT: [এখানে প্রশ্নটির সম্পূর্ণ লেখা — সৃজনশীল হলে উদ্দীপক ও ক, খ, গ, ঘ সহ; MCQ হলে প্রশ্ন ও (ক)(খ)(গ)(ঘ) অপশনসহ; গণিত/বিজ্ঞানের সূত্র $...$-এ রাখবে]
+===Q_END===
+
+কঠোর নিয়ম:
+১. পাতায় যদি ১০টি, ১৫টি বা ৩০টি প্রশ্ন থাকে তবে সবকটি প্রশ্নই আলাদা আলাদা ===Q_ITEM=== ব্লকে দিবে। মাত্র ২-৩টি দিয়ে থামবে না।
+২. কোনো প্রশ্ন সংক্ষিপ্ত বা বাদ দিবে না।`,
+      },
+    ];
+
+    for (const imgUri of validImages) {
+      promptParts.push({ media: { url: imgUri } });
+    }
+
+    const raw = await runPromptWithFallback(promptParts);
+    const cleanedRaw = repairCorruptedLatex(raw.trim());
+    const regex = /===Q_ITEM===([\s\S]*?)(?====Q_END===|===Q_ITEM===|$)/gi;
+    const matches = [...cleanedRaw.matchAll(regex)];
+
+    const questions: ExtractedQuestionStub[] = [];
+    for (const m of matches) {
+      const inner = (m[1] || '').trim();
+      if (!inner) continue;
+      const typeM = inner.match(/TYPE\s*:\s*([^\n]+)/i);
+      const textM = inner.match(/TEXT\s*:\s*([\s\S]*)$/i);
+      const qType = mapRawType(typeM ? typeM[1] : '');
+      const body = cleanBlockText(
+        (textM ? textM[1] : inner).replace(/^(?:প্রশ্ন\s*[-–]?\s*[০-৯0-9]+\s*[:।.)]?\s*)/i, '')
+      );
+      if (body.length > 3) {
+        questions.push({ type: qType, text: body });
+      }
+    }
+
+    return { success: questions.length > 0, questions };
+  } catch (err: any) {
+    return { success: false, questions: [], error: err?.message || 'প্রশ্ন বের করা যায়নি।' };
+  }
+}
+
+export async function extractQuestionsForAnswerSheetFromText(
+  input: ExtractQuestionsFromTextInput
+): Promise<ExtractQuestionsResult> {
+  try {
+    if (!input.rawText || !input.rawText.trim()) {
+      return { success: false, questions: [], error: 'টেক্সট খালি।' };
+    }
+
+    const promptParts: Array<{ text?: string; media?: { url: string } }> = [
+      {
+        text: `নিচের ডকুমেন্ট/টেক্সট থেকে **সকল প্রশ্ন** (সৃজনশীল, সংক্ষিপ্ত, বহুনির্বাচনী — যতগুলো আছে একটিও বাদ না দিয়ে সবগুলো) আলাদা আলাদা ব্লকে বের করো। এখন উত্তর লিখবে না, শুধু প্রতিটি প্রশ্ন সম্পূর্ণ রাখো:
+
+===Q_ITEM===
+TYPE: CQ অথবা MCQ অথবা SHORT
+TEXT: [প্রশ্নের সম্পূর্ণ লেখা]
+===Q_END===
+
+শ্রেণি: ${input.className} | বিষয়: ${input.subject}
+
+মূল লেখা:
+${repairCorruptedLatex(input.rawText)}`,
+      },
+    ];
+
+    const raw = await runPromptWithFallback(promptParts);
+    const cleanedRaw = repairCorruptedLatex(raw.trim());
+    const regex = /===Q_ITEM===([\s\S]*?)(?====Q_END===|===Q_ITEM===|$)/gi;
+    const matches = [...cleanedRaw.matchAll(regex)];
+
+    const questions: ExtractedQuestionStub[] = [];
+    for (const m of matches) {
+      const inner = (m[1] || '').trim();
+      if (!inner) continue;
+      const typeM = inner.match(/TYPE\s*:\s*([^\n]+)/i);
+      const textM = inner.match(/TEXT\s*:\s*([\s\S]*)$/i);
+      const qType = mapRawType(typeM ? typeM[1] : '');
+      const body = cleanBlockText(
+        (textM ? textM[1] : inner).replace(/^(?:প্রশ্ন\s*[-–]?\s*[০-৯0-9]+\s*[:।.)]?\s*)/i, '')
+      );
+      if (body.length > 3) {
+        questions.push({ type: qType, text: body });
+      }
+    }
+
+    return { success: questions.length > 0, questions };
+  } catch (err: any) {
+    return { success: false, questions: [], error: err?.message || 'টেক্সট থেকে প্রশ্ন আলাদা করা যায়নি।' };
+  }
+}
+
 export async function solveAnswerSheetByChapter(
   input: SolveAnswerSheetByChapterInput
 ): Promise<SolveAnswerSheetResult> {
@@ -464,8 +598,8 @@ export async function solveAnswerSheetByChapter(
     }
 
     const customFocus = input.customInstruction?.trim()
-      ? `\nবিশেষ নির্দেশনা / নির্দিষ্ট প্রশ্ন: ${input.customInstruction.trim()}`
-      : `\nনির্দেশনা: বাংলাদেশের NCTB পাঠ্যবই ও বোর্ড পরীক্ষার সিলেবাস অনুযায়ী এই অধ্যায়ের অনুশীলনীর গুরুত্বপূর্ণ অংক/প্রশ্ন ও বোর্ড-মানের সৃজনশীল-সংক্ষিপ্ত প্রশ্নগুলোর আদর্শ উত্তরপত্র তৈরি করো। প্রতিটি প্রশ্নের পূর্ণ বিবরণ QUESTION অংশে এবং বিস্তারিত সমাধান ANSWER অংশে লিখো।`;
+      ? `\nবিশেষ নির্দেশনা / নির্দিষ্ট প্রশ্ন: ${input.customInstruction.trim()} (উল্লেখিত সবগুলো প্রশ্ন একটিও বাদ না দিয়ে সম্পূর্ণ সমাধান করবে।)`
+      : `\nনির্দেশনা: বাংলাদেশের NCTB পাঠ্যবই ও বোর্ড পরীক্ষার সিলেবাস অনুযায়ী এই অধ্যায়ের অনুশীলনীর সকল গুরুত্বপূর্ণ অংক/প্রশ্ন এবং কমপক্ষে ৮-১০টি সৃজনশীল, সংক্ষিপ্ত ও বহুনির্বাচনী প্রশ্নের পূর্ণাঙ্গ আদর্শ উত্তরপত্র তৈরি করো (মাত্র ২-৩টি দিয়ে শেষ করবে না)। প্রতিটি প্রশ্নের পূর্ণ বিবরণ QUESTION অংশে এবং বিস্তারিত সমাধান ANSWER অংশে লিখো।`;
 
     const promptParts: Array<{ text?: string; media?: { url: string } }> = [
       {

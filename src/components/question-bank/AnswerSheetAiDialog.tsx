@@ -36,6 +36,8 @@ import {
   solveAnswerSheetQuestions,
   solveAnswerSheetFromImages,
   solveAnswerSheetByChapter,
+  extractQuestionsForAnswerSheetFromImages,
+  extractQuestionsForAnswerSheetFromText,
   AnswerSheetQuestionItem,
   SolvedQaItem,
 } from '@/ai/flows/solve-answer-sheet-flow';
@@ -148,10 +150,39 @@ function splitPastedTextIntoItems(rawText: string): AnswerSheetQuestionItem[] {
   const cleaned = repairCorruptedLatex(rawText).trim();
   if (!cleaned) return [];
 
-  const chunks = cleaned
-    .split(/\n(?=(?:প্রশ্ন\s*[-–]?\s*)?[০-৯0-9]{1,3}\s*[।.):])/)
+  // Handle structured HTML wrappers if raw HTML was passed
+  if (typeof window !== 'undefined' && /class=["'][^"']*(?:cq-item|mcq-item|short-item|question-block)/i.test(cleaned)) {
+    const tmp = document.createElement('div');
+    tmp.innerHTML = cleaned;
+    const nodes = Array.from(tmp.querySelectorAll('.cq-item, .mcq-item, .short-item, .question-block'));
+    if (nodes.length > 0) {
+      const domItems: AnswerSheetQuestionItem[] = [];
+      nodes.forEach((node, idx) => {
+        const text = stripHtmlToReadableText(node.innerHTML);
+        if (!text) return;
+        const img = node.querySelector('img')?.getAttribute('src') || undefined;
+        const t: 'creative' | 'mcq' | 'short' | 'other' = node.classList.contains('cq-item')
+          ? 'creative'
+          : node.classList.contains('mcq-item')
+          ? 'mcq'
+          : node.classList.contains('short-item')
+          ? 'short'
+          : /\(ক\).*\(খ\)/.test(text)
+          ? 'mcq'
+          : /\n\s*ক[.)]/.test(text)
+          ? 'creative'
+          : 'other';
+        domItems.push({ index: idx + 1, type: t, text, imageUrl: img });
+      });
+      if (domItems.length > 0) return domItems;
+    }
+  }
+
+  const plain = /<[a-z][\s\S]*>/i.test(cleaned) ? stripHtmlToReadableText(cleaned) : cleaned;
+  const chunks = plain
+    .split(/\n(?=(?:(?:প্রশ্ন\s*[-–]?\s*|সৃজনশীল\s*প্রশ্ন\s*|সংক্ষিপ্ত\s*প্রশ্ন\s*|বহুনির্বাচনী\s*প্রশ্ন\s*|Q\.?\s*)?[০-৯0-9]{1,3}\s*[।.):\-]|(?:প্রশ্ন|সৃজনশীল\s*প্রশ্ন)\s*[০-৯0-9]{1,3}\b))/i)
     .map(c => c.trim())
-    .filter(Boolean);
+    .filter(c => c.length > 4);
 
   if (chunks.length > 1) {
     return chunks.map((chunk, idx) => ({
@@ -161,7 +192,7 @@ function splitPastedTextIntoItems(rawText: string): AnswerSheetQuestionItem[] {
     }));
   }
 
-  return [{ index: 1, type: 'other', text: cleaned }];
+  return [{ index: 1, type: 'other', text: plain }];
 }
 
 function formatRichLinesToHtml(raw: string): string {
@@ -325,7 +356,7 @@ function buildMcqGridTableHtml(mcqItems: SolvedQaItem[], cellsPerRow = 12): stri
     const chunk = mcqItems.slice(i, i + safeCols);
     const tds = chunk
       .map((item, cIdx) => {
-        const num = toBengaliNumber(item.number || i + cIdx + 1);
+        const num = toBengaliNumber(i + cIdx + 1);
         const opt = escapeHtml(item.mcqOption || '-');
         return `<td style="border: 1px solid #000; padding: 5px 6px; text-align: center; font-weight: bold; white-space: nowrap; color: #000;">${num}। ${opt}</td>`;
       })
@@ -361,7 +392,7 @@ function buildBoxedQaItemsHtml(
   if (nonMcqItems.length > 0) {
     const qaBoxes = nonMcqItems
       .map((item, idx) => {
-        const qNo = toBengaliNumber(item.number || idx + 1);
+        const qNo = toBengaliNumber(idx + 1);
         const qHtml = item.questionText
           ? formatRichLinesToHtml(item.questionText)
           : '<span style="color:#475569;">(প্রদত্ত প্রশ্ন)</span>';
@@ -371,7 +402,7 @@ function buildBoxedQaItemsHtml(
             : '';
 
         return `<div class="answer-qa-card" style="color: #000;">
-  <div class="answer-q-row" style="border: 1px solid #000; padding: 5px 8px; background: #fff; break-inside: avoid; page-break-inside: avoid; color: #000;">
+  <div class="answer-q-row" style="border: 1px solid #000; padding: 5px 8px; background: transparent; break-inside: avoid; page-break-inside: avoid; color: #000;">
     <div style="font-weight: bold; margin-bottom: 2px;">প্রশ্ন-${qNo}:</div>
     <div class="qa-question-body">${qHtml}${imgHtml}</div>
   </div>
@@ -388,10 +419,10 @@ function buildBoxedQaItemsHtml(
     if (mcqStyle === 'with_explanation') {
       const explainBoxes = mcqItems
         .map((item, idx) => {
-          const qNo = toBengaliNumber(item.number || idx + 1);
+          const qNo = toBengaliNumber(idx + 1);
           const qHtml = item.questionText ? formatRichLinesToHtml(item.questionText) : '';
           return `<div class="answer-qa-card" style="color: #000;">
-  <div class="answer-q-row" style="border: 1px solid #000; padding: 4px 8px; background: #fff; break-inside: avoid; page-break-inside: avoid; color: #000;">
+  <div class="answer-q-row" style="border: 1px solid #000; padding: 4px 8px; background: transparent; break-inside: avoid; page-break-inside: avoid; color: #000;">
     <div style="font-weight: bold; margin-bottom: 2px;">বহুনির্বাচনী প্রশ্ন-${qNo}:</div>
     <div class="qa-question-body">${qHtml}</div>
   </div>
@@ -496,6 +527,15 @@ export function AnswerSheetAiDialog({
   const [printColumnRule, setPrintColumnRule] = useState<boolean>(true);
   const [printOrientation, setPrintOrientation] = useState<'portrait' | 'landscape'>('portrait');
   const [printMarginMm, setPrintMarginMm] = useState<string>('10');
+  const [printWatermarkEnabled, setPrintWatermarkEnabled] = useState<boolean>(false);
+  const [printWatermarkType, setPrintWatermarkType] = useState<'text' | 'image'>('text');
+  const [printWatermarkText, setPrintWatermarkText] = useState<string>(institutionName || 'টপ গ্রেড টিউটোরিয়ালস');
+  const [printWatermarkOpacity, setPrintWatermarkOpacity] = useState<string>('12');
+  const [printWatermarkFontSize, setPrintWatermarkFontSize] = useState<string>('64');
+  const [printWatermarkRotation, setPrintWatermarkRotation] = useState<string>('-45');
+  const [printWatermarkImageUrl, setPrintWatermarkImageUrl] = useState<string>('');
+  const [printWatermarkImageSize, setPrintWatermarkImageSize] = useState<string>('50');
+  const watermarkInputRef = useRef<HTMLInputElement>(null);
 
   // Sync defaults cleanly whenever dialog opens
   useEffect(() => {
@@ -511,9 +551,12 @@ export function AnswerSheetAiDialog({
       setSourceMode('chapter');
       setChapterSubMode(chapterFilteredQuestions.length > 0 ? 'bank_items' : 'textbook_ai');
     }
+    if (institutionName) {
+      setPrintWatermarkText(prev => prev || institutionName);
+    }
     setStep('input');
     setPrintSetupOpen(false);
-  }, [open, selectedClass, selectedSubject, selectedChapter, selectedQuestions.length, chapterFilteredQuestions.length]);
+  }, [open, selectedClass, selectedSubject, selectedChapter, selectedQuestions.length, chapterFilteredQuestions.length, institutionName]);
 
   const availableSubjects = useMemo(() => {
     const clsMap = CHAPTERS_DATA[formClassId] || {};
@@ -752,7 +795,7 @@ export function AnswerSheetAiDialog({
         const count = pdfDoc.numPages || 1;
         setSavedPdfTotalPages(count);
         setSavedPdfStartPage('1');
-        setSavedPdfEndPage(String(Math.min(count, 4)));
+        setSavedPdfEndPage(String(count));
       } catch {
         setSavedPdfTotalPages(1);
         setSavedPdfStartPage('1');
@@ -793,7 +836,7 @@ export function AnswerSheetAiDialog({
         const n = doc.numPages || 1;
         setTotalPages(n);
         setStartPage('1');
-        setEndPage(String(Math.min(n, 4)));
+        setEndPage(String(n));
       } catch {
         setTotalPages(1);
         setStartPage('1');
@@ -883,19 +926,29 @@ export function AnswerSheetAiDialog({
     items: AnswerSheetQuestionItem[],
     meta: { className: string; subject: string; chapter?: string }
   ): Promise<{ items: SolvedQaItem[]; text: string }> => {
-    const BATCH_SIZE = 4;
-    const totalBatches = Math.max(1, Math.ceil(items.length / BATCH_SIZE));
     const allQa: SolvedQaItem[] = [];
     const textParts: string[] = [];
 
-    for (let b = 0; b < totalBatches; b++) {
-      const rawSlice = items.slice(b * BATCH_SIZE, (b + 1) * BATCH_SIZE);
-      setProgressText(
-        `প্রশ্ন ব্যাচ ${toBengaliNumber(b + 1)} / ${toBengaliNumber(totalBatches)} (${toBengaliNumber(rawSlice.length)}টি প্রশ্ন) সমাধান হচ্ছে...`
-      );
-      setProgressPercent(Math.min(92, Math.round(((b + 0.5) / totalBatches) * 90)));
+    // Build adaptive batches: 3 for Creative/Long items, 8 for pure MCQ/Short batches
+    const batches: AnswerSheetQuestionItem[][] = [];
+    let cursor = 0;
+    while (cursor < items.length) {
+      const lookahead = items.slice(cursor, cursor + 8);
+      const allSimpleMcqOrShort = lookahead.every(it => it.type === 'mcq' || it.type === 'short');
+      const step = allSimpleMcqOrShort ? 8 : 3;
+      batches.push(items.slice(cursor, cursor + step));
+      cursor += step;
+    }
 
-      // Convert any SVG diagrams to PNG raster images & keep original imageUrl for display
+    const totalBatches = Math.max(1, batches.length);
+
+    for (let b = 0; b < totalBatches; b++) {
+      const rawSlice = batches[b];
+      setProgressText(
+        `প্রশ্ন ব্যাচ ${toBengaliNumber(b + 1)} / ${toBengaliNumber(totalBatches)} (মোট ${toBengaliNumber(allQa.length)}/${toBengaliNumber(items.length)}টি সম্পন্ন)...`
+      );
+      setProgressPercent(Math.min(95, 30 + Math.round(((b + 0.5) / totalBatches) * 65)));
+
       const originalImages = rawSlice.map(it => it.imageUrl);
       const slice = await Promise.all(
         rawSlice.map(async (it) => ({
@@ -915,14 +968,37 @@ export function AnswerSheetAiDialog({
       if (!res.success || (!res.qaItems?.length && !res.solutionText)) {
         throw new Error(res.error || 'সমাধান তৈরি ব্যর্থ হয়েছে।');
       }
-      if (res.qaItems && res.qaItems.length > 0) {
-        res.qaItems.forEach((qa, idx) => {
-          allQa.push({
-            ...qa,
-            imageUrl: originalImages[idx] || qa.imageUrl,
-          });
+
+      const returned = res.qaItems || [];
+      returned.forEach((qa, idx) => {
+        allQa.push({
+          ...qa,
+          number: rawSlice[idx]?.index ?? qa.number,
+          imageUrl: originalImages[idx] || qa.imageUrl,
         });
+      });
+
+      // Zero-drop guarantee: if the AI dropped any question from this batch, solve missing ones individually
+      if (returned.length < slice.length) {
+        const missingStart = returned.length;
+        for (let m = missingStart; m < slice.length; m++) {
+          const singleRes = await solveAnswerSheetQuestions({
+            className: meta.className,
+            subject: meta.subject,
+            chapter: meta.chapter,
+            mcqStyle,
+            questions: [slice[m]],
+          });
+          if (singleRes.success && singleRes.qaItems && singleRes.qaItems.length > 0) {
+            allQa.push({
+              ...singleRes.qaItems[0],
+              number: rawSlice[m].index,
+              imageUrl: originalImages[m] || singleRes.qaItems[0].imageUrl,
+            });
+          }
+        }
       }
+
       if (res.solutionText) textParts.push(res.solutionText);
     }
 
@@ -934,27 +1010,64 @@ export function AnswerSheetAiDialog({
     meta: { className: string; subject: string; chapter?: string },
     startNum: number
   ): Promise<{ items: SolvedQaItem[]; text: string }> => {
-    const BATCH_PAGES = 2;
-    const totalBatches = Math.max(1, Math.ceil(pageImages.length / BATCH_PAGES));
+    // Two-Pass Architecture:
+    // Pass 1: Extract EVERY question from all pages (2 pages at a time) so zero questions are skipped.
+    // Pass 2: Solve all extracted questions in adaptive batches of 3 CQ / 8 MCQ.
+    const EXTRACT_PAGES_PER_BATCH = 2;
+    const totalExtractBatches = Math.max(1, Math.ceil(pageImages.length / EXTRACT_PAGES_PER_BATCH));
+    const extractedQuestions: AnswerSheetQuestionItem[] = [];
+    let nextQIndex = 1;
+
+    for (let b = 0; b < totalExtractBatches; b++) {
+      const slice = pageImages.slice(b * EXTRACT_PAGES_PER_BATCH, (b + 1) * EXTRACT_PAGES_PER_BATCH);
+      const fromP = startNum + b * EXTRACT_PAGES_PER_BATCH;
+      const toP = fromP + slice.length - 1;
+      const rangeLabel = fromP === toP ? `${toBengaliNumber(fromP)} নং পৃষ্ঠা` : `${toBengaliNumber(fromP)}–${toBengaliNumber(toP)} নং পৃষ্ঠা`;
+
+      setProgressText(`ধাপ ১/২: স্ক্যান করা ফাইল (${rangeLabel}) থেকে সব প্রশ্ন শনাক্ত হচ্ছে...`);
+      setProgressPercent(Math.min(28, Math.round(((b + 0.6) / totalExtractBatches) * 28)));
+
+      const extRes = await extractQuestionsForAnswerSheetFromImages({
+        className: meta.className,
+        subject: meta.subject,
+        chapter: meta.chapter,
+        pageImages: slice,
+        pageRangeLabel: rangeLabel,
+      });
+
+      if (extRes.success && extRes.questions.length > 0) {
+        extRes.questions.forEach((stub) => {
+          extractedQuestions.push({
+            index: nextQIndex++,
+            type: stub.type,
+            text: stub.text,
+          });
+        });
+      }
+    }
+
+    if (extractedQuestions.length > 0) {
+      setProgressText(`মোট ${toBengaliNumber(extractedQuestions.length)}টি প্রশ্ন শনাক্ত হয়েছে! এখন সবগুলোর উত্তর তৈরি হচ্ছে...`);
+      return await solveQuestionsInBatches(extractedQuestions, meta);
+    }
+
+    // Fallback: Direct page-by-page solving (1 page at a time for maximum completeness)
     const allQa: SolvedQaItem[] = [];
     const textParts: string[] = [];
     let runningQuestionNo = 1;
 
-    for (let b = 0; b < totalBatches; b++) {
-      const slice = pageImages.slice(b * BATCH_PAGES, (b + 1) * BATCH_PAGES);
-      const fromP = startNum + b * BATCH_PAGES;
-      const toP = fromP + slice.length - 1;
-      const rangeLabel = fromP === toP ? `${toBengaliNumber(fromP)} নং পৃষ্ঠা` : `${toBengaliNumber(fromP)}–${toBengaliNumber(toP)} নং পৃষ্ঠা`;
-
-      setProgressText(`স্ক্যান করা ফাইল (${rangeLabel}) পড়া ও সমাধান হচ্ছে...`);
-      setProgressPercent(Math.min(92, Math.round(((b + 0.5) / totalBatches) * 90)));
+    for (let pIdx = 0; pIdx < pageImages.length; pIdx++) {
+      const pageNum = startNum + pIdx;
+      const rangeLabel = `${toBengaliNumber(pageNum)} নং পৃষ্ঠা`;
+      setProgressText(`স্ক্যান করা ফাইল (${rangeLabel}) সরাসরি সমাধান হচ্ছে...`);
+      setProgressPercent(Math.min(92, Math.round(((pIdx + 0.5) / pageImages.length) * 90)));
 
       const res = await solveAnswerSheetFromImages({
         className: meta.className,
         subject: meta.subject,
         chapter: meta.chapter,
         mcqStyle,
-        pageImages: slice,
+        pageImages: [pageImages[pIdx]],
         pageRangeLabel: rangeLabel,
         startingQuestionNumber: runningQuestionNo,
       });
@@ -974,6 +1087,35 @@ export function AnswerSheetAiDialog({
     }
 
     return { items: allQa, text: textParts.join('\n\n') };
+  };
+
+  const ensureAllQuestionsSplitFromText = async (
+    rawHtmlOrText: string,
+    meta: { className: string; subject: string; chapter?: string }
+  ): Promise<AnswerSheetQuestionItem[]> => {
+    const initial = splitPastedTextIntoItems(rawHtmlOrText);
+    if (initial.length > 1) return initial;
+
+    const plainText = initial[0]?.text || stripHtmlToReadableText(rawHtmlOrText);
+    if (plainText.length <= 350) return initial;
+
+    setProgressText('ফাইলের সবগুলো প্রশ্ন আলাদাভাবে শনাক্ত করা হচ্ছে...');
+    setProgressPercent(20);
+    const extracted = await extractQuestionsForAnswerSheetFromText({
+      className: meta.className,
+      subject: meta.subject,
+      chapter: meta.chapter,
+      rawText: plainText,
+    });
+
+    if (extracted.success && extracted.questions.length > 1) {
+      return extracted.questions.map((q, idx) => ({
+        index: idx + 1,
+        type: q.type,
+        text: q.text,
+      }));
+    }
+    return initial;
   };
 
   const handleGenerateAnswerSheet = async () => {
@@ -1119,8 +1261,9 @@ export function AnswerSheetAiDialog({
           })).filter((it: AnswerSheetQuestionItem) => it.text.length > 0);
 
           if (items.length === 0 && (selectedSavedFile.rawDoc?.documentContent || selectedSavedFile.rawDoc?.content)) {
-            items = splitPastedTextIntoItems(
-              stripHtmlToReadableText(selectedSavedFile.rawDoc.documentContent || selectedSavedFile.rawDoc.content)
+            items = await ensureAllQuestionsSplitFromText(
+              selectedSavedFile.rawDoc.documentContent || selectedSavedFile.rawDoc.content,
+              { className: fClassLabel, subject: fSubject, chapter: fChapter }
             );
           }
 
@@ -1137,8 +1280,10 @@ export function AnswerSheetAiDialog({
           generatedQa = out.items;
           generatedText = out.text;
         } else {
-          const readable = stripHtmlToReadableText(selectedSavedFile.rawDoc?.content || '');
-          const items = splitPastedTextIntoItems(readable);
+          const items = await ensureAllQuestionsSplitFromText(
+            selectedSavedFile.rawDoc?.content || '',
+            { className: fClassLabel, subject: fSubject, chapter: fChapter }
+          );
           if (items.length === 0) {
             throw new Error('এই ফাইলে কোনো লেখা বা প্রশ্ন পাওয়া যায়নি।');
           }
@@ -1188,7 +1333,11 @@ export function AnswerSheetAiDialog({
         if (!pastedText.trim()) {
           throw new Error('সমাধান করার জন্য প্রশ্ন লিখুন বা পেস্ট করুন।');
         }
-        const items = splitPastedTextIntoItems(pastedText);
+        const items = await ensureAllQuestionsSplitFromText(pastedText, {
+          className: activeClassLabel,
+          subject: formSubject,
+          chapter: pasteTopic.trim() || formChapter || 'সকল অধ্যায়',
+        });
         nextMeta = {
           institution: institutionName || 'টপ গ্রেড টিউটোরিয়ালস',
           classId: formClassId,
@@ -1234,18 +1383,21 @@ export function AnswerSheetAiDialog({
     }
   };
 
-  const fullBoxedHtml = useMemo(() => {
+  const boxedBodyHtml = useMemo(() => {
     if (qaItems.length === 0 && !solutionText) return '';
     const items = qaItems.length > 0 ? qaItems : [{ number: 1, questionText: '', answerText: solutionText }];
-    return `${buildBoxedAnswerSheetHeaderHtml(resultMeta, true)}\n${buildBoxedQaItemsHtml(items, mcqStyle, 12)}`;
-  }, [qaItems, solutionText, resultMeta, mcqStyle]);
+    return buildBoxedQaItemsHtml(items, mcqStyle, 12);
+  }, [qaItems, solutionText, mcqStyle]);
 
-  const editorBoxedHtml = useMemo(() => {
-    if (qaItems.length === 0 && !solutionText) return '';
-    const items = qaItems.length > 0 ? qaItems : [{ number: 1, questionText: '', answerText: solutionText }];
-    // Inside Lecture Sheet Editor, the page already renders the top institutional header, so omit duplicate institution name
-    return `${buildBoxedAnswerSheetHeaderHtml(resultMeta, false)}\n${buildBoxedQaItemsHtml(items, mcqStyle, 12)}`;
-  }, [qaItems, solutionText, resultMeta, mcqStyle]);
+  const fullBoxedHtml = useMemo(() => {
+    if (!boxedBodyHtml) return '';
+    return `${buildBoxedAnswerSheetHeaderHtml(resultMeta, true)}\n${boxedBodyHtml}`;
+  }, [boxedBodyHtml, resultMeta]);
+
+  const buildEditorContentHtml = () => {
+    if (!boxedBodyHtml) return fullBoxedHtml;
+    return `${buildBoxedAnswerSheetHeaderHtml(resultMeta, false)}\n${boxedBodyHtml}`;
+  };
 
   const handleCopySolution = async () => {
     try {
@@ -1263,7 +1415,7 @@ export function AnswerSheetAiDialog({
       subject: resultMeta.subject,
       topic: saveTitle,
       institution: resultMeta.institution,
-      content: editorBoxedHtml || fullBoxedHtml,
+      content: buildEditorContentHtml() || fullBoxedHtml,
       autoGenerateRules: false,
     };
 
@@ -1303,7 +1455,7 @@ export function AnswerSheetAiDialog({
         subType: 'answer_sheet',
         questionType: resultMeta.questionType,
         institution: resultMeta.institution,
-        content: editorBoxedHtml || fullBoxedHtml,
+        content: buildEditorContentHtml() || fullBoxedHtml,
         createdAt: serverTimestamp(),
       });
 
@@ -1339,6 +1491,24 @@ export function AnswerSheetAiDialog({
       .map(el => el.outerHTML)
       .join('\n');
 
+    const wmOpacity = Math.max(0.03, Math.min(0.6, (parseFloat(printWatermarkOpacity) || 12) / 100));
+    const wmRotation = parseFloat(printWatermarkRotation) || 0;
+    const wmFontSizePx = Math.max(20, Math.min(140, parseFloat(printWatermarkFontSize) || 64));
+    const wmImgSizePct = Math.max(15, Math.min(95, parseFloat(printWatermarkImageSize) || 50));
+
+    let watermarkOverlayHtml = '';
+    if (printWatermarkEnabled) {
+      if (printWatermarkType === 'image' && printWatermarkImageUrl) {
+        watermarkOverlayHtml = `<div class="print-watermark-layer">
+    <img src="${printWatermarkImageUrl}" alt="জলছাপ" style="max-width: ${wmImgSizePct}%; max-height: ${wmImgSizePct}%; object-fit: contain; opacity: ${wmOpacity}; transform: rotate(${wmRotation}deg);" />
+  </div>`;
+      } else if (printWatermarkText.trim()) {
+        watermarkOverlayHtml = `<div class="print-watermark-layer">
+    <div style="font-family: ${selectedFont.css} !important; font-size: ${wmFontSizePx}px; font-weight: 900; color: #334155; opacity: ${wmOpacity}; transform: rotate(${wmRotation}deg); text-align: center; white-space: nowrap; letter-spacing: 0.04em;">${escapeHtml(printWatermarkText.trim())}</div>
+  </div>`;
+      }
+    }
+
     const htmlDoc = `<!DOCTYPE html>
 <html lang="bn">
 <head>
@@ -1369,8 +1539,21 @@ export function AnswerSheetAiDialog({
       font-size: ${printFontSize}pt !important;
       line-height: 1.48 !important;
     }
+    .print-watermark-layer {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      pointer-events: none;
+      z-index: 0;
+      overflow: hidden;
+    }
     .print-sheet-wrapper {
+      position: relative;
+      z-index: 1;
       width: 100%;
+      background: transparent;
       font-family: ${selectedFont.css} !important;
       font-size: ${printFontSize}pt !important;
       color: #000000 !important;
@@ -1438,61 +1621,48 @@ export function AnswerSheetAiDialog({
   </style>
 </head>
 <body>
+  ${watermarkOverlayHtml}
+  <div class="no-print-toolbar" style="position: sticky; top: 0; z-index: 999; background: #eef2ff; border-bottom: 1px solid #c7d2fe; padding: 8px 14px; display: flex; align-items: center; justify-content: space-between; font-family: sans-serif; margin-bottom: 12px;">
+    <span style="font-weight: 700; color: #1e1b4b; font-size: 13px;">${escapeHtml(printTitle)}</span>
+    <div style="display: flex; gap: 8px;">
+      <button onclick="window.print()" style="background: #4338ca; color: #fff; border: none; padding: 6px 14px; border-radius: 6px; font-weight: 700; cursor: pointer; font-size: 13px;">প্রিন্ট / PDF সেভ করুন</button>
+      <button onclick="window.close()" style="background: #fff; color: #334155; border: 1px solid #cbd5e1; padding: 6px 12px; border-radius: 6px; font-weight: 700; cursor: pointer; font-size: 13px;">বন্ধ করুন</button>
+    </div>
+  </div>
   <div class="print-sheet-wrapper">
     ${headerHtml}
     <div class="answer-qa-flow">
       ${bodyBoxesHtml}
     </div>
   </div>
+  <style>@media print { .no-print-toolbar { display: none !important; } }</style>
+  <script>
+    setTimeout(function () {
+      try {
+        window.focus();
+        window.print();
+      } catch (e) {}
+    }, 450);
+  </script>
 </body>
 </html>`;
 
-    const prevTitle = document.title;
-    document.title = printTitle;
-
-    const iframe = document.createElement('iframe');
-    iframe.style.position = 'fixed';
-    iframe.style.right = '0';
-    iframe.style.bottom = '0';
-    iframe.style.width = '0';
-    iframe.style.height = '0';
-    iframe.style.border = '0';
-    iframe.setAttribute('aria-hidden', 'true');
-    document.body.appendChild(iframe);
-
-    const cleanup = () => {
-      document.title = prevTitle;
-      setTimeout(() => {
-        if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
-      }, 1500);
-    };
-
-    iframe.onload = () => {
-      const win = iframe.contentWindow;
-      if (!win) {
-        cleanup();
-        return;
-      }
-      const doPrint = () => {
-        try {
-          win.focus();
-          win.print();
-        } finally {
-          setTimeout(cleanup, 1000);
-        }
-      };
-      if ((win.document as any).fonts?.ready) {
-        Promise.race([
-          (win.document as any).fonts.ready,
-          new Promise(r => setTimeout(r, 900)),
-        ]).then(() => setTimeout(doPrint, 120));
-      } else {
-        setTimeout(doPrint, 450);
-      }
-    };
-
-    iframe.srcdoc = htmlDoc;
     setPrintSetupOpen(false);
+
+    // Open dedicated print window so Radix Dialog FocusScope never freezes the main tab
+    const printWin = window.open('', '_blank', 'width=980,height=820');
+    if (printWin) {
+      printWin.document.open();
+      printWin.document.write(htmlDoc);
+      printWin.document.close();
+      return;
+    }
+
+    toast({
+      variant: 'destructive',
+      title: 'পপ-আপ ব্লক হয়েছে',
+      description: 'ব্রাউজার থেকে পপ-আপ অনুমতি দিন অথবা "এডিটরে খুলুন ↗" বাটন ব্যবহার করে প্রিন্ট করুন।',
+    });
   };
 
   const sourceTabs: Array<{ id: InputSourceMode; label: string; icon: React.ReactNode }> = [
@@ -1506,34 +1676,35 @@ export function AnswerSheetAiDialog({
   return (
     <>
       <Dialog open={open} onOpenChange={(v) => { if (!isSolving) onOpenChange(v); }}>
-        <DialogContent className="max-w-4xl max-h-[92vh] overflow-y-auto font-kalpurush bg-white p-4 sm:p-6">
-          <DialogHeader className="border-b pb-3">
-            <DialogTitle className="text-base sm:text-lg font-black flex items-center gap-2 text-indigo-950">
-              <Sparkles className="w-5 h-5 text-amber-500" />
-              উত্তরপত্র AI — যেকোনো বিষয়ের নির্ভুল সমাধান তৈরি
+        <DialogContent className="w-[calc(100vw-16px)] sm:w-[94vw] max-w-4xl top-[54%] sm:top-[calc(50%+34px)] max-h-[82vh] sm:max-h-[calc(100vh-105px)] overflow-y-auto overflow-x-hidden font-kalpurush bg-white p-3 sm:p-6 z-[110]">
+          <DialogHeader className="border-b pb-3 min-w-0">
+            <DialogTitle className="text-sm sm:text-lg font-black flex items-center gap-2 text-indigo-950 pr-6 leading-snug">
+              <Sparkles className="w-4 h-4 sm:w-5 sm:h-5 text-amber-500 shrink-0" />
+              <span>উত্তরপত্র AI — যেকোনো বিষয়ের নির্ভুল সমাধান তৈরি</span>
             </DialogTitle>
-            <p className="text-xs text-slate-600 font-bold">
+            <p className="text-[11px] sm:text-xs text-slate-600 font-bold leading-relaxed">
               শুধুমাত্র প্রশ্নের নিখুঁত সমাধান — প্রতিটি প্রশ্ন ও উত্তর ছক-বক্স ফরমেটে তৈরি, কাস্টম নামে সেভ ও কলাম/ফন্ট সেট করে প্রিন্ট করুন।
             </p>
           </DialogHeader>
 
           {step === 'input' ? (
-            <div className="space-y-4 py-2 text-xs">
+            <div className="space-y-3 sm:space-y-4 py-2 text-xs w-full min-w-0">
               {/* Source Tabs */}
-              <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5 bg-slate-100 p-1.5 rounded-xl border border-slate-200">
-                {sourceTabs.map(tab => (
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5 bg-slate-100 p-1.5 rounded-xl border border-slate-200 w-full min-w-0">
+                {sourceTabs.map((tab, idx) => (
                   <button
                     key={tab.id}
                     type="button"
                     onClick={() => setSourceMode(tab.id)}
                     className={cn(
-                      'flex items-center justify-center gap-1.5 py-2 px-2 rounded-lg font-black text-[11px] transition-all',
+                      'flex items-center justify-center gap-1.5 py-2 px-2 rounded-lg font-black text-[11px] transition-all w-full min-w-0',
+                      idx === sourceTabs.length - 1 ? 'col-span-2 sm:col-span-1' : '',
                       sourceMode === tab.id
                         ? 'bg-indigo-600 text-white shadow-sm'
                         : 'text-slate-700 hover:bg-white'
                     )}
                   >
-                    {tab.icon}
+                    <span className="shrink-0">{tab.icon}</span>
                     <span className="truncate">{tab.label}</span>
                   </button>
                 ))}
@@ -1668,9 +1839,9 @@ export function AnswerSheetAiDialog({
                 </div>
               )}
 
-              {/* Mode 3: Saved Project Files (Subject Dropdown -> Chapter Dropdown -> Saved Files List) */}
+              {/* Mode 3: Saved Project Files (Class Dropdown -> Subject Dropdown -> Chapter Dropdown -> Saved Files List) */}
               {sourceMode === 'saved' && (
-                <div className="p-4 rounded-xl bg-amber-50/60 border border-amber-200 space-y-3">
+                <div className="p-2.5 sm:p-4 rounded-xl bg-amber-50/60 border border-amber-200 space-y-3 w-full min-w-0 overflow-hidden">
                   {loadingSavedFiles ? (
                     <div className="py-8 text-center text-slate-600 font-bold flex items-center justify-center gap-2">
                       <Loader2 className="w-4 h-4 animate-spin text-indigo-600" /> প্রজেক্টের বিষয় ও ফাইল লোড হচ্ছে...
@@ -1678,11 +1849,11 @@ export function AnswerSheetAiDialog({
                   ) : (
                     <>
                       {/* Cascading Dropdowns: 1. Class Dropdown -> 2. Subject Dropdown -> 3. Chapter Dropdown */}
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 bg-white p-3 rounded-xl border border-amber-200">
-                        <div className="space-y-1">
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 bg-white p-2.5 sm:p-3 rounded-xl border border-amber-200 w-full min-w-0">
+                        <div className="space-y-1 min-w-0 w-full">
                           <label className="font-black text-slate-800 flex items-center gap-1.5">
-                            <BookOpen className="w-3.5 h-3.5 text-emerald-600" />
-                            ১. শ্রেণি নির্বাচন করুন
+                            <BookOpen className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                            <span>১. শ্রেণি নির্বাচন করুন</span>
                           </label>
                           <Select
                             value={savedClassFilter}
@@ -1694,10 +1865,10 @@ export function AnswerSheetAiDialog({
                               setSavedSearch('');
                             }}
                           >
-                            <SelectTrigger className="h-9 text-xs font-bold bg-emerald-50/40 border-emerald-200">
+                            <SelectTrigger className="h-9 w-full min-w-0 text-xs font-bold bg-emerald-50/40 border-emerald-200 [&>span]:truncate">
                               <SelectValue placeholder="শ্রেণি বাছাই করুন..." />
                             </SelectTrigger>
-                            <SelectContent side="bottom" align="start" collisionPadding={{ top: 90, bottom: 16 }} className="z-[200] max-h-56">
+                            <SelectContent side="bottom" align="start" collisionPadding={{ top: 90, bottom: 16 }} className="z-[200] max-h-56 max-w-[90vw]">
                               <SelectItem value="__all__" className="text-xs font-black text-emerald-700">
                                 ★ সকল শ্রেণি ({toBengaliNumber(savedFiles.length)}টি ফাইল)
                               </SelectItem>
@@ -1710,10 +1881,10 @@ export function AnswerSheetAiDialog({
                           </Select>
                         </div>
 
-                        <div className="space-y-1">
+                        <div className="space-y-1 min-w-0 w-full">
                           <label className="font-black text-slate-800 flex items-center gap-1.5">
-                            <BookOpen className="w-3.5 h-3.5 text-indigo-600" />
-                            ২. বিষয় নির্বাচন করুন
+                            <BookOpen className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                            <span>২. বিষয় নির্বাচন করুন</span>
                           </label>
                           <Select
                             value={savedSubjectFilter}
@@ -1724,10 +1895,10 @@ export function AnswerSheetAiDialog({
                               setSavedSearch('');
                             }}
                           >
-                            <SelectTrigger className="h-9 text-xs font-bold bg-indigo-50/40 border-indigo-200">
+                            <SelectTrigger className="h-9 w-full min-w-0 text-xs font-bold bg-indigo-50/40 border-indigo-200 [&>span]:truncate">
                               <SelectValue placeholder="বিষয় বাছাই করুন..." />
                             </SelectTrigger>
-                            <SelectContent side="bottom" align="start" collisionPadding={{ top: 90, bottom: 16 }} className="z-[200] max-h-56">
+                            <SelectContent side="bottom" align="start" collisionPadding={{ top: 90, bottom: 16 }} className="z-[200] max-h-56 max-w-[90vw]">
                               <SelectItem value="__all__" className="text-xs font-black text-indigo-700">
                                 ★ সকল বিষয় ({toBengaliNumber(savedFilesForClass.length)}টি ফাইল)
                               </SelectItem>
@@ -1741,10 +1912,10 @@ export function AnswerSheetAiDialog({
                         </div>
 
                         {savedSubjectFilter ? (
-                          <div className="space-y-1">
+                          <div className="space-y-1 min-w-0 w-full">
                             <label className="font-black text-slate-800 flex items-center gap-1.5">
-                              <FolderOpen className="w-3.5 h-3.5 text-amber-600" />
-                              ৩. অধ্যায় নির্বাচন করুন
+                              <FolderOpen className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                              <span>৩. অধ্যায় নির্বাচন করুন</span>
                             </label>
                             <Select
                               value={savedChapterFilter}
@@ -1753,10 +1924,10 @@ export function AnswerSheetAiDialog({
                                 setSelectedSavedFile(null);
                               }}
                             >
-                              <SelectTrigger className="h-9 text-xs font-bold bg-amber-50/50 border-amber-300">
+                              <SelectTrigger className="h-9 w-full min-w-0 text-xs font-bold bg-amber-50/50 border-amber-300 [&>span]:truncate">
                                 <SelectValue placeholder="অধ্যায় বাছাই করুন..." />
                               </SelectTrigger>
-                              <SelectContent side="bottom" align="start" collisionPadding={{ top: 90, bottom: 16 }} className="z-[200] max-h-56">
+                              <SelectContent side="bottom" align="start" collisionPadding={{ top: 90, bottom: 16 }} className="z-[200] max-h-56 max-w-[90vw]">
                                 <SelectItem value="__all__" className="text-xs font-black text-amber-800">
                                   ★ এই বিষয়ের সকল অধ্যায়
                                 </SelectItem>
@@ -1769,7 +1940,7 @@ export function AnswerSheetAiDialog({
                             </Select>
                           </div>
                         ) : (
-                          <div className="flex items-center text-[11px] font-bold text-slate-500 bg-slate-50 px-3 py-2 rounded-lg border border-dashed border-slate-300">
+                          <div className="flex items-center text-[11px] font-bold text-slate-500 bg-slate-50 px-3 py-2 rounded-lg border border-dashed border-slate-300 min-w-0">
                             বিষয় নির্বাচন করলে এখানে ঐ বিষয়ের অধ্যায়ের ড্রপডাউন আসবে।
                           </div>
                         )}
@@ -1777,18 +1948,18 @@ export function AnswerSheetAiDialog({
 
                       {/* Step 4: All Saved Files inside Selected Class, Subject & Chapter */}
                       {savedSubjectFilter && savedChapterFilter && (
-                        <div className="space-y-2">
-                          <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <div className="space-y-2 w-full min-w-0">
+                          <div className="flex items-center justify-between gap-2 flex-wrap w-full min-w-0">
                             <span className="font-black text-slate-800">
                               ৪. সংরক্ষিত ফাইলের তালিকা ({toBengaliNumber(filteredSavedFiles.length)}টি)
                             </span>
-                            <div className="relative w-full sm:w-56">
+                            <div className="relative w-full sm:w-56 min-w-0">
                               <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2" />
                               <Input
                                 value={savedSearch}
                                 onChange={e => setSavedSearch(e.target.value)}
                                 placeholder="ফাইলের নাম খুঁজুন..."
-                                className="h-7 pl-8 text-[11px] font-bold bg-white"
+                                className="h-7 w-full pl-8 text-[11px] font-bold bg-white"
                               />
                             </div>
                           </div>
@@ -1798,7 +1969,7 @@ export function AnswerSheetAiDialog({
                               এই অধ্যায়ে কোনো সেভ করা ফাইল পাওয়া যায়নি। অন্য অধ্যায় বা &ldquo;সকল অধ্যায়&rdquo; নির্বাচন করে দেখতে পারেন।
                             </div>
                           ) : (
-                            <div className="max-h-52 overflow-y-auto space-y-1.5 bg-white p-2 rounded-lg border border-amber-200">
+                            <div className="max-h-52 overflow-y-auto overflow-x-hidden space-y-1.5 bg-white p-1.5 sm:p-2 rounded-lg border border-amber-200 w-full min-w-0">
                               {filteredSavedFiles.map(file => {
                                 const active = selectedSavedFile?.id === file.id && selectedSavedFile?.source === file.source;
                                 return (
@@ -1807,15 +1978,15 @@ export function AnswerSheetAiDialog({
                                     type="button"
                                     onClick={() => handleSelectSavedFile(file)}
                                     className={cn(
-                                      'w-full text-left p-2.5 rounded-lg border flex items-center justify-between gap-2 transition-all',
+                                      'w-full min-w-0 overflow-hidden text-left p-2 sm:p-2.5 rounded-lg border flex items-center justify-between gap-2 transition-all',
                                       active
                                         ? 'bg-indigo-50 border-indigo-500 ring-1 ring-indigo-300'
                                         : 'border-slate-200 hover:bg-slate-50'
                                     )}
                                   >
-                                    <div className="min-w-0">
-                                      <div className="font-black text-slate-900 truncate">{file.title}</div>
-                                      <div className="text-[11px] text-slate-600 font-bold">
+                                    <div className="min-w-0 flex-1 overflow-hidden">
+                                      <div className="font-black text-slate-900 truncate text-xs">{file.title}</div>
+                                      <div className="text-[11px] text-slate-600 font-bold truncate">
                                         {CLASS_LABEL_MAP[file.classId] || ''} {file.subject ? `• ${file.subject}` : ''}
                                         {file.chapter ? ` • ${file.chapter}` : ''}
                                         {file.questionCount ? ` • ${toBengaliNumber(file.questionCount)}টি প্রশ্ন` : ''}
@@ -2102,13 +2273,13 @@ export function AnswerSheetAiDialog({
         </DialogContent>
       </Dialog>
 
-      {/* Print Setup Popup (Font & Columns Configuration before Printing) */}
+      {/* Print Setup Popup (Font, Columns & Watermark Configuration before Printing) */}
       <Dialog open={printSetupOpen} onOpenChange={setPrintSetupOpen}>
-        <DialogContent className="max-w-md font-kalpurush bg-white p-5">
+        <DialogContent className="w-[calc(100vw-16px)] sm:w-full max-w-md top-[54%] sm:top-[calc(50%+34px)] max-h-[82vh] sm:max-h-[calc(100vh-105px)] overflow-y-auto font-kalpurush bg-white p-5 z-[160]">
           <DialogHeader className="border-b pb-2.5">
             <DialogTitle className="text-base font-black flex items-center gap-2 text-indigo-950">
               <SlidersHorizontal className="w-4 h-4 text-indigo-600" />
-              উত্তরপত্র প্রিন্ট সেটআপ (ফন্ট ও কলাম)
+              উত্তরপত্র প্রিন্ট সেটআপ (ফন্ট, কলাম ও জলছাপ)
             </DialogTitle>
           </DialogHeader>
 
@@ -2211,6 +2382,169 @@ export function AnswerSheetAiDialog({
                   </SelectContent>
                 </Select>
               </div>
+            </div>
+
+            {/* Watermark Settings Section */}
+            <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
+              <label className="flex items-center justify-between cursor-pointer select-none">
+                <span className="font-black text-slate-800">জলছাপ (Watermark) যুক্ত করুন</span>
+                <input
+                  type="checkbox"
+                  checked={printWatermarkEnabled}
+                  onChange={e => setPrintWatermarkEnabled(e.target.checked)}
+                  className="w-4 h-4 accent-indigo-600 rounded cursor-pointer"
+                />
+              </label>
+
+              {printWatermarkEnabled && (
+                <div className="space-y-2.5 pt-1 border-t border-slate-200">
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setPrintWatermarkType('text')}
+                      className={cn(
+                        'py-1.5 px-2 rounded-lg border font-bold text-[11px]',
+                        printWatermarkType === 'text'
+                          ? 'bg-indigo-600 text-white border-indigo-600'
+                          : 'bg-white text-slate-700 border-slate-300'
+                      )}
+                    >
+                      টেক্সট জলছাপ
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPrintWatermarkType('image')}
+                      className={cn(
+                        'py-1.5 px-2 rounded-lg border font-bold text-[11px]',
+                        printWatermarkType === 'image'
+                          ? 'bg-indigo-600 text-white border-indigo-600'
+                          : 'bg-white text-slate-700 border-slate-300'
+                      )}
+                    >
+                      লোগো / ছবি জলছাপ
+                    </button>
+                  </div>
+
+                  {printWatermarkType === 'text' ? (
+                    <div className="space-y-2">
+                      <div className="space-y-1">
+                        <label className="font-bold text-slate-700">জলছাপের লেখা</label>
+                        <Input
+                          value={printWatermarkText}
+                          onChange={e => setPrintWatermarkText(e.target.value)}
+                          placeholder="যেমন: টপ গ্রেড টিউটোরিয়ালস"
+                          className="h-8 text-xs font-bold bg-white"
+                        />
+                      </div>
+                      <div className="grid grid-cols-3 gap-2">
+                        <div className="space-y-1">
+                          <label className="font-bold text-slate-700">সাইজ</label>
+                          <Select value={printWatermarkFontSize} onValueChange={setPrintWatermarkFontSize}>
+                            <SelectTrigger className="h-8 text-xs font-bold bg-white"><SelectValue /></SelectTrigger>
+                            <SelectContent side="bottom" align="start" collisionPadding={{ top: 90, bottom: 16 }} className="z-[200] max-h-56">
+                              <SelectItem value="44" className="text-xs font-bold">ছোট (44px)</SelectItem>
+                              <SelectItem value="64" className="text-xs font-bold">মাঝারি (64px)</SelectItem>
+                              <SelectItem value="84" className="text-xs font-bold">বড় (84px)</SelectItem>
+                              <SelectItem value="104" className="text-xs font-bold">অতি বড় (104px)</SelectItem>
+                            </SelectContent>
+                          </Select>
+                        </div>
+                        <div className="space-y-1">
+                          <label className="font-bold text-slate-700">ঘূর্ণন</label>
+                          <Select value={printWatermarkRotation} onValueChange={setPrintWatermarkRotation}>
+                            <SelectTrigger className="h-8 text-xs font-bold bg-white"><SelectValue /></SelectTrigger>
+                            <SelectContent side="bottom" align="start" collisionPadding={{ top: 90, bottom: 16 }} className="z-[200] max-h-56">
+                              <SelectItem value="-45" className="text-xs font-bold">বাঁকা (-45°)</SelectItem>
+                              <SelectItem value="-30" className="text-xs font-bold">হালকা বাঁকা</SelectItem>
+                              <SelectItem value="0" className="text-xs font-bold">সোজা (0°)</SelectItem>
+                            </SelectContent>
+                          </Select>
+                        </div>
+                        <div className="space-y-1">
+                          <label className="font-bold text-slate-700">স্বচ্ছতা</label>
+                          <Select value={printWatermarkOpacity} onValueChange={setPrintWatermarkOpacity}>
+                            <SelectTrigger className="h-8 text-xs font-bold bg-white"><SelectValue /></SelectTrigger>
+                            <SelectContent side="bottom" align="start" collisionPadding={{ top: 90, bottom: 16 }} className="z-[200] max-h-56">
+                              <SelectItem value="6" className="text-xs font-bold">হালকা (৬%)</SelectItem>
+                              <SelectItem value="12" className="text-xs font-bold">স্বাভাবিক (১২%)</SelectItem>
+                              <SelectItem value="20" className="text-xs font-bold">গাঢ় (২০%)</SelectItem>
+                              <SelectItem value="30" className="text-xs font-bold">অধিক (৩০%)</SelectItem>
+                            </SelectContent>
+                          </Select>
+                        </div>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      <div className="flex items-center gap-2">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={() => watermarkInputRef.current?.click()}
+                          className="h-8 text-xs font-bold bg-white gap-1.5"
+                        >
+                          <FileUp className="w-3.5 h-3.5 text-indigo-600" />
+                          {printWatermarkImageUrl ? 'অন্য ছবি বাছাই' : 'লোগো / ছবি আপলোড'}
+                        </Button>
+                        {printWatermarkImageUrl && (
+                          <span className="text-[11px] font-bold text-emerald-700">ছবি যুক্ত হয়েছে</span>
+                        )}
+                        <input
+                          ref={watermarkInputRef}
+                          type="file"
+                          accept="image/png,image/jpeg,image/jpg,image/webp"
+                          className="hidden"
+                          onChange={async (e) => {
+                            const f = e.target.files?.[0];
+                            if (!f) return;
+                            try {
+                              const dataUri = await normalizeImageToDataUri(f);
+                              setPrintWatermarkImageUrl(dataUri);
+                            } catch {
+                              toast({ variant: 'destructive', title: 'ছবি পড়া যায়নি' });
+                            }
+                          }}
+                        />
+                      </div>
+                      <div className="grid grid-cols-3 gap-2">
+                        <div className="space-y-1">
+                          <label className="font-bold text-slate-700">ছবির আকার</label>
+                          <Select value={printWatermarkImageSize} onValueChange={setPrintWatermarkImageSize}>
+                            <SelectTrigger className="h-8 text-xs font-bold bg-white"><SelectValue /></SelectTrigger>
+                            <SelectContent side="bottom" align="start" collisionPadding={{ top: 90, bottom: 16 }} className="z-[200] max-h-56">
+                              <SelectItem value="35" className="text-xs font-bold">ছোট (৩৫%)</SelectItem>
+                              <SelectItem value="50" className="text-xs font-bold">মাঝারি (৫০%)</SelectItem>
+                              <SelectItem value="70" className="text-xs font-bold">বড় (৭০%)</SelectItem>
+                            </SelectContent>
+                          </Select>
+                        </div>
+                        <div className="space-y-1">
+                          <label className="font-bold text-slate-700">ঘূর্ণন</label>
+                          <Select value={printWatermarkRotation} onValueChange={setPrintWatermarkRotation}>
+                            <SelectTrigger className="h-8 text-xs font-bold bg-white"><SelectValue /></SelectTrigger>
+                            <SelectContent side="bottom" align="start" collisionPadding={{ top: 90, bottom: 16 }} className="z-[200] max-h-56">
+                              <SelectItem value="0" className="text-xs font-bold">সোজা (0°)</SelectItem>
+                              <SelectItem value="-45" className="text-xs font-bold">বাঁকা (-45°)</SelectItem>
+                            </SelectContent>
+                          </Select>
+                        </div>
+                        <div className="space-y-1">
+                          <label className="font-bold text-slate-700">স্বচ্ছতা</label>
+                          <Select value={printWatermarkOpacity} onValueChange={setPrintWatermarkOpacity}>
+                            <SelectTrigger className="h-8 text-xs font-bold bg-white"><SelectValue /></SelectTrigger>
+                            <SelectContent side="bottom" align="start" collisionPadding={{ top: 90, bottom: 16 }} className="z-[200] max-h-56">
+                              <SelectItem value="8" className="text-xs font-bold">হালকা (৮%)</SelectItem>
+                              <SelectItem value="12" className="text-xs font-bold">স্বাভাবিক (১২%)</SelectItem>
+                              <SelectItem value="20" className="text-xs font-bold">গাঢ় (২০%)</SelectItem>
+                            </SelectContent>
+                          </Select>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           </div>
 

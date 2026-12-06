@@ -610,13 +610,15 @@ function getContentBottom(el: HTMLElement): number {
     const bottom = (childRect.bottom - elRect.top) / zoom;
     if (bottom > maxBottom) maxBottom = bottom;
   }
-  try {
-    const range = document.createRange();
-    range.selectNodeContents(el);
-    const rect = range.getBoundingClientRect();
-    const rangeBottom = (rect.bottom - elRect.top) / zoom;
-    if (rangeBottom > maxBottom) maxBottom = rangeBottom;
-  } catch {}
+  if (el.children.length === 0) {
+    try {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      const rect = range.getBoundingClientRect();
+      const rangeBottom = (rect.bottom - elRect.top) / zoom;
+      if (rangeBottom > maxBottom) maxBottom = rangeBottom;
+    } catch {}
+  }
   return maxBottom;
 }
 
@@ -1161,16 +1163,17 @@ function EditableContentArea({
           if (maxR > el.clientWidth + 4) return true;
           return false;
         }
-        const curBottom = getContentBottom(el);
-        return (el.scrollHeight > maxH + 2 || curBottom > maxH + 2);
+        if (el.scrollHeight > maxH + 2) return true;
+        return getContentBottom(el) > maxH + 2;
       };
 
       // 1. OVERFLOW: content exceeds available page clientHeight or column capacity
       if (isElOverflowing()) {
         const overflowNodes: Node[] = [];
 
-        // Remove last child nodes until content fits inside page
-        while (isElOverflowing() && el.childNodes.length > 1) {
+        // Remove last child nodes until content fits inside page (with safety limit to prevent UI hang)
+        let overflowGuard = 0;
+        while (isElOverflowing() && el.childNodes.length > 1 && overflowGuard++ < 250) {
           const last = el.lastChild;
           if (!last) break;
           el.removeChild(last);
@@ -1238,7 +1241,8 @@ function EditableContentArea({
           }
 
           let movedCount = 0;
-          while (nextEl.childNodes.length > 0) {
+          let underflowGuard = 0;
+          while (nextEl.childNodes.length > 0 && underflowGuard++ < 150) {
             const firstNode = nextEl.firstChild!;
             el.appendChild(firstNode);
             if (isElOverflowing()) {
