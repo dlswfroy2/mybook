@@ -4,6 +4,7 @@ import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react'
 import Link from 'next/link';
 import { formatQuestionToBoardStandardHtml, stripAnswers, ensureQuestionIntegrity, parseGeneratedQuestions, QuestionIntegrityOffsets } from '@/lib/question-formatter';
 import { addQuestionsToBank } from '@/lib/question-bank-storage';
+import { getSubjectCategory } from '@/lib/subject-utils';
 import 'katex/dist/katex.min.css';
 import katex from 'katex';
 import { Button } from '@/components/ui/button';
@@ -3012,7 +3013,7 @@ export function QuestionPrintView({
 
   // Direct save from Word-like editor into Question Bank
   // ALWAYS uses structured questions prop — never parses DOM .content-area → prevents math breakage & double-save
-  const handleSaveToQuestionBankFromWord = () => {
+  const handleSaveToQuestionBankFromWord = async () => {
     try {
       if (!questions || questions.length === 0) {
         toast({
@@ -3034,9 +3035,12 @@ export function QuestionPrintView({
       }));
 
       const res = addQuestionsToBank(itemsToSave);
+      const syncRes = await res.syncPromise;
       toast({
-        title: 'প্রশ্ন ব্যাংকে সংরক্ষিত! 📥',
-        description: `মোট ${toBengaliNumber(res.addedCount)}টি প্রশ্ন কেন্দ্রীয় ক্লাউড সার্ভার ও প্রশ্ন ব্যাংকে সফলভাবে সংরক্ষিত হয়েছে।`
+        title: syncRes.synced ? 'মূল সার্ভারে সংরক্ষিত! ☁️📥' : 'লোকাল ক্যাশে সংরক্ষিত',
+        description: syncRes.synced
+          ? `মোট ${toBengaliNumber(res.addedCount)}টি প্রশ্ন কেন্দ্রীয় ক্লাউড সার্ভার ও প্রশ্ন ব্যাংকে সফলভাবে সেভ হয়েছে।`
+          : `মোট ${toBengaliNumber(res.addedCount)}টি প্রশ্ন লোকালে সেভ হয়েছে (সার্ভার সংযোগ: ${syncRes.error || 'অপেক্ষমাণ'})।`
       });
     } catch (err: any) {
       toast({
@@ -3901,10 +3905,57 @@ export function QuestionPrintView({
               <Select value={aiType} onValueChange={(v: any) => setAiType(v)}>
                 <SelectTrigger className="h-9 font-bold text-xs"><SelectValue /></SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="creative">সৃজনশীল প্রশ্ন (উদ্দীপক + ক, খ, গ, ঘ)</SelectItem>
-                  <SelectItem value="mcq">বহুনির্বাচনি (MCQ + ৪টি অপশন)</SelectItem>
-                  <SelectItem value="short">সংক্ষিপ্ত ও জ্ঞানমূলক প্রশ্ন</SelectItem>
-                  <SelectItem value="mixed">মিশ্রিত প্রশ্ন (সৃজনশীল ও MCQ)</SelectItem>
+                  {(() => {
+                    const cat = getSubjectCategory(meta.subject || '');
+                    if (cat === 'bangla_2nd') {
+                      return (
+                        <>
+                          <SelectItem value="mcq">ব্যাকরণ বহুনির্বাচনি (MCQ + ৪টি অপশন)</SelectItem>
+                          <SelectItem value="creative">নির্মিতি / রচনামূলক (সারাংশ, ভাবসম্প্রসারণ, পত্র, প্রবন্ধ)</SelectItem>
+                          <SelectItem value="short">ব্যাকরণিক সংক্ষিপ্ত প্রশ্ন ও রূপান্তর</SelectItem>
+                          <SelectItem value="mixed">পূর্ণাঙ্গ বাংলা ২য় মডেল সেট (ব্যাকরণ + নির্মিতি)</SelectItem>
+                        </>
+                      );
+                    }
+                    if (cat === 'bangla_1st') {
+                      return (
+                        <>
+                          <SelectItem value="creative">সৃজনশীল প্রশ্ন (গদ্য / পদ্য / সহপাঠ উদ্দীপক + ক-ঘ)</SelectItem>
+                          <SelectItem value="mcq">বহুনির্বাচনি (সাহিত্যভিত্তিক MCQ)</SelectItem>
+                          <SelectItem value="short">জ্ঞান, অনুধাবন ও সংক্ষিপ্ত প্রশ্ন</SelectItem>
+                          <SelectItem value="mixed">পূর্ণাঙ্গ বাংলা ১ম মডেল সেট (সৃজনশীল + MCQ)</SelectItem>
+                        </>
+                      );
+                    }
+                    if (cat === 'english_1st') {
+                      return (
+                        <>
+                          <SelectItem value="creative">Seen Passage Reading Test (MCQ + Q&amp;A + Gap Filling)</SelectItem>
+                          <SelectItem value="short">Guided Writing (Paragraph / Story / Letter / Dialogue)</SelectItem>
+                          <SelectItem value="mcq">Multiple Choice Questions (MCQ)</SelectItem>
+                          <SelectItem value="mixed">Full Board Model Set (Seen + Unseen + Writing)</SelectItem>
+                        </>
+                      );
+                    }
+                    if (cat === 'english_2nd') {
+                      return (
+                        <>
+                          <SelectItem value="creative">Composition (CV / Application / Paragraph / Report)</SelectItem>
+                          <SelectItem value="short">Grammar Items (Right Forms, Narration, Transformation)</SelectItem>
+                          <SelectItem value="mcq">MCQ / Short Grammar Test</SelectItem>
+                          <SelectItem value="mixed">Full Board Model Set (Grammar + Composition)</SelectItem>
+                        </>
+                      );
+                    }
+                    return (
+                      <>
+                        <SelectItem value="creative">সৃজনশীল প্রশ্ন (উদ্দীপক + ক, খ, গ, ঘ)</SelectItem>
+                        <SelectItem value="mcq">বহুনির্বাচনি (MCQ + ৪টি অপশন)</SelectItem>
+                        <SelectItem value="short">সংক্ষিপ্ত ও জ্ঞানমূলক প্রশ্ন</SelectItem>
+                        <SelectItem value="mixed">মিশ্রিত প্রশ্ন (সৃজনশীল ও MCQ)</SelectItem>
+                      </>
+                    );
+                  })()}
                 </SelectContent>
               </Select>
             </div>

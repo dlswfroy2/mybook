@@ -1,6 +1,19 @@
 'use client';
 
-import { getFirestore, doc, getDoc, setDoc, deleteDoc, Firestore } from 'firebase/firestore';
+import {
+  getFirestore,
+  collection,
+  query,
+  where,
+  doc,
+  getDoc,
+  getDocs,
+  setDoc,
+  onSnapshot,
+  writeBatch,
+  Firestore,
+} from 'firebase/firestore';
+import { getAuth } from 'firebase/auth';
 import { getFirebaseApp } from '@/firebase/config';
 import { ensureSequentialSerials } from '@/lib/question-bank-serials';
 
@@ -13,25 +26,88 @@ export interface BankQuestion {
   content: string; // Full formatted question text
   options?: string[]; // (ক) ... (খ) ...
   imageUrl?: string; // Cropped verbatim diagram/figure data URI
-  serialNo: number; // 1, 2, 3... Auto-incremented per (classId + subject + chapter + type)
+  serialNo: number; // 1, 2, 3... Auto-incremented per (classId + subject + type)
   createdAt: string; // ISO
+  updatedAt?: string; // ISO
   source?: string; // 'create-question' | 'lecture-sheet' | 'manual' | 'ai' | 'board-pdf'
   board?: string; // e.g. "ঢাকা বোর্ড"
   year?: string; // e.g. "২০২৪"
   marks?: number; // e.g. 10 for CQ, 1 for MCQ, 2 for Short
   syncedToCloud?: boolean;
+  deleted?: boolean;
 }
 
 const STORAGE_KEY = 'topgrade_question_bank_v1';
-// Central server document stored in the permitted 'questions' Firestore collection
-const CENTRAL_DOC_ID = 'central_question_bank_items';
+const TOMBSTONE_KEY = 'topgrade_question_bank_deleted_v1';
+// Live Firestore rules ALREADY permit `questions/{id}` for authenticated users (`isAuthed()`).
+// Each bank question is stored as its own doc with `isQuestionBank: true` (no `userId`),
+// so it bypasses the 1 MiB single-doc ceiling AND never pollutes `my-questions` user docs.
+const CLOUD_COLLECTION = 'questions';
+const LEGACY_CENTRAL_DOC_ID = 'central_question_bank_items';
 
 // In-memory cache preserves full questions (including diagram imageUrl) even when localStorage hits quota
 let memoryCache: BankQuestion[] | null = null;
+let lastKnownDeletedIds: Set<string> = new Set();
 
 export function normalizeText(str?: string): string {
   if (!str) return '';
   return str.trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
+/**
+ * Normalize question ID into a dedicated Firestore document ID in `questions`.
+ */
+function toCloudDocId(questionId: string): string {
+  return questionId.startsWith('qb_') ? questionId : `qb_${questionId}`;
+}
+
+function sanitizeForFirestore<T extends Record<string, any>>(obj: T): Record<string, any> {
+  const out: Record<string, any> = {};
+  for (const [k, v] of Object.entries(obj)) {
+    if (v !== undefined) {
+      out[k] = v;
+    }
+  }
+  return out;
+}
+
+function toCloudDocPayload(q: BankQuestion): Record<string, any> {
+  const base = sanitizeForFirestore({
+    ...q,
+    isQuestionBank: true,
+    syncedToCloud: true,
+    deleted: false,
+    updatedAt: q.updatedAt || q.createdAt || new Date().toISOString(),
+  });
+  // Keep each single question doc safely below Firestore's 1 MiB ceiling (counting UTF-8 bytes)
+  const utf8Size = typeof Blob !== 'undefined' ? new Blob([JSON.stringify(base)]).size : JSON.stringify(base).length * 2;
+  if (utf8Size > 900_000 && base.imageUrl) {
+    delete base.imageUrl;
+  }
+  return base;
+}
+
+function getLocalDeletedIds(): Set<string> {
+  if (typeof window === 'undefined') return new Set(lastKnownDeletedIds);
+  try {
+    const raw = localStorage.getItem(TOMBSTONE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        lastKnownDeletedIds = new Set(parsed.map(String));
+      }
+    }
+  } catch {}
+  return new Set(lastKnownDeletedIds);
+}
+
+function saveLocalDeletedIds(ids: Set<string>) {
+  lastKnownDeletedIds = new Set(ids);
+  if (typeof window === 'undefined') return;
+  try {
+    const arr = Array.from(ids).slice(-2000);
+    localStorage.setItem(TOMBSTONE_KEY, JSON.stringify(arr));
+  } catch {}
 }
 
 /**
@@ -49,8 +125,17 @@ export function getQuestionBankDb(providedDb?: Firestore | null): Firestore | nu
   }
 }
 
+function isFirebaseUserSignedIn(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return Boolean(getAuth(getFirebaseApp()).currentUser);
+  } catch {
+    return false;
+  }
+}
+
 /**
- * Retrieve all questions stored in the local Question Bank (Fast Offline Cache).
+ * Retrieve all active questions stored in local cache (instant load).
  */
 export function getBankQuestions(): BankQuestion[] {
   if (typeof window === 'undefined') return [];
@@ -59,7 +144,10 @@ export function getBankQuestions(): BankQuestion[] {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    const rawList = Array.isArray(parsed) ? parsed : [];
+    const deletedIds = getLocalDeletedIds();
+    const rawList = Array.isArray(parsed)
+      ? parsed.filter((q: any) => q && q.id && q.content && !q.deleted && !deletedIds.has(q.id))
+      : [];
     const { list, changed } = ensureSequentialSerials(rawList);
     memoryCache = list;
     if (changed) {
@@ -77,152 +165,294 @@ export function getBankQuestions(): BankQuestion[] {
  */
 function saveLocalBankQuestions(list: BankQuestion[]) {
   if (typeof window === 'undefined') return;
-  memoryCache = [...list];
+  const activeOnly = list.filter(q => q && q.id && q.content && !q.deleted);
+  memoryCache = [...activeOnly];
 
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(list));
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(activeOnly));
     return;
   } catch {
-    // Quota exceeded with inline base64 diagrams; retry with text-only cache (full diagrams persist on /api/question-bank)
+    // Quota exceeded with inline base64 diagrams; retry with text-only cache
   }
 
   try {
-    const lightweight = list.map(({ imageUrl, ...rest }) => rest);
+    const lightweight = activeOnly.map(({ imageUrl, ...rest }) => rest);
     localStorage.setItem(STORAGE_KEY, JSON.stringify(lightweight));
     return;
   } catch {
-    // Still over browser quota (e.g. shared origin storage full); keep recent items in localStorage, full list stays in memoryCache & server
+    // Still over browser quota; keep recent lightweight items locally while full list persists in Firestore
   }
 
   try {
-    const recentLightweight = list.slice(-150).map(({ imageUrl, ...rest }) => rest);
+    const recentLightweight = activeOnly.slice(-150).map(({ imageUrl, ...rest }) => rest);
     localStorage.setItem(STORAGE_KEY, JSON.stringify(recentLightweight));
   } catch (err) {
-    console.warn('[QuestionBank] localStorage cache skipped due to browser storage quota; server & memory cache remain active.', err);
+    console.warn('[QuestionBank] localStorage cache skipped due to browser storage quota; cloud database remains active.', err);
   }
 }
 
 /**
- * Sync entire questions array to Central Cloud Server (Firestore: questions/central_question_bank_items).
+ * Batch-write individual question documents to Firestore (`questions/{id}` with `isQuestionBank: true`).
  */
-async function syncToCentralCloudDoc(db: Firestore, questionsList: BankQuestion[]) {
-  try {
-    const docRef = doc(db, 'questions', CENTRAL_DOC_ID);
-    const jsonSize = JSON.stringify(questionsList).length;
-    // Keep Firestore doc under ~900KB limit; full diagrams always persist in /api/question-bank & localStorage
-    const safeQuestions = jsonSize > 900_000
-      ? questionsList.map(({ imageUrl, ...rest }) => rest)
-      : questionsList;
-
-    await setDoc(docRef, {
-      id: CENTRAL_DOC_ID,
-      isQuestionBank: true,
-      title: 'কেন্দ্রীয় প্রশ্ন ব্যাংক ক্লাউড ডাটাবেজ',
-      questions: safeQuestions,
-      totalQuestions: safeQuestions.length,
-      updatedAt: new Date().toISOString()
-    }, { merge: true });
-    console.log(`[QuestionBank] Successfully saved ${safeQuestions.length} questions to central cloud server.`);
-  } catch (err) {
-    console.warn('[QuestionBank] Failed to save questions to central cloud server:', err);
+async function pushQuestionsToCloudCollection(db: Firestore, items: BankQuestion[]): Promise<void> {
+  if (!db || items.length === 0) return;
+  const BATCH_LIMIT = 350;
+  for (let i = 0; i < items.length; i += BATCH_LIMIT) {
+    const batch = writeBatch(db);
+    const slice = items.slice(i, i + BATCH_LIMIT);
+    for (const q of slice) {
+      if (!q?.id || !q?.content) continue;
+      const ref = doc(db, CLOUD_COLLECTION, toCloudDocId(q.id));
+      batch.set(ref, toCloudDocPayload(q), { merge: true });
+    }
+    await batch.commit();
   }
 }
 
 /**
- * Fetch all questions from the Central Server (/api/question-bank & Firebase Firestore),
- * and bi-directionally sync with local cache so questions from ALL devices appear!
+ * Reconcile authoritative Firestore docs with local cache + deleted tombstones.
  */
-export async function fetchBankQuestionsFromFirestore(providedDb?: Firestore | null): Promise<BankQuestion[]> {
+function reconcileCloudSnapshot(
+  docsData: Array<Record<string, any>>,
+  localList: BankQuestion[],
+  deletedIds: Set<string>
+): { unifiedList: BankQuestion[]; localOnlyToUpload: BankQuestion[]; cloudCount: number } {
+  const cloudMap = new Map<string, BankQuestion>();
+  const nextDeletedIds = new Set<string>(deletedIds);
+
+  for (const data of docsData) {
+    if (!data || !data.id || data.id === LEGACY_CENTRAL_DOC_ID) continue;
+    const itemId = String(data.id);
+    if (data.deleted === true) {
+      nextDeletedIds.add(itemId);
+      cloudMap.delete(itemId);
+    } else if (data.content && !nextDeletedIds.has(itemId)) {
+      cloudMap.set(itemId, {
+        ...(data as BankQuestion),
+        id: itemId,
+        deleted: false,
+        syncedToCloud: true,
+      });
+    }
+  }
+
+  const cloudCount = cloudMap.size;
+  const localOnlyToUpload: BankQuestion[] = [];
+  for (const lq of localList) {
+    if (!lq || !lq.id || !lq.content) continue;
+    if (nextDeletedIds.has(lq.id) || lq.deleted) continue;
+    if (!cloudMap.has(lq.id)) {
+      const normalized = { ...lq, deleted: false, syncedToCloud: true };
+      cloudMap.set(lq.id, normalized);
+      localOnlyToUpload.push(normalized);
+    }
+  }
+
+  const { list: unifiedList } = ensureSequentialSerials(Array.from(cloudMap.values()));
+  saveLocalDeletedIds(nextDeletedIds);
+  saveLocalBankQuestions(unifiedList);
+
+  return { unifiedList, localOnlyToUpload, cloudCount };
+}
+
+export interface BankSyncResult {
+  questions: BankQuestion[];
+  cloudSynced: boolean;
+  cloudCount: number;
+  uploadedCount: number;
+  error?: string;
+}
+
+/**
+ * Detailed sync with status so callers know truthfully whether Firestore cloud sync succeeded.
+ */
+export async function syncBankWithServerDetailed(providedDb?: Firestore | null): Promise<BankSyncResult> {
   const localList = getBankQuestions();
-  let serverList: BankQuestion[] = [];
+  const deletedIds = getLocalDeletedIds();
+  const db = getQuestionBankDb(providedDb);
 
-  // Step 1: Fetch from Central Server API (/api/question-bank)
-  // This guarantees 100% connectivity between PC and Mobile on the local network without quota limits!
+  // Best-effort local API read (works in local dev; gracefully ignored on serverless)
+  const apiItems: BankQuestion[] = [];
   if (typeof window !== 'undefined') {
     try {
       const res = await fetch('/api/question-bank', { method: 'GET', cache: 'no-store' });
       if (res.ok) {
         const data = await res.json();
         if (data?.success && Array.isArray(data.questions)) {
-          serverList = data.questions;
-        }
-      }
-    } catch (apiErr) {
-      console.warn('[QuestionBank] /api/question-bank fetch warning:', apiErr);
-    }
-  }
-
-  // Step 2: Merge serverList with localList
-  const mergedMap = new Map<string, BankQuestion>();
-  for (const sq of serverList) {
-    if (sq && sq.id && sq.content) {
-      mergedMap.set(sq.id, { ...sq, syncedToCloud: true });
-    }
-  }
-
-  const pendingLocalItems: BankQuestion[] = [];
-  for (const lq of localList) {
-    if (lq && lq.id && lq.content) {
-      if (!mergedMap.has(lq.id)) {
-        const syncedItem = { ...lq, syncedToCloud: true };
-        mergedMap.set(lq.id, syncedItem);
-        pendingLocalItems.push(syncedItem);
-      }
-    }
-  }
-
-  const { list: unifiedList, changed: serialsRepaired } = ensureSequentialSerials(Array.from(mergedMap.values()));
-  saveLocalBankQuestions(unifiedList);
-
-  // If local had items not yet on the central server (e.g. 140 questions from PC), or serials were repaired, POST to /api/question-bank!
-  if (typeof window !== 'undefined' && (pendingLocalItems.length > 0 || serialsRepaired || (serverList.length === 0 && unifiedList.length > 0))) {
-    try {
-      await fetch('/api/question-bank', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ questions: serialsRepaired ? unifiedList : (pendingLocalItems.length > 0 ? pendingLocalItems : unifiedList) })
-      });
-      console.log(`[QuestionBank] Successfully synced ${unifiedList.length} questions to /api/question-bank!`);
-    } catch (e) {
-      console.warn('Failed to upload unified list to /api/question-bank:', e);
-    }
-  }
-
-  // Step 3: Also sync to Firebase Firestore if db is available
-  const db = getQuestionBankDb(providedDb);
-  if (db) {
-    try {
-      const docRef = doc(db, 'questions', CENTRAL_DOC_ID);
-      const snap = await getDoc(docRef);
-      if (snap.exists()) {
-        const data = snap.data();
-        if (Array.isArray(data?.questions)) {
-          let updatedFromFirestore = false;
-          for (const fq of data.questions) {
-            if (fq && fq.id && !mergedMap.has(fq.id)) {
-              mergedMap.set(fq.id, { ...fq, syncedToCloud: true });
-              updatedFromFirestore = true;
+          for (const sq of data.questions) {
+            if (sq && sq.id && sq.content && !deletedIds.has(sq.id)) {
+              apiItems.push(sq);
             }
           }
-          if (updatedFromFirestore) {
-            const { list: finalUnified } = ensureSequentialSerials(Array.from(mergedMap.values()));
-            saveLocalBankQuestions(finalUnified);
-            return finalUnified;
-          }
         }
       }
-      syncToCentralCloudDoc(db, unifiedList);
-    } catch (e) {
-      console.warn('[QuestionBank] Firestore background sync notice:', e);
+    } catch {
+      // Ignore offline/serverless API errors
     }
   }
 
-  return unifiedList;
+  const mergedSeedMap = new Map<string, BankQuestion>();
+  for (const q of [...apiItems, ...localList]) {
+    if (q && q.id && q.content && !deletedIds.has(q.id)) {
+      mergedSeedMap.set(q.id, q);
+    }
+  }
+  const seedList = ensureSequentialSerials(Array.from(mergedSeedMap.values())).list;
+  saveLocalBankQuestions(seedList);
+
+  if (!db) {
+    return {
+      questions: seedList,
+      cloudSynced: false,
+      cloudCount: 0,
+      uploadedCount: 0,
+      error: 'ক্লাউড ডাটাবেজ পাওয়া যায়নি।',
+    };
+  }
+
+  if (!isFirebaseUserSignedIn()) {
+    return {
+      questions: seedList,
+      cloudSynced: false,
+      cloudCount: 0,
+      uploadedCount: 0,
+      error: 'সার্ভার সিঙ্কের জন্য অনুগ্রহ করে আগে লগইন করুন।',
+    };
+  }
+
+  try {
+    // 1. Read all per-question docs in `questions` where `isQuestionBank == true`
+    const qbQuery = query(collection(db, CLOUD_COLLECTION), where('isQuestionBank', '==', true));
+    const snap = await getDocs(qbQuery);
+    const cloudDocsData: Array<Record<string, any>> = [];
+    snap.forEach((docSnap) => {
+      if (docSnap.id === LEGACY_CENTRAL_DOC_ID) return;
+      const d = docSnap.data();
+      if (d) {
+        cloudDocsData.push({ ...d, id: d.id || docSnap.id });
+      }
+    });
+
+    // 2. Gather un-migrated legacy questions from `questions/central_question_bank_items` (if it exists)
+    const legacyCandidates: BankQuestion[] = [...seedList];
+    const seenIds = new Set(legacyCandidates.map(q => q.id));
+    try {
+      const legacyRef = doc(db, CLOUD_COLLECTION, LEGACY_CENTRAL_DOC_ID);
+      const legacySnap = await getDoc(legacyRef);
+      if (legacySnap.exists()) {
+        const legacyData = legacySnap.data();
+        if (Array.isArray(legacyData?.questions)) {
+          for (const fq of legacyData.questions) {
+            if (fq && fq.id && fq.content && !seenIds.has(fq.id)) {
+              seenIds.add(fq.id);
+              legacyCandidates.push(fq);
+            }
+          }
+        }
+      }
+    } catch {
+      // Legacy doc optional
+    }
+
+    const { unifiedList, localOnlyToUpload } = reconcileCloudSnapshot(
+      cloudDocsData,
+      legacyCandidates,
+      deletedIds
+    );
+
+    // 3. Upload any local/API/legacy questions missing in Firestore `questions` (`isQuestionBank: true`)
+    if (localOnlyToUpload.length > 0) {
+      await pushQuestionsToCloudCollection(db, localOnlyToUpload);
+    }
+
+    // Best-effort mirror to local dev /api/question-bank
+    if (typeof window !== 'undefined' && unifiedList.length > 0 && apiItems.length < unifiedList.length) {
+      fetch('/api/question-bank', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ questions: unifiedList }),
+      }).catch(() => {});
+    }
+
+    return {
+      questions: unifiedList,
+      cloudSynced: true,
+      cloudCount: unifiedList.length,
+      uploadedCount: localOnlyToUpload.length,
+    };
+  } catch (err: any) {
+    console.warn('[QuestionBank] Firestore sync error:', err);
+    return {
+      questions: seedList,
+      cloudSynced: false,
+      cloudCount: 0,
+      uploadedCount: 0,
+      error: err?.message || 'ফায়ারবেস ক্লাউড সার্ভারে সংযোগ করা যায়নি।',
+    };
+  }
 }
 
 /**
- * Save new questions to Question Bank with auto-incremented serial number (ক্রমিক নং).
- * Automatically writes to local cache AND syncs to central cloud server & API!
+ * Fetch all questions from Central Server and return the merged list.
+ */
+export async function fetchBankQuestionsFromFirestore(providedDb?: Firestore | null): Promise<BankQuestion[]> {
+  const res = await syncBankWithServerDetailed(providedDb);
+  return res.questions;
+}
+
+/**
+ * Subscribe to real-time updates from Firestore (`questions` where `isQuestionBank == true`).
+ * Any save, edit, or deletion on PC or Mobile updates all other open devices immediately!
+ */
+export function subscribeToBankQuestions(
+  providedDb: Firestore | null | undefined,
+  onUpdate: (questions: BankQuestion[], cloudSynced: boolean) => void
+): () => void {
+  const db = getQuestionBankDb(providedDb);
+  if (!db || !isFirebaseUserSignedIn()) return () => {};
+
+  let isFirstSnapshot = true;
+  const qbQuery = query(collection(db, CLOUD_COLLECTION), where('isQuestionBank', '==', true));
+
+  const unsubscribe = onSnapshot(
+    qbQuery,
+    (snapshot) => {
+      const docsData: Array<Record<string, any>> = [];
+      snapshot.forEach((docSnap) => {
+        if (docSnap.id === LEGACY_CENTRAL_DOC_ID) return;
+        const d = docSnap.data();
+        if (d) docsData.push({ ...d, id: d.id || docSnap.id });
+      });
+
+      const localList = getBankQuestions();
+      const deletedIds = getLocalDeletedIds();
+      const { unifiedList, localOnlyToUpload } = reconcileCloudSnapshot(
+        docsData,
+        localList,
+        deletedIds
+      );
+
+      onUpdate(unifiedList, true);
+
+      if (isFirstSnapshot && localOnlyToUpload.length > 0) {
+        isFirstSnapshot = false;
+        pushQuestionsToCloudCollection(db, localOnlyToUpload).catch((err) => {
+          console.warn('[QuestionBank] Initial upload during live sync failed:', err);
+        });
+      }
+      isFirstSnapshot = false;
+    },
+    (err) => {
+      console.warn('[QuestionBank] Real-time listener warning:', err);
+      onUpdate(getBankQuestions(), false);
+    }
+  );
+
+  return unsubscribe;
+}
+
+/**
+ * Build, deduplicate, save locally, and immediately persist new questions to Firestore `questions/{id}` (`isQuestionBank: true`).
  */
 export function addQuestionsToBank(
   newItems: Array<{
@@ -239,11 +469,14 @@ export function addQuestionsToBank(
     marks?: number;
   }>,
   providedDb?: Firestore | null
-): { addedCount: number; savedItems: BankQuestion[] } {
-  if (typeof window === 'undefined') return { addedCount: 0, savedItems: [] };
-  
+): { addedCount: number; savedItems: BankQuestion[]; syncPromise: Promise<{ synced: boolean; error?: string }> } {
+  if (typeof window === 'undefined') {
+    return { addedCount: 0, savedItems: [], syncPromise: Promise.resolve({ synced: false }) };
+  }
+
   const { list: existing } = ensureSequentialSerials(getBankQuestions());
   const savedItems: BankQuestion[] = [];
+  const deletedIds = getLocalDeletedIds();
   const baseTimestamp = Date.now();
 
   for (let idx = 0; idx < newItems.length; idx++) {
@@ -266,20 +499,18 @@ export function addQuestionsToBank(
       normalizeText(q.content).substring(0, 60) === contentKey
     );
     if (isDuplicate) {
-      console.log('[QuestionBank] Skipping duplicate question:', cleanContent.substring(0, 40));
       continue;
     }
 
-    // Filter existing questions that share the same class, subject, and type (across all chapters)
-    const matchingExisting = existing.filter(q => 
+    const matchingExisting = existing.filter(q =>
       String(q.classId).trim() === cleanClass &&
       normalizeText(q.subject) === normalizeText(cleanSubj) &&
       q.type === cleanType
     );
 
-    // Find highest serial number currently recorded for this class + subject + type
     const maxSerial = matchingExisting.reduce((max, q) => Math.max(max, Number(q.serialNo) || 0), 0);
     const newSerial = maxSerial + 1;
+    const nowIso = new Date(baseTimestamp + idx).toISOString();
 
     const newQuestion: BankQuestion = {
       id: 'qb_' + baseTimestamp.toString(36) + '_' + Math.random().toString(36).substr(2, 7),
@@ -291,69 +522,119 @@ export function addQuestionsToBank(
       options: item.options || [],
       ...(item.imageUrl ? { imageUrl: item.imageUrl } : {}),
       serialNo: newSerial,
-      createdAt: new Date(baseTimestamp + idx).toISOString(),
+      createdAt: nowIso,
+      updatedAt: nowIso,
       source: item.source || 'ai',
       ...(item.board?.trim() ? { board: item.board.trim() } : {}),
       ...(item.year?.trim() ? { year: item.year.trim() } : {}),
       marks: item.marks || (cleanType === 'creative' ? 10 : cleanType === 'short' ? 2 : 1),
-      syncedToCloud: true
+      syncedToCloud: false,
     };
 
+    deletedIds.delete(newQuestion.id);
     existing.push(newQuestion);
     savedItems.push(newQuestion);
   }
 
+  saveLocalDeletedIds(deletedIds);
   saveLocalBankQuestions(existing);
 
-  // Sync only newly added items to Central Server API (/api/question-bank merges them with existing server items)
-  if (typeof window !== 'undefined' && savedItems.length > 0) {
+  // Local API backup (useful in dev)
+  if (savedItems.length > 0) {
     fetch('/api/question-bank', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ questions: savedItems })
-    }).catch(e => console.warn('POST /api/question-bank error:', e));
+      body: JSON.stringify({ questions: savedItems }),
+    }).catch(() => {});
   }
 
-  // Sync whole list to Central Cloud Firestore document
+  // Immediate per-document Firestore push so PC & Mobile see it instantaneously
   const db = getQuestionBankDb(providedDb);
-  if (db && savedItems.length > 0) {
-    syncToCentralCloudDoc(db, existing);
-  }
+  const syncPromise = (async () => {
+    if (!db || savedItems.length === 0) {
+      return { synced: savedItems.length === 0 };
+    }
+    if (!isFirebaseUserSignedIn()) {
+      return { synced: false, error: 'মূল সার্ভারে সেভ করতে অনুগ্রহ করে লগইন করুন।' };
+    }
+    try {
+      await pushQuestionsToCloudCollection(db, savedItems);
+      const marked = existing.map(q =>
+        savedItems.some(s => s.id === q.id) ? { ...q, syncedToCloud: true } : q
+      );
+      saveLocalBankQuestions(marked);
+      return { synced: true };
+    } catch (err: any) {
+      console.error('[QuestionBank] Cloud save failed:', err);
+      return { synced: false, error: err?.message || 'ক্লাউড সার্ভারে সেভ ব্যর্থ হয়েছে' };
+    }
+  })();
 
-  return { addedCount: savedItems.length, savedItems };
+  return { addedCount: savedItems.length, savedItems, syncPromise };
 }
 
 /**
- * Delete a question by its unique ID from both local cache and central server.
+ * Async wrapper for saving questions directly to the main Firestore cloud server.
  */
-export function deleteQuestionFromBank(id: string, providedDb?: Firestore | null): boolean {
+export async function addQuestionsToBankAsync(
+  newItems: Parameters<typeof addQuestionsToBank>[0],
+  providedDb?: Firestore | null
+): Promise<{ addedCount: number; savedItems: BankQuestion[]; synced: boolean; error?: string }> {
+  const res = addQuestionsToBank(newItems, providedDb);
+  const syncResult = await res.syncPromise;
+  return {
+    addedCount: res.addedCount,
+    savedItems: res.savedItems,
+    synced: syncResult.synced,
+    error: syncResult.error,
+  };
+}
+
+/**
+ * Delete a question by its unique ID across ALL devices using a Firestore tombstone (`deleted: true`).
+ */
+export function deleteQuestionFromBank(
+  id: string,
+  providedDb?: Firestore | null
+): boolean {
   if (typeof window === 'undefined') return false;
   const existing = getBankQuestions();
   const filtered = existing.filter(q => q.id !== id);
-  if (filtered.length === existing.length) return false;
-  
+  const deletedIds = getLocalDeletedIds();
+  deletedIds.add(id);
+  saveLocalDeletedIds(deletedIds);
   saveLocalBankQuestions(filtered);
 
-  // Delete from Central Server API
-  if (typeof window !== 'undefined') {
-    fetch(`/api/question-bank?id=${encodeURIComponent(id)}`, {
-      method: 'DELETE'
-    }).catch(e => console.warn('DELETE /api/question-bank error:', e));
-  }
+  fetch(`/api/question-bank?id=${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  }).catch(() => {});
 
-  // Sync update to Central Cloud Server
   const db = getQuestionBankDb(providedDb);
-  if (db) {
-    syncToCentralCloudDoc(db, filtered);
+  if (db && isFirebaseUserSignedIn()) {
+    setDoc(
+      doc(db, CLOUD_COLLECTION, toCloudDocId(id)),
+      {
+        id,
+        isQuestionBank: true,
+        deleted: true,
+        updatedAt: new Date().toISOString(),
+      },
+      { merge: true }
+    ).catch((err) => {
+      console.warn('[QuestionBank] Cloud delete tombstone failed:', err);
+    });
   }
 
-  return true;
+  return filtered.length !== existing.length;
 }
 
 /**
- * Clear questions matching specific filter criteria from local and central server.
+ * Clear questions matching specific filter criteria from local cache and cloud server.
  */
-export function clearQuestionsFromBank(filters?: { classId?: string; subject?: string; chapter?: string }): void {
+export function clearQuestionsFromBank(
+  filters?: { classId?: string; subject?: string; chapter?: string },
+  providedDb?: Firestore | null
+): void {
   if (typeof window === 'undefined') return;
   if (!filters || (!filters.classId && !filters.subject && !filters.chapter)) {
     memoryCache = [];
@@ -361,24 +642,37 @@ export function clearQuestionsFromBank(filters?: { classId?: string; subject?: s
     return;
   }
   const existing = getBankQuestions();
+  const deletedIds = getLocalDeletedIds();
+  const toDelete: BankQuestion[] = [];
   const remaining = existing.filter(q => {
-    if (filters.classId && String(q.classId).trim() === String(filters.classId).trim()) return false;
-    if (filters.subject && normalizeText(q.subject) === normalizeText(filters.subject)) return false;
-    if (filters.chapter && normalizeText(q.chapter) === normalizeText(filters.chapter)) return false;
+    const matchClass = !filters.classId || String(q.classId).trim() === String(filters.classId).trim();
+    const matchSubj = !filters.subject || normalizeText(q.subject) === normalizeText(filters.subject);
+    const matchChap = !filters.chapter || normalizeText(q.chapter) === normalizeText(filters.chapter);
+    if (matchClass && matchSubj && matchChap) {
+      toDelete.push(q);
+      deletedIds.add(q.id);
+      return false;
+    }
     return true;
   });
+
+  saveLocalDeletedIds(deletedIds);
   saveLocalBankQuestions(remaining);
 
-  if (typeof window !== 'undefined') {
-    fetch('/api/question-bank', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ questions: remaining })
-    }).catch(e => console.warn('POST /api/question-bank clear error:', e));
-  }
-
-  const db = getQuestionBankDb();
-  if (db) {
-    syncToCentralCloudDoc(db, remaining);
+  const db = getQuestionBankDb(providedDb);
+  if (db && isFirebaseUserSignedIn() && toDelete.length > 0) {
+    const now = new Date().toISOString();
+    const BATCH_LIMIT = 350;
+    for (let i = 0; i < toDelete.length; i += BATCH_LIMIT) {
+      const batch = writeBatch(db);
+      for (const q of toDelete.slice(i, i + BATCH_LIMIT)) {
+        batch.set(
+          doc(db, CLOUD_COLLECTION, toCloudDocId(q.id)),
+          { id: q.id, isQuestionBank: true, deleted: true, updatedAt: now },
+          { merge: true }
+        );
+      }
+      batch.commit().catch((err) => console.warn('[QuestionBank] Cloud batch delete error:', err));
+    }
   }
 }

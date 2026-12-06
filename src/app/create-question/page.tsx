@@ -582,7 +582,7 @@ function CreateQuestionContent() {
 
   // Save current questions to the central Question Bank
   // ALWAYS uses structured questions array — never parses DOM/innerText → prevents math breakage & double-save
-  const handleSaveToQuestionBank = () => {
+  const handleSaveToQuestionBank = async () => {
     const list = activeSet === 'A' ? questions : questionsB;
     if (!list || list.length === 0) {
       toast({
@@ -603,9 +603,12 @@ function CreateQuestionContent() {
       source: 'create-question'
     }));
     const result = addQuestionsToBank(itemsToSave, db);
+    const syncRes = await result.syncPromise;
     toast({
-      title: 'প্রশ্ন ব্যাংকে সংরক্ষিত! 📥',
-      description: `মোট ${toBengaliNumber(result.addedCount)}টি প্রশ্ন সফলভাবে সংরক্ষিত হয়েছে।`
+      title: syncRes.synced ? 'প্রশ্ন ব্যাংক ও মূল সার্ভারে সংরক্ষিত! ☁️📥' : 'লোকাল প্রশ্ন ব্যাংকে সংরক্ষিত',
+      description: syncRes.synced
+        ? `মোট ${toBengaliNumber(result.addedCount)}টি প্রশ্ন মেইন ক্লাউড সার্ভারে সেভ হয়েছে—মোবাইল ও কম্পিউটার সব জায়গা থেকে দেখা যাবে।`
+        : `মোট ${toBengaliNumber(result.addedCount)}টি প্রশ্ন লোকালে সেভ হয়েছে (সার্ভার সংযোগ পেলে স্বয়ংক্রিয় সিঙ্ক হবে)।`
     });
   };
 
@@ -1591,6 +1594,26 @@ function CreateQuestionContent() {
                   <SelectContent>
                     {(() => {
                       const cat = getSubjectCategory(meta.subject || '');
+                      if (cat === 'bangla_2nd') {
+                        return (
+                          <>
+                            <SelectItem value="mcq">ব্যাকরণ বহুনির্বাচনি (MCQ + ৪টি অপশন)</SelectItem>
+                            <SelectItem value="creative">নির্মিতি / রচনামূলক (সারাংশ, ভাবসম্প্রসারণ, পত্র, অনুচ্ছেদ, প্রবন্ধ)</SelectItem>
+                            <SelectItem value="short">ব্যাকরণিক সংক্ষিপ্ত প্রশ্ন ও রূপান্তর</SelectItem>
+                            <SelectItem value="mixed">পূর্ণাঙ্গ বাংলা ২য় মডেল সেট (ব্যাকরণ + নির্মিতি)</SelectItem>
+                          </>
+                        );
+                      }
+                      if (cat === 'bangla_1st') {
+                        return (
+                          <>
+                            <SelectItem value="creative">সৃজনশীল প্রশ্ন (গদ্য / পদ্য / সহপাঠ উদ্দীপক + ক-ঘ)</SelectItem>
+                            <SelectItem value="mcq">বহুনির্বাচনি (সাহিত্য ও ব্যাকরণভিত্তিক MCQ)</SelectItem>
+                            <SelectItem value="short">জ্ঞান, অনুধাবন ও সংক্ষিপ্ত প্রশ্ন</SelectItem>
+                            <SelectItem value="mixed">পূর্ণাঙ্গ বাংলা ১ম মডেল সেট (সৃজনশীল + MCQ)</SelectItem>
+                          </>
+                        );
+                      }
                       if (cat === 'english_1st') {
                         return (
                           <>
@@ -1829,6 +1852,8 @@ function CreateQuestionContent() {
                         {(() => {
                           const cat = getSubjectCategory(aiAssistantSubject || '');
                           if (cat === 'math') return '📝 গণিত সৃজনশীল (ক-২, খ-৪, গ-৪ = ১০)';
+                          if (cat === 'bangla_2nd') return '📝 নির্মিতি (সারাংশ, ভাবসম্প্রসারণ, পত্র, প্রবন্ধ)';
+                          if (cat === 'bangla_1st') return '📝 সৃজনশীল প্রশ্ন (গদ্য/পদ্য/সহপাঠ)';
                           if (cat === 'english_1st') return '📝 Reading Test (Seen/Unseen Passage)';
                           if (cat === 'english_2nd') return '📝 Composition (CV, Application, Para)';
                           return '📝 সৃজনশীল প্রশ্ন (CQ)';
@@ -1855,6 +1880,8 @@ function CreateQuestionContent() {
                       <span className="text-xs font-black text-slate-800">
                         {(() => {
                           const cat = getSubjectCategory(aiAssistantSubject || '');
+                          if (cat === 'bangla_2nd') return '✍️ ব্যাকরণিক সংক্ষিপ্ত প্রশ্ন ও রূপান্তর';
+                          if (cat === 'bangla_1st') return '✍️ অনুধাবন ও পাঠভিত্তিক সংক্ষিপ্ত';
                           if (cat === 'english_1st') return '✍️ Guided Writing Items';
                           if (cat === 'english_2nd') return '✍️ Grammar Items (1-11)';
                           return '✍️ সংক্ষিপ্ত প্রশ্নাবলী';
@@ -1878,7 +1905,14 @@ function CreateQuestionContent() {
                         checked={aiQuestionTypes.mcq}
                         onCheckedChange={(c) => setAiQuestionTypes(prev => ({ ...prev, mcq: !!c }))}
                       />
-                      <span className="text-xs font-black text-slate-800">🔘 বহুনির্বাচনী (MCQ)</span>
+                      <span className="text-xs font-black text-slate-800">
+                        {(() => {
+                          const cat = getSubjectCategory(aiAssistantSubject || '');
+                          if (cat === 'bangla_2nd') return '🔘 ব্যাকরণ বহুনির্বাচনি (MCQ)';
+                          if (cat === 'english_1st' || cat === 'english_2nd') return '🔘 MCQ / Objective Items';
+                          return '🔘 বহুনির্বাচনী (MCQ)';
+                        })()}
+                      </span>
                     </label>
                     {aiQuestionTypes.mcq && (
                       <div className="flex items-center gap-1">
@@ -1897,7 +1931,14 @@ function CreateQuestionContent() {
                         checked={aiQuestionTypes.knowledge}
                         onCheckedChange={(c) => setAiQuestionTypes(prev => ({ ...prev, knowledge: !!c }))}
                       />
-                      <span className="text-xs font-black text-slate-800">💡 জ্ঞানমূলক প্রশ্নোত্তর</span>
+                      <span className="text-xs font-black text-slate-800">
+                        {(() => {
+                          const cat = getSubjectCategory(aiAssistantSubject || '');
+                          if (cat === 'bangla_2nd') return '💡 ব্যাকরণিক নিয়ম ও উদাহরণ প্রশ্ন';
+                          if (cat === 'english_1st' || cat === 'english_2nd') return '💡 Short Q&A / Matching / Fill Gaps';
+                          return '💡 জ্ঞানমূলক প্রশ্নোত্তর';
+                        })()}
+                      </span>
                     </label>
                     {aiQuestionTypes.knowledge && (
                       <div className="flex items-center gap-1">
@@ -2039,11 +2080,6 @@ function CreateQuestionContent() {
           questionsB={questionsB}
           appName={appName}
           softwareConfig={softwareConfig}
-          onBack={() => {
-            const p = new URLSearchParams(window.location.search);
-            p.delete('print');
-            router.push(`${window.location.pathname}?${p.toString()}`);
-          }}
           onSave={async (updatedContent, styles, extra) => {
             if (!user || !db) return;
             const docId = editId || doc(collection(db, 'questions')).id;

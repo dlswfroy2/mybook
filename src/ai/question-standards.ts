@@ -1,5 +1,6 @@
 import { createAiClient, getAvailableApiKeys, CANDIDATE_MODELS } from '@/ai/genkit';
 import { isDetailedDiagramSvg, svgToDataUri, extractInlineSvgFromText } from '@/lib/svg-utils';
+import { getSubjectCategory } from '@/lib/subject-utils';
 
 export { isDetailedDiagramSvg, svgToDataUri, extractInlineSvgFromText };
 
@@ -29,17 +30,35 @@ export interface QuestionStandardsOptions {
 }
 
 function buildStrictCountDirective(opts: QuestionStandardsOptions): string {
-  const { requestedTypes, singleTypeOnly, count, isEnglish } = opts;
+  const { requestedTypes, singleTypeOnly, count, isEnglish, subject } = opts;
+  const cat = getSubjectCategory(subject || '');
 
   if (requestedTypes) {
     const parts: string[] = [];
     const forbidden: string[] = [];
 
-    if ((requestedTypes.creative || 0) > 0) parts.push(`সৃজনশীল (CQ): ঠিক ${requestedTypes.creative}টি`);
-    else forbidden.push('সৃজনশীল');
+    const creativeLabel =
+      cat === 'bangla_2nd'
+        ? 'নির্মিতি / রচনামূলক প্রশ্ন'
+        : cat === 'english_1st'
+        ? 'Reading Passage Items'
+        : cat === 'english_2nd'
+        ? 'Composition Items'
+        : 'সৃজনশীল (CQ)';
+    const shortLabel =
+      cat === 'bangla_2nd'
+        ? 'ব্যাকরণিক সংক্ষিপ্ত প্রশ্ন'
+        : cat === 'english_1st'
+        ? 'Guided Writing Items'
+        : cat === 'english_2nd'
+        ? 'Grammar Items'
+        : 'সংক্ষিপ্ত প্রশ্ন';
 
-    if ((requestedTypes.short || 0) > 0) parts.push(`সংক্ষিপ্ত প্রশ্ন: ঠিক ${requestedTypes.short}টি`);
-    else forbidden.push('সংক্ষিপ্ত');
+    if ((requestedTypes.creative || 0) > 0) parts.push(`${creativeLabel}: ঠিক ${requestedTypes.creative}টি`);
+    else forbidden.push(creativeLabel);
+
+    if ((requestedTypes.short || 0) > 0) parts.push(`${shortLabel}: ঠিক ${requestedTypes.short}টি`);
+    else forbidden.push(shortLabel);
 
     if ((requestedTypes.mcq || 0) > 0) parts.push(`বহুনির্বাচনি (MCQ): ঠিক ${requestedTypes.mcq}টি`);
     else forbidden.push('বহুনির্বাচনি (MCQ)');
@@ -58,9 +77,25 @@ function buildStrictCountDirective(opts: QuestionStandardsOptions): string {
   }
 
   if (singleTypeOnly && singleTypeOnly !== 'mixed' && count) {
-    const labelMap = { creative: 'সৃজনশীল (CQ)', short: 'সংক্ষিপ্ত', mcq: 'বহুনির্বাচনি (MCQ)' };
+    const labelMap = {
+      creative:
+        cat === 'bangla_2nd'
+          ? 'নির্মিতি / রচনামূলক'
+          : cat === 'english_1st'
+          ? 'Reading Passage'
+          : cat === 'english_2nd'
+          ? 'Composition'
+          : 'সৃজনশীল (CQ)',
+      short:
+        cat === 'bangla_2nd'
+          ? 'ব্যাকরণ সংক্ষিপ্ত'
+          : cat === 'english_2nd'
+          ? 'Grammar Item'
+          : 'সংক্ষিপ্ত',
+      mcq: 'বহুনির্বাচনি (MCQ)',
+    };
     return isEnglish
-      ? `STRICT EXACT COUNT & TYPE RULE: Generate ONLY ${count} ${singleTypeOnly} question(s). Do NOT mix other question types or add extra items.`
+      ? `STRICT EXACT COUNT & TYPE RULE: Generate ONLY ${count} ${labelMap[singleTypeOnly]} item(s). Do NOT mix other question types or add extra items.`
       : `কঠোর সংখ্যা ও ধরন নিয়ম (অলঙ্ঘনীয়): শুধুমাত্র ${count}টি ${labelMap[singleTypeOnly]} প্রশ্ন তৈরি করবে। অন্য কোনো ধরনের প্রশ্ন মেশাবে না এবং ১টিও বাড়তি প্রশ্ন দিবে না।`;
   }
 
@@ -72,9 +107,17 @@ export function getQuestionStandardsPrompt(opts: QuestionStandardsOptions = {}):
     count,
     difficulty = 'mixed',
     isEnglish = false,
+    subject = '',
   } = opts;
 
-  const diagramTarget = count && count > 1 ? Math.max(1, Math.round(count * 0.4)) : undefined;
+  const category = getSubjectCategory(subject);
+  const isLanguageSubject =
+    category === 'bangla_1st' ||
+    category === 'bangla_2nd' ||
+    category === 'english_1st' ||
+    category === 'english_2nd';
+
+  const diagramTarget = !isLanguageSubject && count && count > 1 ? Math.max(1, Math.round(count * 0.4)) : undefined;
   const diagramCountHint = diagramTarget
     ? ` (মোট ${count}টি প্রশ্নের মধ্যে প্রায় ${diagramTarget}টি চিত্রভিত্তিক ও বাকিগুলো তথ্য, ধারণা ও প্রয়োগভিত্তিক)`
     : '';
@@ -82,17 +125,25 @@ export function getQuestionStandardsPrompt(opts: QuestionStandardsOptions = {}):
 
   if (isEnglish) {
     return `
-MANDATORY NCTB / BOARD / NTRCA QUALITY & DIAGRAM STANDARDS (HIGHEST PRIORITY):
-${strictCountRule ? `0. ${strictCountRule}\n` : ''}1. DIAGRAM RATIO (~40% FIGURE-BASED): Make ~40% of the requested questions diagram/figure-based (for subjects/topics that have authentic textbook diagrams, graphs, charts, geometry, maps, or circuits), and build the remaining 60–70% on core textbook facts, concepts, and real-world applications.
-2. AUTHENTIC SOURCE DIAGRAMS ONLY (NEVER SIMPLE BOXES OR GENERIC SHAPES):
-   - Use ONLY authentic diagrams/figures/graphs from NTRCA, Bangladesh Education Boards (SSC/HSC/JSC), NCTB textbooks, or verified original academic sources.
-   - NEVER use lazy placeholders like an empty rectangle [A B] or empty circle (A). Provide a detailed \`"diagramDescription"\` specifying every realistic anatomical/experimental/geometric feature to draw AND which exact parts should be marked A, B, C, D.
-   - STRICT LABELING RULE: Inside the diagram, DO NOT write any part names, definitions, or answers — label parts ONLY with A, B, C, D. Frame the question items directly around those labeled parts A, B, C, D.
-3. DIFFICULTY DISTRIBUTION (${difficulty === 'mixed' ? 'STRICT 20% EASY / 30% MEDIUM / 50% HARD' : `TARGET: ${difficulty.toUpperCase()} WITHIN BOARD STANDARD`}):
+MANDATORY NCTB / BOARD / NTRCA QUALITY STANDARDS (HIGHEST PRIORITY):
+${strictCountRule ? `0. ${strictCountRule}\n` : ''}1. STRICT NCTB SYLLABUS & EXAM FORMAT: Follow the exact Bangladesh NCTB Board pattern for ${subject || 'English'} (no Creative/CQ ক, খ, গ, ঘ structure!).
+2. DIFFICULTY DISTRIBUTION (${difficulty === 'mixed' ? 'STRICT 20% EASY / 30% MEDIUM / 50% HARD' : `TARGET: ${difficulty.toUpperCase()} WITHIN BOARD STANDARD`}):
    - Maintain 20% Easy, 30% Medium, and 50% Hard / analytical items.${difficulty !== 'mixed' ? ` (Prioritize "${difficulty}" while keeping board rigor.)` : ''}
-4. 100% BOARD EXAM RELEVANCE & STRICT ACCURACY:
-   - Ensure high board-exam probability, verifying every fact against reliable NCTB/Board/NTRCA sources.
-   - ZERO guesswork, fabrication, or unverified claims. Do not add, omit, or alter irrelevant details.`;
+3. 100% BOARD EXAM RELEVANCE & STRICT ACCURACY:
+   - Ensure high board-exam probability, verifying every item against reliable NCTB/Board/NTRCA sources.
+   - ZERO guesswork, fabrication, or irrelevant details. No answers unless requested.`;
+  }
+
+  if (isLanguageSubject) {
+    return `
+বাধ্যতামূলক NCTB বোর্ড ভাষা ও সাহিত্য প্রশ্ন মানদণ্ড (সর্বোচ্চ অগ্রাধিকার):
+${strictCountRule ? `০. ${strictCountRule}\n` : ''}১. সিলেবাস ও প্রশ্নকাঠামো অনুসরণ:
+   - ${category === 'bangla_2nd' ? 'বাংলা ২য় পত্রে কোনো সৃজনশীল (উদ্দীপক + ক, খ, গ, ঘ) প্রশ্ন হয় না — কঠোরভাবে ব্যাকরণ MCQ, ব্যাকরণিক সংক্ষিপ্ত প্রশ্ন ও নির্মিতি কাঠামো অনুসরণ করবে।' : 'বাংলা ১ম পত্রে সাহিত্যিক ও জীবনঘনিষ্ঠ দৃশ্যকল্পমূলক সৃজনশীল (ক, খ, গ, ঘ) এবং পাঠভিত্তিক MCQ তৈরি করবে।'}
+   - ভাষা বিষয়ে কোনো বিজ্ঞান বা জ্যামিতির কৃত্রিম চিত্র (SVG) যুক্ত করবে না।
+২. কাঠিন্য মান বণ্টন (${difficulty === 'mixed' ? 'বাধ্যতামূলক ২০% সহজ, ৩০% মধ্যম, ৫০% কঠিন' : `নির্বাচিত মান: ${difficulty}`}):
+   - প্রশ্ন সবসময় সহজমান ২০%, মধ্যমান ৩০% এবং কঠিনমান ৫০% বজায় রাখবে${difficulty !== 'mixed' ? ` (ব্যবহারকারী নির্দিষ্ট "${difficulty}" মান চাইলে সেই মানকে প্রাধান্য দিয়েও বোর্ড স্ট্যান্ডার্ড বজায় রাখবে)` : ''}।
+৩. ১০০% নির্ভুল প্রমিত বাংলা ও NCTB মূল পাঠ্যবই ভিত্তিক তথ্য:
+   - মূল পাঠ্যবইয়ের তথ্য, বানান, ব্যাকরণ সূত্র ও উদ্ধৃতি শতভাগ নির্ভুল রাখবে; কোনো মনগড়া তথ্য দেবে না।`;
   }
 
   return `
@@ -113,7 +164,23 @@ ${strictCountRule ? `০. ${strictCountRule}\n` : ''}১. ৪০% চিত্�
    - অনুমান, মনগড়া বা যাচাইবিহীন কোনো তথ্য দেওয়া যাবে না। অপ্রাসঙ্গিক কিছু যোগ, বাদ বা পরিবর্তন করবে না; নির্ধারিত কাঠামো ও মান বজায় রেখে নির্ভুলভাবে তৈরি করবে।`;
 }
 
-export function getSheetStandardsPrompt(): string {
+export function getSheetStandardsPrompt(subject = ''): string {
+  const category = getSubjectCategory(subject);
+  const isLanguageSubject =
+    category === 'bangla_1st' ||
+    category === 'bangla_2nd' ||
+    category === 'english_1st' ||
+    category === 'english_2nd';
+
+  if (isLanguageSubject) {
+    return `
+বাধ্যতামূলক NCTB ভাষা/সাহিত্য/ব্যাকরণ লেকচার শিট মানদণ্ড (সর্বোচ্চ অগ্রাধিকার):
+১. নির্ভরযোগ্য মূল উৎস (NCTB মূল পাঠ্যবই, বোর্ড ও NTRCA সিলেবাস) থেকে যাচাইকৃত ১০০% নির্ভুল তথ্য, সংজ্ঞা, ব্যাকরণিক নিয়ম ও উদাহরণ ব্যবহার করবে।
+২. ${category === 'bangla_2nd' ? 'বাংলা ২য় পত্রে কোনো সৃজনশীল (CQ) থাকবে না; নির্বাচিত পরিচ্ছেদের প্রতিটি ব্যাকরণ নিয়ম, শ্রেণিবিভাগ, ব্যতিক্রম, উদাহরণ ও নির্মিতি নমুনা পাঠ্যবই অনুযায়ী পুঙ্খানুপুঙ্খভাবে সাজাবে।' : category === 'bangla_1st' ? 'বাংলা ১ম পত্রে লেখক/কবি পরিচিতি, পাঠ পরিচিতি, শব্দার্থ, চরণ বিশ্লেষণ, জ্ঞান-অনুধাবন ও সৃজনশীল/MCQ অনুশীলনী অন্তর্ভুক্ত করবে।' : 'English 1st/2nd Paper-এর সিলেবাস অনুযায়ী Grammar rules, structures, exceptions, vocabulary/comprehension এবং board-standard উদাহরণ ও অনুশীলন অন্তর্ভুক্ত করবে (কোনো CQ নয়)।'}
+৩. কোনো বিজ্ঞান বা জ্যামিতির কৃত্রিম চিত্র (SVG) দেবে না।
+৪. প্রশ্নের কাঠিন্য মান সহজ ২০%, মধ্যম ৩০% এবং কঠিন ৫০% বজায় রেখে সম্পূর্ণ ও পরিচ্ছন্নভাবে তৈরি করবে।`;
+  }
+
   return `
 বাধ্যতামূলক লেকচার শিট ও প্রশ্ন মানদণ্ড (সর্বোচ্চ অগ্রাধিকার):
 ১. নির্ভরযোগ্য মূল উৎস (NCTB মূল পাঠ্যবই, NTRCA ও শিক্ষা বোর্ড) থেকে যাচাইকৃত ১০০% নির্ভুল তথ্য, সংজ্ঞা, সূত্র ও ব্যাখ্যা ব্যবহার করবে। কোনো অনুমান, মনগড়া বা যাচাইবিহীন তথ্য দেওয়া সম্পূর্ণ নিষিদ্ধ।

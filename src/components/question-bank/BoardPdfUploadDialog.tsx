@@ -26,7 +26,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Badge } from '@/components/ui/badge';
 import { useToast } from '@/hooks/use-toast';
 import { CHAPTERS_DATA } from '@/lib/subject-chapters';
-import { addQuestionsToBank, normalizeText } from '@/lib/question-bank-storage';
+import { addQuestionsToBankAsync, normalizeText } from '@/lib/question-bank-storage';
 import { toBengaliNumber, cn } from '@/lib/utils';
 import type { Firestore } from 'firebase/firestore';
 
@@ -501,7 +501,7 @@ export function BoardPdfUploadDialog({
     setReviewList(prev => prev.filter(q => q.uid !== uid));
   };
 
-  const handleSaveToBank = () => {
+  const handleSaveToBank = async () => {
     const toSave = reviewList.filter(q => q.selected && q.content.trim());
     if (toSave.length === 0) {
       toast({ variant: 'destructive', title: 'সংরক্ষণের জন্য অন্তত একটি প্রশ্ন টিক দিন' });
@@ -523,9 +523,11 @@ export function BoardPdfUploadDialog({
         year: resolvedYear,
       }));
 
-      const res = addQuestionsToBank(payload, db);
+      const res = await addQuestionsToBankAsync(payload, db);
       toast({
-        title: `প্রশ্ন ব্যাংকে ${toBengaliNumber(res.addedCount)}টি বোর্ড প্রশ্ন সংরক্ষিত হয়েছে!`,
+        title: res.synced
+          ? `মূল সার্ভারে ${toBengaliNumber(res.addedCount)}টি বোর্ড প্রশ্ন সংরক্ষিত! ☁️`
+          : `লোকালে ${toBengaliNumber(res.addedCount)}টি বোর্ড প্রশ্ন সেভ হয়েছে`,
         description: selectedChapter !== 'auto'
           ? `${resolvedBoard}${resolvedYear ? ` - ${resolvedYear}` : ''} (${subject}) → "${selectedChapter}" অধ্যায়ে যুক্ত হয়েছে।`
           : `${resolvedBoard}${resolvedYear ? ` - ${resolvedYear}` : ''} (${subject}) স্বয়ংক্রিয়ভাবে নিজ নিজ অধ্যায়ে যুক্ত হয়েছে।`,

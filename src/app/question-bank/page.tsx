@@ -42,13 +42,16 @@ import {
   BankQuestion, 
   getBankQuestions, 
   addQuestionsToBank, 
+  addQuestionsToBankAsync,
   deleteQuestionFromBank, 
-  fetchBankQuestionsFromFirestore,
+  syncBankWithServerDetailed,
+  subscribeToBankQuestions,
   normalizeText 
 } from '@/lib/question-bank-storage';
+import { getSubjectCategory } from '@/lib/subject-utils';
 import { CHAPTERS_DATA } from '@/lib/subject-chapters';
 import { toBengaliNumber, cn } from '@/lib/utils';
-import { useFirestore, useDoc } from '@/firebase';
+import { useFirestore, useDoc, useUser } from '@/firebase';
 import { doc } from 'firebase/firestore';
 import 'katex/dist/katex.min.css';
 import { formatMathToHtml, isMarkdownTableLine, renderMarkdownTableBlock } from '@/lib/math-formatter';
@@ -486,6 +489,7 @@ export default function QuestionBankPage() {
   const router = useRouter();
   const { toast } = useToast();
   const db = useFirestore();
+  const { user, loading: userLoading } = useUser();
   const { hasPermission } = useAuth();
   const canManageQuestionBank = hasPermission('manage:questions');
   const canViewQuestionBank = canManageQuestionBank || hasPermission('view:question-bank');
@@ -567,28 +571,40 @@ export default function QuestionBankPage() {
   const [newChapter, setNewChapter] = useState('১ম অধ্যায়: বাস্তব সংখ্যা');
   const [newContent, setNewContent] = useState('');
   const [isSyncingCloud, setIsSyncingCloud] = useState(false);
+  const [cloudSyncLive, setCloudSyncLive] = useState<boolean | null>(null);
   const [boardPdfModalOpen, setBoardPdfModalOpen] = useState(false);
   const [includeBoardTagInPrint, setIncludeBoardTagInPrint] = useState(false);
+  const [lectureSheetModalOpen, setLectureSheetModalOpen] = useState(false);
+  const [lectureSheetIncludeRules, setLectureSheetIncludeRules] = useState(false);
+  const [lectureSheetTopic, setLectureSheetTopic] = useState('');
 
-  // Load questions from storage & sync with central cloud Firestore
+  // Load questions from storage & truthfully sync with Central Cloud Firestore
   const reloadQuestions = useCallback(async (isManual = false) => {
-    // 1. Instant load from local cache
     const list = getBankQuestions();
     setQuestions(list);
 
-    // 2. Fetch and bi-directionally sync with Central Server (Firestore)
     if (db) {
       setIsSyncingCloud(true);
       try {
-        const unified = await fetchBankQuestionsFromFirestore(db);
-        setQuestions(unified);
+        const res = await syncBankWithServerDetailed(db);
+        setQuestions(res.questions);
+        setCloudSyncLive(res.cloudSynced);
         if (isManual) {
-          toast({
-            title: 'সার্ভার সিঙ্ক সফল! ☁️',
-            description: `মোট ${toBengaliNumber(unified.length)}টি প্রশ্ন কেন্দ্রীয় ক্লাউড সার্ভারের সাথে সফলভাবে সিঙ্ক হয়েছে।`
-          });
+          if (res.cloudSynced) {
+            toast({
+              title: 'মেইন সার্ভার সিঙ্ক সফল! ☁️',
+              description: `মোট ${toBengaliNumber(res.questions.length)}টি প্রশ্ন কেন্দ্রীয় ক্লাউড সার্ভারে সিঙ্ক হয়েছে${res.uploadedCount > 0 ? ` (${toBengaliNumber(res.uploadedCount)}টি নতুন প্রশ্ন আপলোড করা হয়েছে)` : ''} — মোবাইল ও কম্পিউটার সব জায়গায় একই থাকবে।`
+            });
+          } else {
+            toast({
+              variant: 'destructive',
+              title: 'ক্লাউড সার্ভার সিঙ্ক হয়নি ⚠️',
+              description: res.error || 'মূল সার্ভারে সংযোগ পাওয়া যায়নি; শুধু লোকাল ক্যাশ দেখানো হচ্ছে।'
+            });
+          }
         }
       } catch (err: any) {
+        setCloudSyncLive(false);
         console.warn('Central server sync error:', err);
         if (isManual) {
           toast({
@@ -604,8 +620,19 @@ export default function QuestionBankPage() {
   }, [db, toast]);
 
   useEffect(() => {
+    if (userLoading) return;
     reloadQuestions();
-  }, [reloadQuestions]);
+  }, [reloadQuestions, userLoading, user?.uid]);
+
+  // Real-time cloud listener so saves/deletes on PC or Mobile update everywhere automatically
+  useEffect(() => {
+    if (!db || userLoading || !user?.uid) return;
+    const unsubscribe = subscribeToBankQuestions(db, (syncedList, isSynced) => {
+      setQuestions(syncedList);
+      setCloudSyncLive(isSynced);
+    });
+    return () => unsubscribe();
+  }, [db, userLoading, user?.uid]);
 
   useEffect(() => {
     if (appName) {
@@ -1041,29 +1068,112 @@ export default function QuestionBankPage() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  // Add Question handler
-  const handleAddNewQuestion = () => {
+  // Add Question handler (immediately awaits cloud save so Mobile & PC sync instantaneously)
+  const handleAddNewQuestion = async () => {
     if (!newContent.trim()) {
       toast({ variant: 'destructive', title: 'প্রশ্নের বিবরণ লিখুন' });
       return;
     }
 
-    const res = addQuestionsToBank([{
-      classId: newClass,
-      subject: newSubject,
-      chapter: newChapter,
-      type: newType,
-      content: newContent.trim(),
-      source: 'manual'
-    }], db);
+    setIsSyncingCloud(true);
+    try {
+      const res = await addQuestionsToBankAsync([{
+        classId: newClass,
+        subject: newSubject,
+        chapter: newChapter,
+        type: newType,
+        content: newContent.trim(),
+        source: 'manual'
+      }], db);
 
-    reloadQuestions();
-    setNewContent('');
-    setAddModalOpen(false);
-    toast({ 
-      title: 'সফলভাবে যুক্ত হয়েছে! 🎉', 
-      description: `প্রশ্নটি ক্রমিক নং ${toBengaliNumber(res.savedItems[0]?.serialNo || 1)} হিসেবে সেভ হয়েছে।` 
+      setQuestions(getBankQuestions());
+      setNewContent('');
+      setAddModalOpen(false);
+      toast({ 
+        title: res.synced ? 'মূল সার্ভারেও সংরক্ষিত! ☁️🎉' : 'লোকাল ক্যাশে সেভ হয়েছে', 
+        description: res.synced
+          ? `প্রশ্নটি ক্রমিক নং ${toBengaliNumber(res.savedItems[0]?.serialNo || 1)} হিসেবে মেইন সার্ভারে সেভ হয়েছে—মোবাইল ও কম্পিউটার সব জায়গায় দেখা যাবে।`
+          : `মেইন সার্ভারে তাৎক্ষণিক সংযোগ মেলেনি (${res.error || 'অফলাইন'}); নেটওয়ার্ক পেলে স্বয়ংক্রিয়ভাবে সিঙ্ক হবে।`
+      });
+    } finally {
+      setIsSyncingCloud(false);
+    }
+  };
+
+  // Format selected questions (+ optional board tags) and launch Lecture Sheet Editor
+  const handleOpenLectureSheetDialog = () => {
+    const isBangla2nd = getSubjectCategory(selectedSubject) === 'bangla_2nd';
+    const fallbackChapter = selectedChapter !== 'all'
+      ? selectedChapter
+      : (selectedQuestions[0]?.chapter || availableChapters[0] || '');
+
+    if (selectedIds.size === 0 && !fallbackChapter) {
+      toast({
+        variant: 'destructive',
+        title: 'প্রশ্ন বা অধ্যায় নির্বাচন করুন',
+        description: 'লেকচার শিট তৈরি করতে অন্তত একটি প্রশ্ন বা অধ্যায় নির্বাচন করুন।'
+      });
+      return;
+    }
+
+    setLectureSheetTopic(fallbackChapter);
+    setLectureSheetIncludeRules(isBangla2nd || selectedIds.size === 0);
+    setLectureSheetModalOpen(true);
+  };
+
+  const handleConfirmCreateLectureSheet = () => {
+    const resolvedTopic = lectureSheetTopic.trim() || (selectedChapter !== 'all' ? selectedChapter : (selectedQuestions[0]?.chapter || ''));
+    const formatQuestionEntry = (q: BankQuestion, index: number) => {
+      const boardLabel = formatBoardTag(q);
+      const boardBadgeHtml = boardLabel
+        ? ` <span style="display:inline-block; background:#fef3c7; color:#92400e; border:1px solid #f59e0b; border-radius:4px; padding:1px 6px; font-size:0.82em; font-weight:700; margin-left:6px;">[${boardLabel}]</span>`
+        : '';
+      const rawHtml = formatContentWithBoardMarks(q.content, { subject: selectedSubject });
+      const imgHtml = q.imageUrl
+        ? `<div style="margin:6px 0; text-align:center;"><img src="${q.imageUrl}" alt="চিত্র" style="max-width:90%; max-height:160px; object-fit:contain;" /></div>`
+        : '';
+      return `<div style="margin-bottom:10px;"><p style="margin:0 0 4px 0;"><strong>${toBengaliNumber(index + 1)}।</strong>${boardBadgeHtml}</p>${rawHtml}${imgHtml}</div>`;
+    };
+
+    const sections: string[] = [];
+    if (selectedQuestions.length > 0) {
+      sections.push(`<h3><strong>${selectedSubject}${resolvedTopic ? ` — ${resolvedTopic}` : ''} (প্রশ্নব্যাংক থেকে নির্বাচিত প্রশ্নসমূহ)</strong></h3>`);
+      if (selectedCreatives.length > 0) {
+        const isBangla2nd = getSubjectCategory(selectedSubject) === 'bangla_2nd';
+        sections.push(`<h4><strong>${isBangla2nd ? 'নির্মিতি ও রচনামূলক প্রশ্ন' : 'সৃজনশীল প্রশ্ন'}</strong></h4>`);
+        selectedCreatives.forEach((q, idx) => sections.push(formatQuestionEntry(q, idx)));
+      }
+      if (selectedMcqs.length > 0) {
+        sections.push(`<h4><strong>বহুনির্বাচনী প্রশ্ন (MCQ)</strong></h4>`);
+        selectedMcqs.forEach((q, idx) => sections.push(formatQuestionEntry(q, idx)));
+      }
+      if (selectedShorts.length > 0) {
+        sections.push(`<h4><strong>সংক্ষিপ্ত প্রশ্ন</strong></h4>`);
+        selectedShorts.forEach((q, idx) => sections.push(formatQuestionEntry(q, idx)));
+      }
+    }
+
+    const draftPayload = {
+      classId: selectedClass,
+      subject: selectedSubject,
+      topic: resolvedTopic,
+      institution: institutionName || appName,
+      content: sections.join('\n'),
+      autoGenerateRules: lectureSheetIncludeRules,
+    };
+
+    if (typeof window !== 'undefined') {
+      sessionStorage.setItem('question_bank_lecture_sheet_draft', JSON.stringify(draftPayload));
+    }
+
+    setLectureSheetModalOpen(false);
+    const params = new URLSearchParams({
+      fromBank: 'true',
+      classId: selectedClass,
+      subject: selectedSubject,
+      ...(resolvedTopic ? { topic: resolvedTopic } : {}),
     });
+    router.push(`/create-lecture-sheet?${params.toString()}`);
   };
 
   // ──────────────────────────────────────────────────────────
@@ -1559,6 +1669,13 @@ export default function QuestionBankPage() {
             </>
             )}
             <Button
+              onClick={handleOpenLectureSheetDialog}
+              disabled={selectedIds.size === 0 && selectedChapter === 'all'}
+              className="bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs h-8 px-3 gap-1.5 shadow-sm"
+            >
+              <BookOpen className="w-3.5 h-3.5" /> লেকচার শিট তৈরি করুন {selectedIds.size > 0 ? `(${toBengaliNumber(selectedIds.size)})` : ''}
+            </Button>
+            <Button
               onClick={handleOpenSetupModal}
               disabled={selectedIds.size === 0}
               className="bg-indigo-600 hover:bg-indigo-700 text-white font-black text-xs h-8 px-4 gap-1.5 shadow-sm"
@@ -1771,6 +1888,14 @@ export default function QuestionBankPage() {
               className="text-xs font-bold h-8 text-indigo-200 hover:text-white hover:bg-indigo-800"
             >
               নির্বাচন মুছুন
+            </Button>
+            <Button
+              size="sm"
+              onClick={handleOpenLectureSheetDialog}
+              disabled={selectedIds.size === 0 && selectedChapter === 'all'}
+              className="bg-teal-600 hover:bg-teal-700 text-white font-black text-xs h-8 px-3 gap-1.5 shadow"
+            >
+              <BookOpen className="w-3.5 h-3.5" /> লেকচার শিট তৈরি করুন
             </Button>
             <Button
               size="sm"
@@ -2367,6 +2492,57 @@ export default function QuestionBankPage() {
             <Button variant="outline" size="sm" onClick={() => setSetupModalOpen(false)}>বাতিল</Button>
             <Button size="sm" onClick={handleConfirmAndProceedToPrint} className="bg-indigo-600 hover:bg-indigo-700 text-white font-black px-5 gap-1.5 shadow-sm">
               <Printer className="w-4 h-4" /> প্রশ্নপত্র প্রস্তুত ও প্রিন্ট ভিউ দেখুন ↗
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Lecture Sheet Export Modal */}
+      <Dialog open={lectureSheetModalOpen} onOpenChange={setLectureSheetModalOpen}>
+        <DialogContent className="max-w-md font-kalpurush bg-white">
+          <DialogHeader>
+            <DialogTitle className="text-base font-black flex items-center gap-2 text-emerald-900">
+              <BookOpen className="w-5 h-5 text-emerald-600" /> প্রশ্ন ব্যাংক থেকে লেকচার শিট তৈরি
+            </DialogTitle>
+          </DialogHeader>
+          <div className="space-y-3 py-2 text-xs">
+            <div className="p-2.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-950 font-bold space-y-1">
+              <div>বিষয়: {selectedSubject} (শ্রেণি: {toBengaliNumber(selectedClass)})</div>
+              <div>নির্বাচিত প্রশ্ন: {toBengaliNumber(selectedIds.size)}টি (বোর্ডের প্রশ্ন থাকলে শিটে বোর্ডের নাম যুক্ত থাকবে)</div>
+            </div>
+
+            <div className="space-y-1">
+              <label className="font-bold text-slate-700">অধ্যায় / শিরোনাম (সিলেক্ট করা থাকবে)</label>
+              <Select value={lectureSheetTopic} onValueChange={setLectureSheetTopic}>
+                <SelectTrigger className="h-9 font-bold text-xs">
+                  <SelectValue placeholder="অধ্যায় নির্বাচন করুন" />
+                </SelectTrigger>
+                <SelectContent>
+                  {availableChapters.map(ch => (
+                    <SelectItem key={ch} value={ch} className="text-xs font-bold">{ch}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            <label className="flex items-start gap-2.5 p-3 bg-indigo-50 border border-indigo-200 rounded-lg cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={lectureSheetIncludeRules}
+                onChange={e => setLectureSheetIncludeRules(e.target.checked)}
+                className="w-4 h-4 mt-0.5 accent-indigo-600 rounded cursor-pointer"
+              />
+              <span className="text-[11px] font-bold text-indigo-950 leading-relaxed">
+                {getSubjectCategory(selectedSubject) === 'bangla_2nd'
+                  ? 'বাংলা ২য় পাঠ্যবই ও প্রমিত ব্যাকরণের বিস্তারিত নিয়ম, ছক ও উদাহরণসহ পূর্ণাঙ্গ লেকচার শিট তৈরি করে নির্বাচিত প্রশ্ন যুক্ত করুন'
+                  : 'এই অধ্যায়ের পাঠ্যবইভিত্তিক মূল নিয়ম, সূত্র ও আলোচনা AI দিয়ে তৈরি করে নির্বাচিত প্রশ্নগুলোর সাথে যুক্ত করুন'}
+              </span>
+            </label>
+          </div>
+          <DialogFooter className="gap-2 border-t pt-3">
+            <Button variant="outline" size="sm" onClick={() => setLectureSheetModalOpen(false)}>বাতিল</Button>
+            <Button size="sm" onClick={handleConfirmCreateLectureSheet} className="bg-emerald-600 hover:bg-emerald-700 text-white font-black px-5 gap-1.5 shadow-sm">
+              <BookOpen className="w-4 h-4" /> লেকচার শিট এডিটরে খুলুন ↗
             </Button>
           </DialogFooter>
         </DialogContent>

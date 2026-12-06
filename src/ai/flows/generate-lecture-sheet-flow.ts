@@ -130,45 +130,84 @@ export async function generateLectureSheet(
   const school = input.institutionName || 'টপ গ্রেড টিউটোরিয়ালস';
   const topicText = input.topic ? `নির্দিষ্ট টপিক/ফোকাস: "${input.topic}"` : '';
   const selectedType = input.sheetType || 'lecture_sheet';
-  const typeDescription = TYPE_NAMES[selectedType] || TYPE_NAMES['lecture_sheet'];
+  const category = getSubjectCategory(input.subject || '');
+
+  const getSubjectTypeDesc = () => {
+    if (category === 'bangla_2nd') {
+      if (selectedType === 'creative') return 'নির্মিতি ও রচনামূলক শিট (সারাংশ, সারমর্ম, ভাবসম্প্রসারণ, পত্র, প্রতিবেদন, অনুচ্ছেদ বা প্রবন্ধ — কোনো সৃজনশীল CQ নয়)';
+      if (selectedType === 'mcq') return 'বাংলা ২য় পত্র ব্যাকরণ বহুনির্বাচনি (MCQ) অনুশীলন শিট';
+      if (selectedType === 'model_test') return 'বাংলা ২য় পত্র পূর্ণাঙ্গ বোর্ড মডেল টেস্ট (ব্যাকরণ MCQ + নির্মিতি)';
+      if (selectedType === 'answer_key') return 'বাংলা ২য় পত্র ব্যাকরণ ও নির্মিতি সমাধান/উত্তরমালা';
+      return 'বাংলা ২য় পত্র পূর্ণাঙ্গ পাঠ্যবই লেকচার শিট (পরিচ্ছেদ অনুযায়ী বিস্তারিত ব্যাকরণিক নিয়ম, শ্রেণিবিভাগ, ব্যতিক্রম, উদাহরণ ও নির্মিতি নির্দেশনা)';
+    }
+    if (category === 'english_1st') {
+      if (selectedType === 'creative') return 'English 1st Paper Reading Comprehension & Writing Practice Sheet (No CQ)';
+      if (selectedType === 'mcq') return 'English 1st Paper Reading & Vocabulary MCQ Sheet';
+      if (selectedType === 'model_test') return 'English 1st Paper Board Model Test (Part A: Reading + Part B: Writing)';
+      return 'English 1st Paper Comprehensive Unit Lecture Sheet (Vocabulary, Summary, Grammar Notes, Q&A & Guided Writing)';
+    }
+    if (category === 'english_2nd') {
+      if (selectedType === 'creative') return 'English 2nd Paper Composition Sheet (CV, Application, Email, Paragraph, Composition — No CQ)';
+      if (selectedType === 'mcq') return 'English 2nd Paper Grammar Practice & MCQ Sheet';
+      if (selectedType === 'model_test') return 'English 2nd Paper Full Board Model Test (Grammar 1-11 + Composition)';
+      return 'English 2nd Paper Comprehensive Grammar & Composition Lecture Sheet (Rules, Structures, Exceptions & Solved Board Examples)';
+    }
+    return TYPE_NAMES[selectedType] || TYPE_NAMES['lecture_sheet'];
+  };
+
+  const typeDescription = getSubjectTypeDesc();
+
+  let subjectSpecificRules = `১. পাঠ্যবইয়ের সম্পূর্ণ ও সকল টপিক কাভারেজ (১.১ থেকে ১.২০ বা তদূর্ধ্ব - অত্যন্ত বাধ্যতামূলক):
+   - পাঠ্যবইয়ের সংশ্লিষ্ট অধ্যায়ে যতগুলো অনুচ্ছেদ বা টপিক রয়েছে (যেমন ১.১, ১.২, ১.৩, ১.৪ ... ১.১৫, ১.২০ বা তার বেশি যতগুলো টপিক পাঠ্যবইয়ে রয়েছে), তার সবকটি টপিক ক্রমানুসারে শুরু থেকে শেষ পর্যন্ত একে একে প্রতিটি অন্তর্ভুক্ত করতে হবে।
+   - কোনো অবস্থাতেই কেবল ৩ থেকে ৫টি টপিক দিয়ে সংক্ষিপ্ত করবে না! যদি অধ্যায়ে ১০টি, ১৫টি বা ২০টি টপিক থাকে, তবে প্রতিটিই বিস্তারিত তালিকাভুক্ত করতে হবে।
+   - প্রতিটি টপিকের অধীনে:
+     * টপিকের সঠিক ক্রমিক নম্বর ও নাম
+     * মূল বিষয়বস্তু, তত্ত্ব ও পুঙ্খানুপুঙ্খ সংজ্ঞা
+     * প্রতিটি টপিকের জন্য বাস্তবধর্মী বা গাণিতিক উদাহরণ ও ধাপে ধাপে সমাধান
+২. প্রশ্ন তৈরির ক্ষেত্রে নম্বরিং ও বিন্যাস নিয়ম:
+   - সৃজনশীল প্রশ্ন: "সৃজনশীল প্রশ্ন ১" বা "উদ্দীপক:" এভাবে বাড়তি কোনো শিরোনাম লিখবে না! সরাসরি ধারাবাহিক নম্বর দিয়ে শুরু করবে (১। ... নিচে আলাদা লাইনে ক., খ., গ., ঘ.)।
+   - সংক্ষিপ্ত প্রশ্ন: সরাসরি "১। ", "২। ", "৩। " ধারাবাহিক নম্বরে প্রশ্ন দিবে।
+   - বহুনির্বাচনী প্রশ্ন (MCQ): সরাসরি "১। ", "২। " ধারাবাহিক নম্বরে প্রশ্ন ও ৪টি অপশন (ক), (খ), (গ), (ঘ) পাশাপাশি এক লাইনে সাজাবে।`;
+
+  if (category === 'bangla_2nd') {
+    subjectSpecificRules = `১. বাংলা ২য় পত্র (NCTB মূল ব্যাকরণ ও নির্মিতি বই অনুযায়ী) পূর্ণাঙ্গ ও বিস্তারিত কাভারেজ:
+   - নির্বাচিত পরিচ্ছেদ/অধ্যায়ের ("${input.chapter}") মূল পাঠ্যবইয়ে থাকা প্রতিটি সংজ্ঞা, শ্রেণিবিভাগ, ব্যাকরণিক সূত্র/নিয়ম, ব্যতিক্রম, উদাহরণ ও প্রয়োগবিধি ধাপে ধাপে বিস্তারিত আলোচনা করবে।
+   - যদি ব্যাকরণ অংশ হয় (যেমন: ধ্বনি, সন্ধি, সমাস, উপসর্গ, প্রত্যয়, কারক, বাচ্য, উক্তি, বাক্য, যতিচিহ্ন, বাগধারা, প্রতিশব্দ ইত্যাদি): প্রতিটি প্রকারভেদ, গঠনপ্রক্রিয়া, মনে রাখার কৌশল (Shortcut/Tips), পাঠ্যবইয়ের মূল উদাহরণ এবং বোর্ড পরীক্ষায় আসা নমুনা প্রশ্ন অনুশীলনীর জন্য অন্তর্ভুক্ত করবে।
+   - যদি নির্মিতি অংশ হয় (যেমন: সারাংশ, সারমর্ম, ভাবসম্প্রসারণ, অনুচ্ছেদ, পত্র/আবেদনপত্র, সংবাদ প্রতিবেদন বা প্রবন্ধ): লেখার নিয়মাবলী, নম্বর বণ্টন, কাঠামো এবং ২-৩টি বোর্ড স্ট্যান্ডার্ড পূর্ণাঙ্গ নমুনা অন্তর্ভুক্ত করবে।
+২. **সতর্কতা**: বাংলা ২য় পত্রে কোনো সৃজনশীল প্রশ্ন (উদ্দীপক + ক, খ, গ, ঘ) তৈরি করবে না!
+৩. অনুশীলনী হিসেবে প্রাসঙ্গিক ব্যাকরণ MCQ (৪টি অপশন পাশাপাশি এক লাইনে) ও সংক্ষিপ্ত অনুশীলনী অন্তর্ভুক্ত করবে।`;
+  } else if (category === 'bangla_1st') {
+    subjectSpecificRules = `১. বাংলা ১ম পত্র (সাহিত্য) পূর্ণাঙ্গ কাভারেজ:
+   - নির্বাচিত গদ্য/পদ্য/উপন্যাস/নাটকের ("${input.chapter}") জন্য লেখক/কবি পরিচিতি, পাঠ পরিচিতি, মূলভাব/নামকরণের সার্থকতা, গুরুত্বপূর্ণ শব্দার্থ ও টীকা এবং তাৎপর্যপূর্ণ চরণ/উক্তি বিশ্লেষণ অন্তর্ভুক্ত করবে।
+   - বোর্ড মানের জ্ঞানমূলক ও অনুধাবনমূলক প্রশ্নোত্তর, এবং অনুশীলনের জন্য সাহিত্যিক দৃশ্যকল্পমূলক সৃজনশীল (১। উদ্দীপক + ক [১], খ [২], গ [৩], ঘ [৪]) ও MCQ (পাশাপাশি অপশনসহ) দেবে।
+   - কোনো বিজ্ঞান বা জ্যামিতির কৃত্রিম চিত্র (SVG) দেবে না।`;
+  } else if (category === 'english_1st') {
+    subjectSpecificRules = `1. STRICT ENGLISH 1ST PAPER (NCTB) SYLLABUS COVERAGE:
+   - Write the lecture sheet content in clear, textbook-accurate English (with concise Bengali word meanings for Vocabulary if helpful).
+   - Include: Unit Overview & Summary, Key Vocabulary Table (Word, Meaning, Synonym, Antonym), Important Textual Passages/Themes, Comprehension Q&A, Information Transfer / Flow Chart practice, and Guided Writing tips/models (Paragraph/Story/Dialogue/Email).
+   - NO Creative Question (ক, খ, গ, ঘ) format and NO science diagrams.`;
+  } else if (category === 'english_2nd') {
+    subjectSpecificRules = `1. STRICT ENGLISH 2ND PAPER (NCTB GRAMMAR & COMPOSITION) COVERAGE:
+   - Cover every rule, sentence structure, tense/voice/narration/transformation formula, exception, and board exam trick for "${input.chapter}".
+   - Provide rich, clear examples in English for each rule (plus brief Bengali rule clarification only where helpful for Class 6-10 students, or clear English explanations), followed by board-standard Practice Exercises (Gap filling, Right form of verbs, Changing sentences, Narration, Tag questions, Connectors, Punctuation, or Composition formats).
+   - NO Creative Question (ক, খ, গ, ঘ) format and NO science diagrams.`;
+  }
 
   const prompt = `তুমি বাংলাদেশের জাতীয় শিক্ষাক্রম ও পাঠ্যপুস্তক বোর্ড (NCTB)-এর একজন অত্যন্ত অভিজ্ঞ মাস্টার ট্রেইনার ও সেরা শিক্ষক।
 প্রতিষ্ঠান: "${school}"
 শ্রেণি: ${input.className} শ্রেণি
 বিষয়: ${input.subject}
-অধ্যায়: ${input.chapter}
+অধ্যায়/পরিচ্ছেদ: ${input.chapter}
 শিটের ধরণ: ${typeDescription}
 ${topicText}
 
 উপরের শ্রেণি, বিষয় ও অধ্যায়ের ওপর ভিত্তি করে শিক্ষার্থীদের জন্য একটি অত্যন্ত সমৃদ্ধ, ১০০% বোর্ড ও মূল পাঠ্যবই স্ট্যান্ডার্ড "${typeDescription}" তৈরি করো।
 
 কঠোর ও অলঙ্ঘনীয় নিয়মাবলী:
-১. পাঠ্যবইয়ের সম্পূর্ণ ও সকল টপিক কাভারেজ (১.১ থেকে ১.২০ বা তদূর্ধ্ব - অত্যন্ত বাধ্যতামূলক):
-   - পাঠ্যবইয়ের সংশ্লিষ্ট অধ্যায়ে যতগুলো অনুচ্ছেদ বা টপিক রয়েছে (যেমন ১.১, ১.২, ১.৩, ১.৪ ... ১.১৫, ১.২০ বা তার বেশি যতগুলো টপিক পাঠ্যবইয়ে রয়েছে), তার সবকটি টপিক ক্রমানুসারে শুরু থেকে শেষ পর্যন্ত একে একে প্রতিটি অন্তর্ভুক্ত করতে হবে।
-   - কোনো অবস্থাতেই কেবল ৩ থেকে ৫টি টপিক দিয়ে সংক্ষিপ্ত করবে না! যদি অধ্যায়ে ১০টি, ১৫টি বা ২০টি টপিক থাকে (যেমন ১.১ থেকে ১.২০), তবে ২০টি টপিকের প্রতিটিই বিস্তারিত তালিকাভুক্ত করতে হবে। কোনো একটি টপিকও বাদ দেওয়া সম্পূর্ণ নিষিদ্ধ।
-   - প্রতিটি টপিকের অধীনে:
-     * টপিকের সঠিক ক্রমিক নম্বর ও নাম (যেমন: "১.১ ...", "১.২ ...", ... "১.২০ ...")
-     * মূল বিষয়বস্তু, তত্ত্ব ও পুঙ্খানুপুঙ্খ সংজ্ঞা
-     * প্রতিটি টপিকের জন্য বাস্তবধর্মী বা গাণিতিক উদাহরণ ও ধাপে ধাপে সমাধান
-২. প্রশ্ন তৈরির ক্ষেত্রে নম্বরিং ও বিন্যাস নিয়ম:
-   - সৃজনশীল প্রশ্ন: "সৃজনশীল প্রশ্ন ১" বা "উদ্দীপক:" এভাবে বাড়তি কোনো শিরোনাম লিখবে না! সরাসরি ধারাবাহিক নম্বর দিয়ে শুরু করবে:
-     ১। [এখানে বাস্তবধর্মী উদ্দীপকের মূল পাঠ্য/তথ্য সরাসরি শুরু হবে]
-     ক. [জ্ঞানমূলক প্রশ্ন - ১ নম্বর]
-     খ. [অনুধাবনমূলক প্রশ্ন - ২ নম্বর]
-     গ. [প্রয়োগমূলক প্রশ্ন - ৩ নম্বর]
-     ঘ. [উচ্চতর দক্ষতামূলক প্রশ্ন - ৪ নম্বর]
-     ২। [পরবর্তী উদ্দীপক সরাসরি শুরু হবে]
-     ক. ...
-     খ. ...
-     গ. ...
-     ঘ. ...
-     সতর্কবাণী: সৃজনশীলের ক., খ., গ., ঘ. চারটি উপ-প্রশ্ন অবশ্যই আলাদা আলাদা নতুন লাইনে থাকবে! কোনোভাবেই ক. খ. গ. ঘ. এক লাইনে পাশাপাশি দেওয়া যাবে না!
-   - সংক্ষিপ্ত প্রশ্ন: সরাসরি "১। ", "২। ", "৩। " ধারাবাহিক নম্বরে প্রশ্ন ও নির্ভুল উত্তর দিবে।
-   - বহুনির্বাচনী প্রশ্ন (MCQ): সরাসরি "১। ", "২। " ধারাবাহিক নম্বরে প্রশ্ন দিবে। প্রতিটি প্রশ্নের ৪টি অপশন ক), খ), গ), ঘ) অবশ্যই এক লাইনে রো (Row / অনুভূমিক / পাশাপাশি) আকারে সাজানো থাকবে, কোনো অবস্থাতেই কলাম আকারে খাড়াখাড়ি সাজানো যাবে না!
-৩. ভাষা হবে প্রাঞ্জল, নির্ভুল প্রমিত বাংলা। বৈজ্ঞানিক ও গাণিতিক সূত্রের ক্ষেত্রে সঠিক রূপ ব্যবহার করবে।
-৪. কোনো অপ্রয়োজনীয় মার্কডাউন চিহ্ন (*, **, #, ## ইত্যাদি) ব্যবহার করবে না। সম্পূর্ণ লেখা পরিষ্কার টেক্সট আকারে হবে (চিত্রের জন্য কেবল ইনলাইন \`<svg>\` ব্যবহার করতে পারবে)।
+${subjectSpecificRules}
+৩. ভাষা হবে প্রাঞ্জল, নির্ভুল ও স্ট্যান্ডার্ড। কোনো অপ্রয়োজনীয় মার্কডাউন চিহ্ন (*, **, #, ## ইত্যাদি) ব্যবহার করবে না।
 
-${getSheetStandardsPrompt()}
+${getSheetStandardsPrompt(input.subject)}
 
 Output must be in JSON format only (no markdown backticks):
 {
@@ -301,23 +340,48 @@ function buildCategoryPrompt(
   const subj = input.subject || 'সাধারণ বিষয়';
   const category = getSubjectCategory(subj);
   const isEng = category === 'english_1st' || category === 'english_2nd';
-  const diagramCount = Math.max(1, Math.round(batchCount * 0.4));
+  const isLanguage = isEng || category === 'bangla_1st' || category === 'bangla_2nd';
+  const diagramCount = isLanguage ? 0 : Math.max(1, Math.round(batchCount * 0.4));
 
   const formatGuideMap: Record<QuestionSubCategory, string> = {
     creative:
       category === 'math'
         ? `শুধুমাত্র গণিত সৃজনশীল প্রশ্ন (CQ) তৈরি করবে। প্রতিটি প্রশ্নে বাস্তবসম্মত উদ্দীপক ও ঠিক ৩টি উপ-প্রশ্ন ক., খ., গ. থাকবে (ক [২], খ [৪], গ [৪], কোনো ঘ থাকবে না)। উদাহরণ content:\n"উদ্দীপকের তথ্য বা সমীকরণ...\\nক. ... [২]\\nখ. ... [৪]\\nগ. ... [৪]"`
-        : isEng
-          ? `Generate ONLY English Reading Test / Passage items (with passage + comprehension questions). Do NOT include any answers.`
-          : `শুধুমাত্র সৃজনশীল প্রশ্ন (CQ) তৈরি করবে। প্রতিটি প্রশ্নের "content"-এ সরাসরি উদ্দীপক ("সৃজনশীল প্রশ্ন ১" বা "উদ্দীপক:" শিরোনাম ছাড়া) এবং নিচে আলাদা ৪টি লাইনে ক., খ., গ., ঘ. উপ-প্রশ্ন থাকবে। উদাহরণ content:\n"উদ্দীপকের দৃশ্যকল্প বা তথ্য...\\nক. জ্ঞানমূলক প্রশ্ন? [১]\\nখ. অনুধাবনমূলক প্রশ্ন? [২]\\nগ. প্রয়োগমূলক প্রশ্ন? [৩]\\nঘ. উচ্চতর দক্ষতামূলক প্রশ্ন? [৪]"`,
-    short: isEng
-      ? `Generate ONLY Short Questions / Grammar items (no answers, no CQ, no MCQ).`
-      : `শুধুমাত্র সংক্ষিপ্ত প্রশ্ন তৈরি করবে (মান ২)। কোনো সৃজনশীল (ক,খ,গ,ঘ) বা বহুনির্বাচনি অপশন দিবে না এবং কোনো উত্তর লিখবে না।`,
-    mcq: isEng
-      ? `Generate ONLY Multiple Choice Questions (MCQ) with 4 options (a), (b), (c), (d) on one horizontal line. No answers.`
-      : `শুধুমাত্র বহুনির্বাচনি প্রশ্ন (MCQ) তৈরি করবে। প্রতিটি প্রশ্নের "content"-এ প্রশ্ন (প্রয়োজনে বহুপদী i, ii, iii) এবং পরের লাইনে ৪টি অপশন (ক) ... (খ) ... (গ) ... (ঘ) ... পাশাপাশি রাখবে। কোনো উত্তর লিখবে না।`,
-    knowledge: `শুধুমাত্র জ্ঞান ও অনুধাবনমূলক ১-২ বাক্যের প্রশ্ন তৈরি করবে (কোনো উত্তর নয়)।`,
-    fillInBlanks: `শুধুমাত্র শূন্যস্থান পূরণ (______) প্রশ্ন তৈরি করবে (কোনো উত্তর নয়)।`,
+        : category === 'bangla_2nd'
+          ? `বাংলা ২য় পত্রের নির্মিতি ও রচনামূলক প্রশ্ন তৈরি করবে (যেমন: সারাংশ/সারমর্ম, ভাব-সম্প্রসারণ, অনুচ্ছেদ রচনা, ব্যক্তিগত পত্র / আবেদনপত্র, সংবাদ প্রতিবেদন বা প্রবন্ধ রচনার প্রশ্ন ও পূর্ণমান)। কোনো অবস্থাতেই সৃজনশীল (উদ্দীপক + ক, খ, গ, ঘ) তৈরি করবে না এবং উত্তর লিখবে না!`
+          : category === 'bangla_1st'
+            ? `বাংলা ১ম পত্রের (সাহিত্য) সৃজনশীল প্রশ্ন (CQ) তৈরি করবে। নির্বাচিত গদ্য/পদ্য/উপন্যাস/নাটকের মূলভাব ও চরিত্র অনুযায়ী সাহিত্যিক দৃশ্যকল্পমূলক উদ্দীপক এবং নিচে ক. [১] (পাঠ্য তথ্য/শব্দার্থ), খ. [২] (চরণ/উক্তি ব্যাখ্যা), গ. [৩] (সাদৃশ্য/বৈসাদৃশ্য প্রয়োগ), ঘ. [৪] (তুলনামূলক বিশ্লেষণ) থাকবে।`
+            : category === 'english_1st'
+              ? `Generate ONLY NCTB English 1st Paper Seen/Unseen Reading Passage Test items (a 150-220 word passage from the unit followed by MCQ / Comprehension Questions / Gap Filling — 100% in English, NO Bengali, NO answers, NO ক/খ/গ/ঘ).`
+              : category === 'english_2nd'
+                ? `Generate ONLY NCTB English 2nd Paper Composition items (CV with cover letter, Formal Application, Email, Paragraph, or Composition prompt with marks — 100% in English, NO Bengali, NO answers, NO ক/খ/গ/ঘ).`
+                : `শুধুমাত্র সৃজনশীল প্রশ্ন (CQ) তৈরি করবে। প্রতিটি প্রশ্নের "content"-এ সরাসরি উদ্দীপক ("সৃজনশীল প্রশ্ন ১" বা "উদ্দীপক:" শিরোনাম ছাড়া) এবং নিচে আলাদা ৪টি লাইনে ক., খ., গ., ঘ. উপ-প্রশ্ন থাকবে। উদাহরণ content:\n"উদ্দীপকের দৃশ্যকল্প বা তথ্য...\\nক. জ্ঞানমূলক প্রশ্ন? [১]\\nখ. অনুধাবনমূলক প্রশ্ন? [২]\\nগ. প্রয়োগমূলক প্রশ্ন? [৩]\\nঘ. উচ্চতর দক্ষতামূলক প্রশ্ন? [৪]"`,
+    short:
+      category === 'english_1st'
+        ? `Generate ONLY English 1st Paper Guided Writing / Information Transfer / Matching / Rearranging items (100% in English, no answers, no CQ, no MCQ).`
+        : category === 'english_2nd'
+          ? `Generate ONLY NCTB English 2nd Paper Board-Standard Grammar Items (e.g., Gap filling with/without clues, Right form of verbs, Narration, Transformation of sentences, Completing sentences, Tag questions, Suffix/Prefix, Connectors, Punctuation — 100% in English, NO answers).`
+          : category === 'bangla_2nd'
+            ? `বাংলা ২য় পত্রের নির্বাচিত পরিচ্ছেদ অনুযায়ী ব্যাকরণিক সংক্ষিপ্ত প্রশ্ন ও অনুশীলনী তৈরি করবে (যেমন: সন্ধি বিচ্ছেদ, ব্যাসবাক্যসহ সমাস নির্ণয়, উপসর্গ/প্রত্যয় নির্ণয়, কারক-বিভক্তি, বাচ্য/উক্তি/বাক্য রূপান্তর, বানান শুদ্ধিকরণ, এককথায় প্রকাশ বা বাগধারা দিয়ে বাক্য রচনা)। কোনো উত্তর নয়।`
+            : `শুধুমাত্র সংক্ষিপ্ত প্রশ্ন তৈরি করবে (মান ২)। কোনো সৃজনশীল (ক,খ,গ,ঘ) বা বহুনির্বাচনি অপশন দিবে না এবং কোনো উত্তর লিখবে না।`,
+    mcq:
+      category === 'english_1st' || category === 'english_2nd'
+        ? `Generate ONLY English Multiple Choice Questions (MCQ) with 4 options (a), (b), (c), (d) on one horizontal line. 100% in English, no answers.`
+        : category === 'bangla_2nd'
+          ? `বাংলা ২য় পত্রের নির্বাচিত ব্যাকরণ পরিচ্ছেদ অনুযায়ী বোর্ড মানের বহুনির্বাচনি (MCQ) প্রশ্ন তৈরি করবে। প্রতিটি প্রশ্নে ৪টি অপশন (ক) ... (খ) ... (গ) ... (ঘ) ... পাশাপাশি এক লাইনে রাখবে। কোনো উত্তর লিখবে না।`
+          : `শুধুমাত্র বহুনির্বাচনি প্রশ্ন (MCQ) তৈরি করবে। প্রতিটি প্রশ্নের "content"-এ প্রশ্ন (প্রয়োজনে বহুপদী i, ii, iii) এবং পরের লাইনে ৪টি অপশন (ক) ... (খ) ... (গ) ... (ঘ) ... পাশাপাশি রাখবে। কোনো উত্তর লিখবে না।`,
+    knowledge:
+      category === 'english_1st'
+        ? `Generate ONLY English 1st Paper Short Comprehension Q&A / Summary items based on the unit (100% English, no answers).`
+        : category === 'english_2nd'
+          ? `Generate ONLY English 2nd Paper Completing Sentences / Suffix-Prefix / Connectors / Punctuation items (100% English, no answers).`
+          : category === 'bangla_2nd'
+            ? `বাংলা ২য় পত্রের ব্যাকরণিক সংজ্ঞা, নিয়ম ও উদাহরণভিত্তিক ১-২ বাক্যের প্রশ্ন তৈরি করবে (কোনো উত্তর নয়)।`
+            : `শুধুমাত্র জ্ঞান ও অনুধাবনমূলক ১-২ বাক্যের প্রশ্ন তৈরি করবে (কোনো উত্তর নয়)।`,
+    fillInBlanks:
+      isEng
+        ? `Generate ONLY English Fill-in-the-Blanks / Cloze Test items (with blanks (a)...(e)/(j), 100% English, no answers).`
+        : `শুধুমাত্র শূন্যস্থান পূরণ (______) প্রশ্ন তৈরি করবে (কোনো উত্তর নয়)।`,
   };
 
   const singleTypeMap: Record<QuestionSubCategory, 'creative' | 'short' | 'mcq'> = {
@@ -349,8 +413,7 @@ ${diffDesc}
 কঠোরতম নির্দেশনা:
 - নিচের নির্দিষ্ট ধরনের প্রশ্ন **ঠিক ${batchCount}টি** তৈরি করবে (১টিও কম নয়, ১টিও বেশি নয়):
   ${formatGuideMap[subCat]}
-- এর মধ্যে **প্রায় ${diagramCount}টি প্রশ্ন চিত্রভিত্তিক** রাখবে এবং সেই প্রশ্নগুলোর "diagramDescription" ফিল্ডে পাঠ্যবই/বোর্ডের আসল চিত্রটির বিস্তারিত বিবরণ লিখবে (যেমন: হাইড্রার লম্বচ্ছেদ, ব্যাঙের ব্যবচ্ছেদ, সরল দোলক, ব্যাপন পরীক্ষা, বোর মডেল, তড়িৎ বর্তনী বা জ্যামিতিক চিত্র — কোন অংশে A, B, C, D বসবে তা স্পষ্ট উল্লেখসহ)। চিত্রের ভেতরে কোনো নাম/উত্তর থাকবে না, শুধু A, B, C, D।
-- প্রতিটি প্রশ্নের "content"-এর শুরুতে কোনো ক্রমিক নম্বর ("১।", "২।") লিখবে না।
+${diagramCount > 0 ? `- এর মধ্যে **প্রায় ${diagramCount}টি প্রশ্ন চিত্রভিত্তিক** রাখবে এবং সেই প্রশ্নগুলোর "diagramDescription" ফিল্ডে পাঠ্যবই/বোর্ডের আসল চিত্রটির বিস্তারিত বিবরণ লিখবে (যেমন: হাইড্রার লম্বচ্ছেদ, ব্যাঙের ব্যবচ্ছেদ, সরল দোলক, ব্যাপন পরীক্ষা, বোর মডেল, তড়িৎ বর্তনী বা জ্যামিতিক চিত্র — কোন অংশে A, B, C, D বসবে তা স্পষ্ট উল্লেখসহ)। চিত্রের ভেতরে কোনো নাম/উত্তর থাকবে না, শুধু A, B, C, D।\n` : ''}- প্রতিটি প্রশ্নের "content"-এর শুরুতে কোনো ক্রমিক নম্বর ("১।", "২।") লিখবে না।
 - কোনো অবস্থাতেই প্রশ্নের উত্তর বা উত্তরমালা লিখবে না।
 
 ${standards}
@@ -383,8 +446,15 @@ async function generateCategoryBatch(
     ])
   );
 
+  const catForMap = getSubjectCategory(input.subject || '');
   const mappedType: 'creative' | 'short' | 'mcq' =
-    subCat === 'creative' ? 'creative' : subCat === 'mcq' ? 'mcq' : 'short';
+    catForMap === 'bangla_2nd'
+      ? (subCat === 'mcq' ? 'mcq' : 'short')
+      : subCat === 'creative'
+        ? 'creative'
+        : subCat === 'mcq'
+          ? 'mcq'
+          : 'short';
 
   let rawText = '';
   for (const key of availableKeys) {
@@ -443,10 +513,13 @@ async function generateCategoryBatch(
     };
   });
 
-  // Generate real detailed textbook SVGs in parallel for diagram-based items
-  const needSvgIndices = results
-    .map((item, idx) => ({ item, idx }))
-    .filter(({ item }) => !item.imageUrl && item._diagDesc && item._diagDesc.length >= 4);
+  // Generate real detailed textbook SVGs in parallel for diagram-based items (skip for language/literature subjects)
+  const isLangSubj = catForMap === 'bangla_1st' || catForMap === 'bangla_2nd' || catForMap === 'english_1st' || catForMap === 'english_2nd';
+  const needSvgIndices = isLangSubj
+    ? []
+    : results
+        .map((item, idx) => ({ item, idx }))
+        .filter(({ item }) => !item.imageUrl && item._diagDesc && item._diagDesc.length >= 4);
 
   for (let i = 0; i < needSvgIndices.length; i += 4) {
     const chunk = needSvgIndices.slice(i, i + 4);
@@ -638,20 +711,46 @@ export async function expandLectureContent(
   if (isQuestionsMode) {
     const { questions } = await generateAssistantQuestionsStructured(input);
     const toBn = (n: number) => String(n).replace(/\d/g, d => ['০', '১', '২', '৩', '৪', '৫', '৬', '৭', '৮', '৯'][Number(d)]);
-    const categoryOrder: Array<{ key: QuestionSubCategory; title: string }> = [
-      { key: 'creative', title: 'সৃজনশীল প্রশ্ন' },
-      { key: 'short', title: 'সংক্ষিপ্ত প্রশ্ন' },
-      { key: 'mcq', title: 'বহুনির্বাচনি প্রশ্ন' },
-      { key: 'knowledge', title: 'জ্ঞান ও অনুধাবনমূলক প্রশ্ন' },
-      { key: 'fillInBlanks', title: 'শূন্যস্থান পূরণ' },
-    ];
+    const isEngSubj = category === 'english_1st' || category === 'english_2nd';
+    const categoryOrder: Array<{ key: QuestionSubCategory; title: string }> =
+      category === 'bangla_2nd'
+        ? [
+            { key: 'mcq', title: 'ব্যাকরণ অংশ: বহুনির্বাচনি প্রশ্ন' },
+            { key: 'short', title: 'ব্যাকরণিক সংক্ষিপ্ত ও অনুশীলন প্রশ্ন' },
+            { key: 'knowledge', title: 'ব্যাকরণিক সংজ্ঞা ও নিয়ম' },
+            { key: 'fillInBlanks', title: 'শূন্যস্থান পূরণ' },
+            { key: 'creative', title: 'নির্মিতি ও রচনামূলক অংশ' },
+          ]
+        : category === 'english_1st'
+          ? [
+              { key: 'creative', title: 'Part A: Reading Test' },
+              { key: 'mcq', title: 'Multiple Choice / Passage Items' },
+              { key: 'knowledge', title: 'Short Comprehension / Summary' },
+              { key: 'fillInBlanks', title: 'Fill in the Blanks' },
+              { key: 'short', title: 'Part B: Guided Writing' },
+            ]
+          : category === 'english_2nd'
+            ? [
+                { key: 'short', title: 'Part A: Grammar Items' },
+                { key: 'mcq', title: 'Grammar Multiple Choice' },
+                { key: 'knowledge', title: 'Grammar Practice & Rules' },
+                { key: 'fillInBlanks', title: 'Cloze Test / Gap Filling' },
+                { key: 'creative', title: 'Part B: Composition' },
+              ]
+            : [
+                { key: 'creative', title: 'সৃজনশীল প্রশ্ন' },
+                { key: 'short', title: 'সংক্ষিপ্ত প্রশ্ন' },
+                { key: 'mcq', title: 'বহুনির্বাচনি প্রশ্ন' },
+                { key: 'knowledge', title: 'জ্ঞান ও অনুধাবনমূলক প্রশ্ন' },
+                { key: 'fillInBlanks', title: 'শূন্যস্থান পূরণ' },
+              ];
     const activeCats = categoryOrder.filter(c => questions.some(q => q.subCategory === c.key));
     const showHeaders = activeCats.length > 1;
 
     const sections = activeCats.map(cat => {
       const items = questions.filter(q => q.subCategory === cat.key);
       const formattedItems = items.map((q, idx) => {
-        const num = `${toBn(idx + 1)}।`;
+        const num = isEngSubj ? `${idx + 1}.` : `${toBn(idx + 1)}।`;
         const imgTag = q.imageUrl
           ? `\n<img src="${q.imageUrl}" alt="চিত্র" style="display:block;max-width:260px;max-height:170px;margin:6px auto;" />`
           : '';
@@ -792,23 +891,40 @@ ${questionsRequirement}
 ৮. গাণিতিক বা বৈজ্ঞানিক সমীকরণের ক্ষেত্রে KaTeX সামঞ্জস্যপূর্ণ ফরম্যাট ব্যবহার করবে যেমন $x^2 + y^2 = r^2$, $\\frac{a}{b}$, $\\sqrt{x}$।`;
     }
   } else {
-    prompt = `তুমি বাংলাদেশের জাতীয় শিক্ষাক্রম ও পাঠ্যপুস্তক বোর্ড (NCTB)-এর একজন অভিজ্ঞ মাস্টার ট্রেইনার ও সেরা শিক্ষক।
-নিচের বিষয়ের ওপর ভিত্তি করে শিক্ষার্থীদের জন্য পাঠ্যবই স্ট্যান্ডার্ড পূর্ণাঙ্গ লেকচার শিট তৈরি করো।
-প্রতিষ্ঠান: "টপ গ্রেড টিউটোরিয়ালস"
-শ্রেণি: ${input.className || 'সাধারণ'} শ্রেণি
-বিষয়: ${input.subject || 'সাধারণ'}
-${input.chapter ? `অধ্যায়: ${input.chapter}` : ''}
-টপিক/নির্দেশনা: "${input.topicPrompt || ''}"
-কন্টেন্টের ধরণ: ${styleDesc}
-
-কঠোর ও অলঙ্ঘনীয় নিয়মাবলী (১০০% বাধ্যতামূলক):
-১. পাঠ্যবইয়ের সম্পূর্ণ ও সকল টপিক কাভারেজ (১.১ থেকে ১.২০ বা তদূর্ধ্ব):
+    const notesRuleBySubject =
+      category === 'bangla_2nd'
+        ? `১. বাংলা ২য় পত্র (NCTB মূল ব্যাকরণ ও নির্মিতি বই অনুযায়ী) পূর্ণাঙ্গ আলোচনা:
+   - নির্বাচিত পরিচ্ছেদ/অধ্যায়ের ("${input.chapter || ''}") মূল পাঠ্যবইয়ে থাকা প্রতিটি সংজ্ঞা, শ্রেণিবিভাগ, ব্যাকরণিক নিয়ম, শর্ত ও ব্যতিক্রম, মনে রাখার সহজ কৌশল এবং বইয়ের মূল উদাহরণসমূহ ক্রমানুসারে বিস্তারিত আলোচনা করো।
+   - যদি নির্মিতি অংশ হয় (অনুচ্ছেদ, সারাংশ/সারমর্ম, ভাবসম্প্রসারণ, পত্র, প্রতিবেদন, প্রবন্ধ), তবে লেখার নিয়ম ও কাঠামোসহ পূর্ণাঙ্গ বোর্ড-মানের নমুনা দাও।
+   - কোনো সৃজনশীল (CQ) প্রশ্ন বা বিজ্ঞান/গণিতের সূত্র দেবে না।`
+        : category === 'bangla_1st'
+          ? `১. বাংলা ১ম পত্র (সাহিত্য) পূর্ণাঙ্গ লেকচার নোট:
+   - নির্বাচিত গদ্য/পদ্য/সহপাঠের লেখক/কবি পরিচিতি, পাঠ পরিচিতি, মূলভাব, গুরুত্বপূর্ণ শব্দার্থ ও টীকা, তাৎপর্যপূর্ণ উক্তি/চরণের ব্যাখ্যা এবং বোর্ড মানের জ্ঞান ও অনুধাবনমূলক প্রশ্নোত্তর বিস্তারিত সাজাও।`
+          : category === 'english_1st'
+            ? `1. English 1st Paper (NCTB) Unit Lecture Notes:
+   - Cover Unit summary, key vocabulary with meanings/synonyms/antonyms, important lines & theme analysis, and model Q&A in clear English.`
+            : category === 'english_2nd'
+              ? `1. English 2nd Paper (NCTB Grammar & Composition) Lecture Notes:
+   - Cover every grammar rule, sentence structure, exception, shortcut tips, and plenty of board-standard examples & solved exercises for the selected topic.`
+              : `১. পাঠ্যবইয়ের সম্পূর্ণ ও সকল টপিক কাভারেজ (১.১ থেকে ১.২০ বা তদূর্ধ্ব):
    - নির্বাচিত অধ্যায়ের জন্য NCTB মূল পাঠ্যবইয়ে যতগুলো ক্রমিক টপিক রয়েছে (যেমন অধ্যায় ১ হলে: ১.১, ১.২, ১.৩, ১.৪ ... ১.১৫, ১.২০ বা তার বেশি যতগুলো টপিক পাঠ্যবইয়ে রয়েছে), পাঠ্যবইয়ের ঠিক সেই ক্রমিক নম্বর ধরে প্রতিটি টপিক শুরু থেকে শেষ পর্যন্ত ক্রমানুসারে পুঙ্খানুপুঙ্খভাবে আলোচনা করতে হবে।
    - কোনো অবস্থাতেই কেবল ৩-৫টি টপিক দিয়ে সংক্ষিপ্ত করবে না। অধ্যায়ের সম্পূর্ণ সিলেবাসের প্রতিটি টপিক (১.১ থেকে ১.২০ বা তদূর্ধ্ব সবকটি) অবশ্যই অন্তর্ভুক্ত করতে হবে।
    - প্রতিটি টপিকের অধীনে:
      * টপিকের ক্রমিক নম্বর ও স্পষ্ট শিরোনাম (যেমন: ১.১ ...)
      * মূল তত্ত্ব, বিশদ আলোচনা ও সংজ্ঞা।
-     * প্রতিটি টপিকের জন্য পর্যাপ্ত বাস্তবধর্মী বা গাণিতিক উদাহরণ ও তার সুস্পষ্ট সমাধান।
+     * প্রতিটি টপিকের জন্য পর্যাপ্ত বাস্তবধর্মী বা গাণিতিক উদাহরণ ও তার সুস্পষ্ট সমাধান।`;
+
+    prompt = `তুমি বাংলাদেশের জাতীয় শিক্ষাক্রম ও পাঠ্যপুস্তক বোর্ড (NCTB)-এর একজন অভিজ্ঞ মাস্টার ট্রেইনার ও সেরা শিক্ষক।
+নিচের বিষয়ের ওপর ভিত্তি করে শিক্ষার্থীদের জন্য পাঠ্যবই স্ট্যান্ডার্ড পূর্ণাঙ্গ লেকচার শিট তৈরি করো।
+প্রতিষ্ঠান: "টপ গ্রেড টিউটোরিয়ালস"
+শ্রেণি: ${input.className || 'সাধারণ'} শ্রেণি
+বিষয়: ${input.subject || 'সাধারণ'}
+${input.chapter ? `অধ্যায়/পরিচ্ছেদ: ${input.chapter}` : ''}
+টপিক/নির্দেশনা: "${input.topicPrompt || ''}"
+কন্টেন্টের ধরণ: ${styleDesc}
+
+কঠোর ও অলঙ্ঘনীয় নিয়মাবলী (১০০% বাধ্যতামূলক):
+${notesRuleBySubject}
 ২. সরাসরি লেকচার শিটে বসানোর উপযোগী পরিচ্ছন্ন টেক্সট প্রদান করো। কোনো অপ্রয়োজনীয় ভূমিকা বা সম্ভাষণ রাখবে না, সরাসরি পাঠ্য বিষয় শুরু করো।
 ৩. কোনো অপ্রয়োজনীয় মার্কডাউন চিহ্ন (*, **, #, ## ইত্যাদি) ব্যবহার করবে না।
 ৪. প্রমিত বাংলা এবং বৈজ্ঞানিক/গাণিতিক চিহ্নের সঠিক রূপ ($ KaTeX $ সহ) ব্যবহার করো।`;
@@ -823,7 +939,7 @@ ${input.chapter ? `অধ্যায়: ${input.chapter}` : ''}
         includeDiagramSvgSchema: false,
         isEnglish: isEngMode,
       })
-    : getSheetStandardsPrompt();
+    : getSheetStandardsPrompt(input.subject);
 
   prompt = `${prompt}\n\n${appendedStandards}`;
 

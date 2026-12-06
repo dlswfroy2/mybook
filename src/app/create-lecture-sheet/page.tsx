@@ -7,6 +7,7 @@ import katex from 'katex';
 import { useSearchParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { CLASSES, getSubjectsForClass, getChaptersForSubject } from '@/lib/constants';
+import { getSubjectCategory } from '@/lib/subject-utils';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -1988,6 +1989,57 @@ function CreateLectureSheetContent() {
   const [saveSubject, setSaveSubject] = useState<string>('');
   const [saveTopic, setSaveTopic] = useState<string>('');
 
+  const formatGeneratedSheetHtml = useCallback((result: Awaited<ReturnType<typeof generateLectureSheet>>, fallbackTitle: string) => {
+    let generatedDoc = `<h3><strong>${result.title || fallbackTitle}</strong></h3>\n\n`;
+    if (result.summary) {
+      generatedDoc += `<p><strong>পাঠের সারসংক্ষেপ:</strong> ${result.summary}</p>\n\n`;
+    }
+    if (result.topics && result.topics.length > 0) {
+      generatedDoc += `<h4><strong>পাঠ্যবইয়ের অধ্যায়ভিত্তিক সকল টপিক ও বিস্তারিত আলোচনা:</strong></h4>\n`;
+      result.topics.forEach((t) => {
+        generatedDoc += `<div style="margin-bottom: 14px;">\n`;
+        generatedDoc += `<p><strong>${t.topicNumber ? `${t.topicNumber} ` : ''}${t.topicTitle}:</strong> ${t.detailedExplanation}</p>\n`;
+        if (t.examples && t.examples.length > 0) {
+          t.examples.forEach((ex, exIdx) => {
+            if (typeof ex === 'string') {
+              generatedDoc += `<p style="padding-left: 12px; margin: 3px 0; color: #1e293b;"><em>উদাহরণ ${toBengaliNumber(exIdx + 1)}:</em> ${ex}</p>\n`;
+            } else if (ex && ex.question) {
+              generatedDoc += `<p style="padding-left: 12px; margin: 3px 0; color: #1e293b;"><em>উদাহরণ ${toBengaliNumber(exIdx + 1)}:</em> ${ex.question}<br/><strong>সমাধান:</strong> ${ex.solution}</p>\n`;
+            }
+          });
+        }
+        generatedDoc += `</div>\n`;
+      });
+    } else if (result.keyConcepts && result.keyConcepts.length > 0) {
+      generatedDoc += `<h4><strong>মূল আলোচ্য বিষয় ও সংজ্ঞাসমূহ:</strong></h4>\n`;
+      result.keyConcepts.forEach((c) => {
+        generatedDoc += `<p>• <strong>${c.heading}:</strong> ${c.details}</p>\n`;
+      });
+      generatedDoc += `\n`;
+    }
+    if (result.formulasOrRules && result.formulasOrRules.length > 0) {
+      generatedDoc += `<h4><strong>প্রয়োজনীয় সূত্র ও নিয়মাবলী:</strong></h4>\n`;
+      result.formulasOrRules.forEach((f) => {
+        generatedDoc += `<p>✓ ${f}</p>\n`;
+      });
+      generatedDoc += `\n`;
+    }
+    if (result.solvedExamples && result.solvedExamples.length > 0) {
+      generatedDoc += `<h4><strong>নমুনা সমস্যা ও সমাধান:</strong></h4>\n`;
+      result.solvedExamples.forEach((ex, i) => {
+        generatedDoc += `<p><strong>উদাহরণ ${toBengaliNumber(i + 1)}:</strong> ${ex.question}<br/><em>সমাধান:</em> ${ex.solution}</p>\n`;
+      });
+      generatedDoc += `\n`;
+    }
+    if (result.practiceTasks && result.practiceTasks.length > 0) {
+      generatedDoc += `<h4><strong>অনুশীলন কাজ ও বাড়ির পড়া:</strong></h4>\n`;
+      result.practiceTasks.forEach((t, i) => {
+        generatedDoc += `<p>${toBengaliNumber(i + 1)}. ${t}</p>\n`;
+      });
+    }
+    return generatedDoc.trim();
+  }, []);
+
   const handleGenerateAiSheet = async () => {
     if (!aiClassId || !aiSubject || !aiChapter.trim()) {
       toast({
@@ -2009,54 +2061,7 @@ function CreateLectureSheetContent() {
         institutionName: data.institution,
       });
 
-      // Construct a beautifully formatted lecture sheet
-      let generatedDoc = `<h3><strong>${result.title || `${aiSubject} - ${aiChapter}`}</strong></h3>\n\n`;
-      if (result.summary) {
-        generatedDoc += `<p><strong>পাঠের সারসংক্ষেপ:</strong> ${result.summary}</p>\n\n`;
-      }
-      if (result.topics && result.topics.length > 0) {
-        generatedDoc += `<h4><strong>পাঠ্যবইয়ের অধ্যায়ভিত্তিক সকল টপিক ও বিস্তারিত আলোচনা:</strong></h4>\n`;
-        result.topics.forEach((t) => {
-          generatedDoc += `<div style="margin-bottom: 14px;">\n`;
-          generatedDoc += `<p><strong>${t.topicNumber ? `${t.topicNumber} ` : ''}${t.topicTitle}:</strong> ${t.detailedExplanation}</p>\n`;
-          if (t.examples && t.examples.length > 0) {
-            t.examples.forEach((ex, exIdx) => {
-              if (typeof ex === 'string') {
-                generatedDoc += `<p style="padding-left: 12px; margin: 3px 0; color: #1e293b;"><em>উদাহরণ ${toBengaliNumber(exIdx + 1)}:</em> ${ex}</p>\n`;
-              } else if (ex && ex.question) {
-                generatedDoc += `<p style="padding-left: 12px; margin: 3px 0; color: #1e293b;"><em>উদাহরণ ${toBengaliNumber(exIdx + 1)}:</em> ${ex.question}<br/><strong>সমাধান:</strong> ${ex.solution}</p>\n`;
-              }
-            });
-          }
-          generatedDoc += `</div>\n`;
-        });
-      } else if (result.keyConcepts && result.keyConcepts.length > 0) {
-        generatedDoc += `<h4><strong>মূল আলোচ্য বিষয় ও সংজ্ঞাসমূহ:</strong></h4>\n`;
-        result.keyConcepts.forEach((c) => {
-          generatedDoc += `<p>• <strong>${c.heading}:</strong> ${c.details}</p>\n`;
-        });
-        generatedDoc += `\n`;
-      }
-      if (result.formulasOrRules && result.formulasOrRules.length > 0) {
-        generatedDoc += `<h4><strong>প্রয়োজনীয় সূত্র ও নিয়মাবলী:</strong></h4>\n`;
-        result.formulasOrRules.forEach((f) => {
-          generatedDoc += `<p>✓ ${f}</p>\n`;
-        });
-        generatedDoc += `\n`;
-      }
-      if (result.solvedExamples && result.solvedExamples.length > 0) {
-        generatedDoc += `<h4><strong>নমুনা সমস্যা ও সমাধান:</strong></h4>\n`;
-        result.solvedExamples.forEach((ex, i) => {
-          generatedDoc += `<p><strong>উদাহরণ ${toBengaliNumber(i + 1)}:</strong> ${ex.question}<br/><em>সমাধান:</em> ${ex.solution}</p>\n`;
-        });
-        generatedDoc += `\n`;
-      }
-      if (result.practiceTasks && result.practiceTasks.length > 0) {
-        generatedDoc += `<h4><strong>অনুশীলন কাজ ও বাড়ির পড়া:</strong></h4>\n`;
-        result.practiceTasks.forEach((t, i) => {
-          generatedDoc += `<p>${toBengaliNumber(i + 1)}. ${t}</p>\n`;
-        });
-      }
+      const generatedDoc = formatGeneratedSheetHtml(result, `${aiSubject} - ${aiChapter}`);
 
       setData((prev) => ({
         ...prev,
@@ -2064,13 +2069,13 @@ function CreateLectureSheetContent() {
         subject: aiSubject,
         type: aiSheetType,
         topic: aiChapter.trim(),
-        content: generatedDoc.trim(),
+        content: generatedDoc,
       }));
 
       // প্রিন্ট প্রিভিউ মোডে থাকলে সাথে সাথে নতুন জেনারেট হওয়া শিট পেজগুলোতে বিন্যস্ত করা
       if (isPrintMode) {
         hasInitiallyPaginatedRef.current = true;
-        repaginateDocument({ sourceContent: generatedDoc.trim() });
+        repaginateDocument({ sourceContent: generatedDoc });
       }
 
       setAiModalOpen(false);
@@ -2548,11 +2553,83 @@ function CreateLectureSheetContent() {
       const classIdParam = searchParams.get('classId');
       const subjectParam = searchParams.get('subject');
       const topicParam = searchParams.get('topic');
+      const fromBankParam = searchParams.get('fromBank');
+
+      if (fromBankParam === 'true' && typeof window !== 'undefined') {
+        const rawDraft = sessionStorage.getItem('question_bank_lecture_sheet_draft');
+        if (rawDraft) {
+          sessionStorage.removeItem('question_bank_lecture_sheet_draft');
+          try {
+            const draft = JSON.parse(rawDraft);
+            const draftClass = draft.classId || classIdParam || '9';
+            const draftSubject = draft.subject || subjectParam || '';
+            const draftChapter = draft.topic || topicParam || '';
+            const draftContent = draft.content || '';
+            const draftInstitution = draft.institution || '';
+
+            setData(prev => ({
+              ...prev,
+              classId: draftClass,
+              subject: draftSubject || prev.subject,
+              topic: draftChapter || prev.topic,
+              institution: draftInstitution || prev.institution,
+              type: 'lecture_sheet',
+              content: draftContent || prev.content,
+            }));
+            setAiClassId(draftClass);
+            if (draftSubject) setAiSubject(draftSubject);
+            if (draftChapter) setAiChapter(draftChapter);
+
+            if (draft.autoGenerateRules && draftSubject && draftChapter) {
+              setAiGenerating(true);
+              toast({
+                title: 'পাঠ্যবইয়ের নিয়ম ও লেকচার শিট তৈরি হচ্ছে...',
+                description: `"${draftChapter}" অধ্যায়ের বিস্তারিত নিয়ম ও উদাহরণ যুক্ত করা হচ্ছে।`,
+              });
+              generateLectureSheet({
+                className: draftClass,
+                subject: draftSubject,
+                chapter: draftChapter,
+                sheetType: 'lecture_sheet',
+                topic: getSubjectCategory(draftSubject) === 'bangla_2nd'
+                  ? `${draftChapter} (পাঠ্যবই ও প্রমিত বাংলা ব্যাকরণ/নির্মিতির বিস্তারিত নিয়ম, ছক ও উদাহরণসহ)`
+                  : draftChapter,
+                institutionName: draftInstitution || 'টপ গ্রেড টিউটোরিয়ালস',
+              }).then((result) => {
+                const rulesHtml = formatGeneratedSheetHtml(result, `${draftSubject} - ${draftChapter}`);
+                const mergedHtml = draftContent
+                  ? `${rulesHtml}\n\n<hr style="margin: 16px 0; border-top: 2px solid #cbd5e1;" />\n\n${draftContent}`
+                  : rulesHtml;
+                setData(prev => ({ ...prev, content: mergedHtml }));
+                toast({
+                  title: 'লেকচার শিট প্রস্তুত! 🎉',
+                  description: draftContent
+                    ? 'পাঠ্যবইয়ের বিস্তারিত নিয়মাবলি এবং নির্বাচিত বোর্ড/প্রশ্নব্যাংকের প্রশ্ন একসাথে যুক্ত হয়েছে।'
+                    : `"${draftChapter}" অধ্যায়ের বিস্তারিত লেকচার শিট তৈরি হয়েছে।`,
+                });
+              }).catch((err: any) => {
+                console.warn('Auto lecture rule generation error:', err);
+                toast({
+                  variant: 'destructive',
+                  title: 'নিয়মাবলি তৈরিতে ত্রুটি',
+                  description: err?.message || 'নির্বাচিত প্রশ্নগুলো লোড হয়েছে; AI বাটন দিয়ে নিয়ম যোগ করতে পারেন।',
+                });
+              }).finally(() => {
+                setAiGenerating(false);
+              });
+            }
+            return;
+          } catch (e) {
+            console.warn('Failed to parse question bank lecture draft:', e);
+          }
+        }
+      }
+
       if (classIdParam || subjectParam || topicParam) {
         setData(prev => ({ ...prev, classId: classIdParam || prev.classId, subject: subjectParam || prev.subject, topic: topicParam || prev.topic }));
       }
     }
-  }, [searchParams, editId]);
+  }, [searchParams, editId, formatGeneratedSheetHtml, toast]);
 
   useEffect(() => { if (!userLoading && !user) router.push('/auth'); }, [user, userLoading, router]);
   
@@ -3053,10 +3130,10 @@ function CreateLectureSheetContent() {
       const cleanMain = sanitizeFS(mainPayload);
 
       // Check size: if content itself is small enough, include manualPages inline
-      const manualStr = JSON.stringify(compressedManualPages);
-      const mainStr = JSON.stringify(cleanMain);
-      const totalEstimate = mainStr.length + manualStr.length;
-      const LIMIT = 900_000; // 900KB safety limit
+      const manualBytes = new Blob([JSON.stringify(compressedManualPages)]).size;
+      const mainBytes = new Blob([JSON.stringify(cleanMain)]).size;
+      const totalEstimate = mainBytes + manualBytes;
+      const LIMIT = 850_000; // 850KB UTF-8 byte safety limit under Firestore 1 MiB ceiling
 
       let savePromise: Promise<void>;
 
@@ -3701,7 +3778,16 @@ function CreateLectureSheetContent() {
                                   checked={aiQuestionTypes.creative}
                                   onCheckedChange={(c) => setAiQuestionTypes(prev => ({ ...prev, creative: !!c }))}
                                 />
-                                <span className="text-xs font-black text-slate-800">📝 সৃজনশীল প্রশ্ন (CQ)</span>
+                                <span className="text-xs font-black text-slate-800">
+                                  {(() => {
+                                    const cat = getSubjectCategory(aiAssistantSubject || '');
+                                    if (cat === 'bangla_2nd') return '📝 নির্মিতি (সারাংশ, ভাবসম্প্রসারণ, পত্র, প্রবন্ধ)';
+                                    if (cat === 'bangla_1st') return '📝 সৃজনশীল প্রশ্ন (গদ্য/পদ্য/সহপাঠ)';
+                                    if (cat === 'english_1st') return '📖 Reading Test (Seen/Unseen Passage + Q&A)';
+                                    if (cat === 'english_2nd') return '📝 Composition (CV/Application/Paragraph)';
+                                    return '📝 সৃজনশীল প্রশ্ন (CQ)';
+                                  })()}
+                                </span>
                               </label>
                               {aiQuestionTypes.creative && (
                                 <div className="flex items-center gap-1">
@@ -3749,7 +3835,16 @@ function CreateLectureSheetContent() {
                                   checked={aiQuestionTypes.short}
                                   onCheckedChange={(c) => setAiQuestionTypes(prev => ({ ...prev, short: !!c }))}
                                 />
-                                <span className="text-xs font-black text-slate-800">✍️ সংক্ষিপ্ত প্রশ্নাবলী</span>
+                                <span className="text-xs font-black text-slate-800">
+                                  {(() => {
+                                    const cat = getSubjectCategory(aiAssistantSubject || '');
+                                    if (cat === 'bangla_2nd') return '✍️ ব্যাকরণিক সংক্ষিপ্ত প্রশ্ন ও রূপান্তর';
+                                    if (cat === 'bangla_1st') return '✍️ অনুধাবন ও পাঠভিত্তিক সংক্ষিপ্ত';
+                                    if (cat === 'english_1st') return '✍️ Guided Writing (Paragraph/Story/Letter)';
+                                    if (cat === 'english_2nd') return '✍️ Grammar Items (Right Forms/Narration/Tags)';
+                                    return '✍️ সংক্ষিপ্ত প্রশ্নাবলী';
+                                  })()}
+                                </span>
                               </label>
                               {aiQuestionTypes.short && (
                                 <div className="flex items-center gap-1">
@@ -3797,7 +3892,14 @@ function CreateLectureSheetContent() {
                                   checked={aiQuestionTypes.mcq}
                                   onCheckedChange={(c) => setAiQuestionTypes(prev => ({ ...prev, mcq: !!c }))}
                                 />
-                                <span className="text-xs font-black text-slate-800">🔘 বহুনির্বাচনী (MCQ)</span>
+                                <span className="text-xs font-black text-slate-800">
+                                  {(() => {
+                                    const cat = getSubjectCategory(aiAssistantSubject || '');
+                                    if (cat === 'bangla_2nd') return '🔘 ব্যাকরণ বহুনির্বাচনি (MCQ)';
+                                    if (cat === 'english_1st' || cat === 'english_2nd') return '🔘 MCQ / Objective Test';
+                                    return '🔘 বহুনির্বাচনী (MCQ)';
+                                  })()}
+                                </span>
                               </label>
                               {aiQuestionTypes.mcq && (
                                 <div className="flex items-center gap-1">
@@ -3845,7 +3947,14 @@ function CreateLectureSheetContent() {
                                   checked={aiQuestionTypes.knowledge}
                                   onCheckedChange={(c) => setAiQuestionTypes(prev => ({ ...prev, knowledge: !!c }))}
                                 />
-                                <span className="text-xs font-black text-slate-800">❓ জ্ঞান ও অনুধাবনমূলক</span>
+                                <span className="text-xs font-black text-slate-800">
+                                  {(() => {
+                                    const cat = getSubjectCategory(aiAssistantSubject || '');
+                                    if (cat === 'bangla_2nd') return '❓ ব্যাকরণিক নিয়ম ও উদাহরণ প্রশ্ন';
+                                    if (cat === 'english_1st' || cat === 'english_2nd') return '❓ Short Answer / Matching';
+                                    return '❓ জ্ঞান ও অনুধাবনমূলক';
+                                  })()}
+                                </span>
                               </label>
                               {aiQuestionTypes.knowledge && (
                                 <div className="flex items-center gap-1">
@@ -3893,7 +4002,14 @@ function CreateLectureSheetContent() {
                                   checked={aiQuestionTypes.fillInBlanks}
                                   onCheckedChange={(c) => setAiQuestionTypes(prev => ({ ...prev, fillInBlanks: !!c }))}
                                 />
-                                <span className="text-xs font-black text-slate-800">✏️ শূন্যস্থান পূরণ</span>
+                                <span className="text-xs font-black text-slate-800">
+                                  {(() => {
+                                    const cat = getSubjectCategory(aiAssistantSubject || '');
+                                    if (cat === 'bangla_2nd') return '✏️ শুদ্ধিকরণ / শূন্যস্থান / সন্ধি-সমাস বিচ্ছেদ';
+                                    if (cat === 'english_1st' || cat === 'english_2nd') return '✏️ Gap Filling (Cloze Test with/without Clues)';
+                                    return '✏️ শূন্যস্থান পূরণ';
+                                  })()}
+                                </span>
                               </label>
                               {aiQuestionTypes.fillInBlanks && (
                                 <div className="flex items-center gap-1">
@@ -3941,10 +4057,38 @@ function CreateLectureSheetContent() {
                               <SelectValue />
                             </SelectTrigger>
                             <SelectContent>
-                              <SelectItem value="bullet_points" className="font-bold text-xs">📌 গুরুত্বপূর্ণ বুলেট পয়েন্ট ও সারসংক্ষেপ</SelectItem>
-                              <SelectItem value="detailed" className="font-bold text-xs">📖 বিস্তারিত সহজ আলোচনা</SelectItem>
-                              <SelectItem value="qa" className="font-bold text-xs">❓ জ্ঞান ও অনুধাবনমূলক প্রশ্নোত্তর</SelectItem>
-                              <SelectItem value="formula_examples" className="font-bold text-xs">📐 গাণিতিক সূত্র ও উদাহরণ সমস্যা</SelectItem>
+                              <SelectItem value="bullet_points" className="font-bold text-xs">
+                                {(() => {
+                                  const cat = getSubjectCategory(aiAssistantSubject || '');
+                                  if (cat === 'bangla_2nd') return '📌 ব্যাকরণিক মূল সূত্র ও সংক্ষিপ্ত নিয়মাবলি';
+                                  if (cat === 'english_1st' || cat === 'english_2nd') return '📌 Key Rules, Summary & Vocabulary Notes';
+                                  return '📌 গুরুত্বপূর্ণ বুলেট পয়েন্ট ও সারসংক্ষেপ';
+                                })()}
+                              </SelectItem>
+                              <SelectItem value="detailed" className="font-bold text-xs">
+                                {(() => {
+                                  const cat = getSubjectCategory(aiAssistantSubject || '');
+                                  if (cat === 'bangla_2nd') return '📖 পাঠ্যবই ও প্রমিত নিয়ম অনুযায়ী বিস্তারিত আলোচনা';
+                                  if (cat === 'english_1st' || cat === 'english_2nd') return '📖 Detailed Grammar Rules & Passage Explanation';
+                                  return '📖 বিস্তারিত সহজ আলোচনা';
+                                })()}
+                              </SelectItem>
+                              <SelectItem value="qa" className="font-bold text-xs">
+                                {(() => {
+                                  const cat = getSubjectCategory(aiAssistantSubject || '');
+                                  if (cat === 'bangla_2nd') return '❓ বোর্ড ও অনুশীলনী প্রশ্নোত্তর';
+                                  if (cat === 'english_1st' || cat === 'english_2nd') return '❓ Worked Examples & Q&A Practice';
+                                  return '❓ জ্ঞান ও অনুধাবনমূলক প্রশ্নোত্তর';
+                                })()}
+                              </SelectItem>
+                              <SelectItem value="formula_examples" className="font-bold text-xs">
+                                {(() => {
+                                  const cat = getSubjectCategory(aiAssistantSubject || '');
+                                  if (cat === 'bangla_2nd') return '📐 ব্যাকরণিক কাঠামো, ছক ও পর্যাপ্ত উদাহরণ';
+                                  if (cat === 'english_1st' || cat === 'english_2nd') return '📐 Sentence Structures, Rules & Worked Examples';
+                                  return '📐 গাণিতিক সূত্র ও উদাহরণ সমস্যা';
+                                })()}
+                              </SelectItem>
                             </SelectContent>
                           </Select>
                         </div>
@@ -3989,11 +4133,44 @@ function CreateLectureSheetContent() {
                             <SelectValue />
                           </SelectTrigger>
                           <SelectContent>
-                            <SelectItem value="lecture_sheet" className="font-bold text-xs">📖 লেকচার শিট (হ্যান্ডআউট)</SelectItem>
-                            <SelectItem value="creative" className="font-bold text-xs">📝 সৃজনশীল প্রশ্নপত্র</SelectItem>
-                            <SelectItem value="model_test" className="font-bold text-xs">🏆 মডেল টেস্ট প্রশ্নপত্র</SelectItem>
-                            <SelectItem value="mcq" className="font-bold text-xs">🔘 বহুনির্বাচনী প্রশ্ন (MCQ)</SelectItem>
-                            <SelectItem value="answer_key" className="font-bold text-xs">✅ উত্তরমালা ও সমাধান</SelectItem>
+                            {(() => {
+                              const cat = getSubjectCategory(aiSubject || '');
+                              return (
+                                <>
+                                  <SelectItem value="lecture_sheet" className="font-bold text-xs">
+                                    {cat === 'bangla_2nd'
+                                      ? '📖 ব্যাকরণ ও নির্মিতি লেকচার শিট (পাঠ্যবই নিয়মসহ)'
+                                      : cat === 'english_1st'
+                                        ? '📖 English 1st Lecture Sheet (Passage + Vocab + Writing)'
+                                        : cat === 'english_2nd'
+                                          ? '📖 English 2nd Grammar & Composition Sheet'
+                                          : '📖 লেকচার শিট (হ্যান্ডআউট)'}
+                                  </SelectItem>
+                                  <SelectItem value="creative" className="font-bold text-xs">
+                                    {cat === 'bangla_2nd'
+                                      ? '📝 নির্মিতি ও ব্যাকরণ প্রশ্নপত্র (সৃজনশীল নয়)'
+                                      : cat === 'english_1st'
+                                        ? '📝 Reading & Writing Test Paper'
+                                        : cat === 'english_2nd'
+                                          ? '📝 Grammar & Composition Test Paper'
+                                          : '📝 সৃজনশীল প্রশ্নপত্র'}
+                                  </SelectItem>
+                                  <SelectItem value="model_test" className="font-bold text-xs">
+                                    {cat === 'bangla_2nd'
+                                      ? '🏆 পূর্ণাঙ্গ বাংলা ২য় মডেল টেস্ট (ব্যাকরণ + নির্মিতি)'
+                                      : cat === 'english_1st' || cat === 'english_2nd'
+                                        ? '🏆 Full NCTB Board Model Test'
+                                        : '🏆 মডেল টেস্ট প্রশ্নপত্র'}
+                                  </SelectItem>
+                                  <SelectItem value="mcq" className="font-bold text-xs">
+                                    {cat === 'bangla_2nd'
+                                      ? '🔘 ব্যাকরণ বহুনির্বাচনি (MCQ)'
+                                      : '🔘 বহুনির্বাচনী প্রশ্ন (MCQ)'}
+                                  </SelectItem>
+                                  <SelectItem value="answer_key" className="font-bold text-xs">✅ উত্তরমালা ও সমাধান</SelectItem>
+                                </>
+                              );
+                            })()}
                           </SelectContent>
                         </Select>
                       </div>
@@ -4113,11 +4290,28 @@ function CreateLectureSheetContent() {
                   <Select onValueChange={v => setData(prev => ({...prev, type: v}))} value={data.type}>
                     <SelectTrigger className="font-bold"><SelectValue placeholder="ধরণ নির্বাচন" /></SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="lecture_sheet">লেকচার শিট</SelectItem>
-                      <SelectItem value="creative">সৃজনশীল প্রশ্ন</SelectItem>
-                      <SelectItem value="mcq">বহুনির্বাচনী প্রশ্ন</SelectItem>
-                      <SelectItem value="model_test">মডেল টেস্ট</SelectItem>
-                      <SelectItem value="answer_key">উত্তরমালা</SelectItem>
+                      {(() => {
+                        const cat = getSubjectCategory(data.subject || '');
+                        return (
+                          <>
+                            <SelectItem value="lecture_sheet">
+                              {cat === 'bangla_2nd' ? 'লেকচার শিট (ব্যাকরণ ও নির্মিতি)' : 'লেকচার শিট'}
+                            </SelectItem>
+                            <SelectItem value="creative">
+                              {cat === 'bangla_2nd'
+                                ? 'ব্যাকরণ ও নির্মিতি প্রশ্ন'
+                                : cat === 'english_1st'
+                                  ? 'Reading & Writing Test'
+                                  : cat === 'english_2nd'
+                                    ? 'Grammar & Composition Test'
+                                    : 'সৃজনশীল প্রশ্ন'}
+                            </SelectItem>
+                            <SelectItem value="mcq">বহুনির্বাচনী প্রশ্ন</SelectItem>
+                            <SelectItem value="model_test">মডেল টেস্ট</SelectItem>
+                            <SelectItem value="answer_key">উত্তরমালা</SelectItem>
+                          </>
+                        );
+                      })()}
                     </SelectContent>
                   </Select>
                 </div>
