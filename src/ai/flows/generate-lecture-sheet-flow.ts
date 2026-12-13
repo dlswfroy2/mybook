@@ -407,6 +407,16 @@ export interface ExpandLectureContentInput {
   questionCounts?: QuestionTypeCounts;
   totalQuestions?: number;
   type?: 'bullet_points' | 'detailed' | 'qa' | 'formula_examples';
+  includeDiagrams?: boolean;
+  diagramQuestionTypes?: Array<'creative' | 'short' | 'mcq'>;
+  selectedBoardItems?: Array<{
+    id: string;
+    serial?: string;
+    label: string;
+    promptDirective: string;
+    itemType: 'creative' | 'short' | 'mcq';
+    count: number;
+  }>;
 }
 
 export interface AssistantQuestionItem {
@@ -439,7 +449,20 @@ function buildCategoryPrompt(
   const category = getSubjectCategory(subj);
   const isEng = category === 'english_1st' || category === 'english_2nd';
   const isLanguage = isEng || category === 'bangla_1st' || category === 'bangla_2nd';
-  const diagramCount = isLanguage ? 0 : Math.max(1, Math.round(batchCount * 0.4));
+  const targetMap: Record<QuestionSubCategory, 'creative' | 'short' | 'mcq'> = {
+    creative: 'creative',
+    short: 'short',
+    mcq: 'mcq',
+    knowledge: 'short',
+    fillInBlanks: 'short',
+  };
+  const catType = category === 'bangla_2nd' ? (subCat === 'mcq' ? 'mcq' : 'short') : targetMap[subCat];
+  const allowsDiagramForThisBatch =
+    input.includeDiagrams !== false &&
+    (!Array.isArray(input.diagramQuestionTypes) ||
+      input.diagramQuestionTypes.length === 0 ||
+      input.diagramQuestionTypes.includes(catType));
+  const diagramCount = allowsDiagramForThisBatch && !isLanguage ? Math.max(1, Math.round(batchCount * 0.4)) : 0;
 
   const formatGuideMap: Record<QuestionSubCategory, string> = {
     creative:
@@ -461,7 +484,7 @@ function buildCategoryPrompt(
           ? `Generate ONLY NCTB English 2nd Paper Board-Standard Grammar Items (e.g., Gap filling with/without clues, Right form of verbs, Narration, Transformation of sentences, Completing sentences, Tag questions, Suffix/Prefix, Connectors, Punctuation — 100% in English, NO answers).`
           : category === 'bangla_2nd'
             ? `বাংলা ২য় পত্রের নির্বাচিত পরিচ্ছেদ অনুযায়ী ব্যাকরণিক সংক্ষিপ্ত প্রশ্ন ও অনুশীলনী তৈরি করবে (যেমন: সন্ধি বিচ্ছেদ, ব্যাসবাক্যসহ সমাস নির্ণয়, উপসর্গ/প্রত্যয় নির্ণয়, কারক-বিভক্তি, বাচ্য/উক্তি/বাক্য রূপান্তর, বানান শুদ্ধিকরণ, এককথায় প্রকাশ বা বাগধারা দিয়ে বাক্য রচনা)। কোনো উত্তর নয়।`
-            : `শুধুমাত্র সংক্ষিপ্ত প্রশ্ন তৈরি করবে (মান ২)। কোনো সৃজনশীল (ক,খ,গ,ঘ) বা বহুনির্বাচনি অপশন দিবে না এবং কোনো উত্তর লিখবে না।`,
+            : `শুধুমাত্র সংক্ষিপ্ত প্রশ্ন তৈরি করবে (মান ২)। মূল পাঠ্যবইয়ের সংজ্ঞা, সূত্র, একক-মাত্রা, বৈশিষ্ট্য, কারণ-ব্যাখ্যা ও সংক্ষিপ্ত গাণিতিক সমস্যার (মান ২) সমন্বয়ে বোর্ডমানের প্রশ্ন তৈরি করবে। কোনো সৃজনশীল (ক,খ,গ,ঘ) বা বহুনির্বাচনি অপশন দিবে না এবং কোনো উত্তর লিখবে না।`,
     mcq:
       category === 'english_1st' || category === 'english_2nd'
         ? `Generate ONLY English Multiple Choice Questions (MCQ) with 4 options (a), (b), (c), (d) on one horizontal line. 100% in English, no answers.`
@@ -494,16 +517,19 @@ function buildCategoryPrompt(
     subject: subj,
     count: batchCount,
     difficulty: input.difficulty || 'mixed',
-    includeDiagramSvgSchema: true,
+    includeDiagramSvgSchema: allowsDiagramForThisBatch,
+    includeDiagrams: allowsDiagramForThisBatch,
+    diagramQuestionTypes: input.diagramQuestionTypes,
     isEnglish: isEng,
     singleTypeOnly: singleTypeMap[subCat],
+    focusInstruction: input.topicPrompt || '',
   });
 
   return `তুমি বাংলাদেশ জাতীয় শিক্ষাক্রম ও পাঠ্যপুস্তক বোর্ড (NCTB) ও NTRCA-এর সিনিয়র প্রশ্নপ্রণেতা।
 শ্রেণি: ${input.className || '৯-১০'} শ্রেণি
 বিষয়: ${subj}
 ${input.chapter ? `অধ্যায়: ${input.chapter}` : ''}
-${input.topicPrompt ? `টপিক/নির্দেশনা: "${input.topicPrompt}"` : ''}
+${input.topicPrompt?.trim() ? `বিশেষ টপিক / নির্দেশনা (শতভাগ অনুসরণ বাধ্যতামূলক): "${input.topicPrompt.trim()}"` : ''}
 ব্যাচ নং: ${batchIndex + 1} (আগের ব্যাচের প্রশ্নগুলোর পুনরাবৃত্তি করবে না, নতুন ও বৈচিত্র্যপূর্ণ বোর্ড-মানের প্রশ্ন দিবে)
 
 ${diffDesc}
@@ -511,7 +537,7 @@ ${diffDesc}
 কঠোরতম নির্দেশনা:
 - নিচের নির্দিষ্ট ধরনের প্রশ্ন **ঠিক ${batchCount}টি** তৈরি করবে (১টিও কম নয়, ১টিও বেশি নয়):
   ${formatGuideMap[subCat]}
-${diagramCount > 0 ? `- এর মধ্যে **প্রায় ${diagramCount}টি প্রশ্ন চিত্রভিত্তিক** রাখবে এবং সেই প্রশ্নগুলোর "diagramDescription" ফিল্ডে পাঠ্যবই/বোর্ডের আসল চিত্রটির বিস্তারিত বিবরণ লিখবে (যেমন: হাইড্রার লম্বচ্ছেদ, ব্যাঙের ব্যবচ্ছেদ, সরল দোলক, ব্যাপন পরীক্ষা, বোর মডেল, তড়িৎ বর্তনী বা জ্যামিতিক চিত্র — কোন অংশে A, B, C, D বসবে তা স্পষ্ট উল্লেখসহ)। চিত্রের ভেতরে কোনো নাম/উত্তর থাকবে না, শুধু A, B, C, D।\n` : ''}- প্রতিটি প্রশ্নের "content"-এর শুরুতে কোনো ক্রমিক নম্বর ("১।", "২।") লিখবে না।
+${diagramCount > 0 ? `- এর মধ্যে **প্রায় ${diagramCount}টি প্রশ্ন চিত্রভিত্তিক (৪০%)** রাখবে এবং সেই প্রশ্নগুলোর "diagramDescription" ফিল্ডে পাঠ্যবই/বোর্ডের আসল চিত্রটির বিস্তারিত বিবরণ লিখবে (কোন অংশে A, B, C, D বসবে তা স্পষ্ট উল্লেখসহ)। বাকি প্রশ্নগুলোতে চিত্র রাখবে না।\n` : '- কোন প্রশ্নেই চিত্র বা diagramDescription দিবে না ("diagramDescription": "" রাখবে)।\n'}- প্রতিটি প্রশ্নের "content"-এর শুরুতে কোনো ক্রমিক নম্বর ("১।", "২।") লিখবে না।
 - কোনো অবস্থাতেই প্রশ্নের উত্তর বা উত্তরমালা লিখবে না।
 
 ${standards}
@@ -521,7 +547,7 @@ Output strictly in valid JSON format (no markdown backticks):
   "questions": [
     {
       "content": "প্রশ্নের সম্পূর্ণ পাঠ্য এখানে...",
-      "diagramDescription": "যদি চিত্রভিত্তিক হয় তবে আসল চিত্রের বিস্তারিত বিবরণ ও A, B, C, D অংশ নির্দেশনা (নাহলে খালি রাখুন)"
+      "diagramDescription": "${diagramCount > 0 ? 'যদি চিত্রভিত্তিক হয় তবে আসল চিত্রের বিস্তারিত বিবরণ ও A, B, C, D অংশ নির্দেশনা (নাহলে খালি রাখুন)' : ''}"
     }
   ]
 }`;
@@ -595,25 +621,32 @@ async function generateCategoryBatch(
     return [];
   }
 
+  const shouldIncludeDiagrams =
+    input.includeDiagrams !== false &&
+    (!Array.isArray(input.diagramQuestionTypes) ||
+      input.diagramQuestionTypes.length === 0 ||
+      input.diagramQuestionTypes.includes(mappedType));
   const sliced = parsedItems.filter(q => q && q.content).slice(0, batchCount);
   const results: Array<AssistantQuestionItem & { _diagDesc?: string }> = sliced.map((q: any) => {
     const rawContent = String(q.content || '');
     const extracted = extractInlineSvgFromText(rawContent);
-    const rawInlineSvg = typeof q.diagramSvg === 'string' ? q.diagramSvg : (rawContent.match(/<svg[\s\S]*?<\/svg>/i)?.[0] || '');
-    const validInlineUri = isDetailedDiagramSvg(rawInlineSvg) ? svgToDataUri(rawInlineSvg) : '';
+    const rawInlineSvg = shouldIncludeDiagrams
+      ? (typeof q.diagramSvg === 'string' ? q.diagramSvg : (rawContent.match(/<svg[\s\S]*?<\/svg>/i)?.[0] || ''))
+      : '';
+    const validInlineUri = shouldIncludeDiagrams && isDetailedDiagramSvg(rawInlineSvg) ? svgToDataUri(rawInlineSvg) : '';
 
     return {
       type: mappedType,
       subCategory: subCat,
       content: cleanMarkdownSymbols(stripAnswersFromText(extracted.text)),
       imageUrl: validInlineUri || undefined,
-      _diagDesc: typeof q.diagramDescription === 'string' ? q.diagramDescription.trim() : '',
+      _diagDesc: shouldIncludeDiagrams && typeof q.diagramDescription === 'string' ? q.diagramDescription.trim() : '',
     };
   });
 
-  // Generate real detailed textbook SVGs in parallel for diagram-based items (skip for language/literature subjects)
+  // Generate real detailed textbook SVGs ONLY when user enabled includeDiagrams (skip for language/literature subjects)
   const isLangSubj = catForMap === 'bangla_1st' || catForMap === 'bangla_2nd' || catForMap === 'english_1st' || catForMap === 'english_2nd';
-  const needSvgIndices = isLangSubj
+  const needSvgIndices = (!shouldIncludeDiagrams || isLangSubj)
     ? []
     : results
         .map((item, idx) => ({ item, idx }))
@@ -645,6 +678,32 @@ export async function generateAssistantQuestionsStructured(
 • প্রশ্ন সবসময় সহজমান ২০%, মধ্যমান ৩০% এবং কঠিনমান ৫০% বজায় রাখতে হবে এবং তৈরিকৃত প্রশ্ন বোর্ড পরীক্ষায় আসার সম্ভাবনা ১০০% নিশ্চিত করতে হবে।`,
   };
   const diffDesc = difficultyInstructions[input.difficulty || 'mixed'] || difficultyInstructions.mixed;
+
+  // Board-specific multi-item generation (Bangla 1st, Bangla 2nd, English 1st Q.1..11, English 2nd Q.1..14)
+  if (Array.isArray(input.selectedBoardItems) && input.selectedBoardItems.length > 0) {
+    const { generatePracticeQuestions } = await import('@/ai/flows/generate-practice-questions');
+    const itemsTotal = input.selectedBoardItems.reduce((s, it) => s + Math.max(1, Number(it.count) || 1), 0);
+    const boardRes = await generatePracticeQuestions({
+      classId: input.className || '9',
+      subject: input.subject || 'বাংলা প্রথম',
+      chapter: input.chapter || '',
+      type: 'mixed',
+      count: itemsTotal,
+      difficulty: input.difficulty || 'mixed',
+      includeDiagrams: input.includeDiagrams,
+      diagramQuestionTypes: input.diagramQuestionTypes,
+      focusInstruction: input.topicPrompt || '',
+      selectedBoardItems: input.selectedBoardItems,
+    });
+    return {
+      questions: (boardRes.questions || []).map(q => ({
+        type: q.type,
+        subCategory: q.type,
+        content: q.formattedText,
+        ...(q.imageUrl ? { imageUrl: q.imageUrl } : {}),
+      })),
+    };
+  }
 
   const counts = input.questionCounts || {};
   const tasks: Array<{ subCat: QuestionSubCategory; targetCount: number; batchSize: number }> = [];

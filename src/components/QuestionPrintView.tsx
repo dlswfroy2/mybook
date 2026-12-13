@@ -6,6 +6,8 @@ import { formatQuestionToBoardStandardHtml, stripAnswers, ensureQuestionIntegrit
 import { repairCorruptedLatex } from '@/lib/math-formatter';
 import { addQuestionsToBank } from '@/lib/question-bank-storage';
 import { getSubjectCategory } from '@/lib/subject-utils';
+import { getBoardItemsForSubject } from '@/lib/board-question-items';
+import { Checkbox } from '@/components/ui/checkbox';
 import 'katex/dist/katex.min.css';
 import katex from 'katex';
 import { Button } from '@/components/ui/button';
@@ -2490,8 +2492,16 @@ export function QuestionPrintView({
   const [aiGenerating, setAiGenerating] = useState(false);
   const [aiType, setAiType] = useState<'creative' | 'short' | 'mcq' | 'mixed'>('creative');
   const [aiCount, setAiCount] = useState<number>(3);
-  const [aiDifficulty, setAiDifficulty] = useState<'easy' | 'medium' | 'hard'>('medium');
+  const [aiDifficulty, setAiDifficulty] = useState<'easy' | 'medium' | 'hard' | 'mixed'>('medium');
+  const [aiIncludeDiagrams, setAiIncludeDiagrams] = useState<boolean>(false);
+  const [aiDiagramTypes, setAiDiagramTypes] = useState<Array<'creative' | 'short' | 'mcq'>>(['creative', 'mcq', 'short']);
+  const [aiBoardSelection, setAiBoardSelection] = useState<Record<string, number>>({});
   const [aiTopic, setAiTopic] = useState(meta.chapter || '');
+
+  const printBoardSpecs = useMemo(() => getBoardItemsForSubject(meta.subject || ''), [meta.subject]);
+  useEffect(() => {
+    setAiBoardSelection({});
+  }, [meta.subject]);
 
   // Auto-adapt for mobile view on mount
   useEffect(() => {
@@ -3090,13 +3100,33 @@ export function QuestionPrintView({
     }
     setAiGenerating(true);
     try {
+      const chosenPrintItems = printBoardSpecs
+        ? printBoardSpecs
+            .filter(s => (aiBoardSelection[s.id] || 0) > 0)
+            .map(s => ({
+              id: s.id,
+              serial: s.serial,
+              label: s.label,
+              promptDirective: s.promptDirective,
+              itemType: s.itemType,
+              count: aiBoardSelection[s.id] || s.defaultCount,
+            }))
+        : undefined;
+
       const res = await generatePracticeQuestions({
         classId: meta.classId,
         subject: meta.subject,
-        chapter: aiTopic || meta.chapter || 'গুরুত্বপূর্ণ অধ্যায়সমূহ',
+        chapter: meta.chapter || 'গুরুত্বপূর্ণ অধ্যায়সমূহ',
         type: aiType,
-        count: aiCount,
+        count: chosenPrintItems && chosenPrintItems.length > 0
+          ? chosenPrintItems.reduce((s, it) => s + it.count, 0)
+          : aiCount,
         institutionName: meta.institution || appName,
+        difficulty: aiDifficulty,
+        includeDiagrams: aiIncludeDiagrams,
+        diagramQuestionTypes: aiIncludeDiagrams ? aiDiagramTypes : undefined,
+        focusInstruction: aiTopic.trim(),
+        selectedBoardItems: chosenPrintItems && chosenPrintItems.length > 0 ? chosenPrintItems : undefined,
       });
 
       if (!res.questions || res.questions.length === 0) {
@@ -3109,7 +3139,7 @@ export function QuestionPrintView({
           questions.length + i,
           Boolean(isEnglish),
           q.type,
-          q.diagramSvg
+          q.imageUrl || q.diagramSvg
         );
       }).join('\n\n');
 
@@ -3901,7 +3931,7 @@ export function QuestionPrintView({
               <BrainCircuit className="h-5 w-5 text-indigo-600" /> AI প্রশ্নপত্র সহকারী
             </DialogTitle>
           </DialogHeader>
-          <div className="space-y-4 py-2">
+          <div className="space-y-3 py-2 max-h-[70vh] overflow-y-auto pr-1">
             <p className="text-xs text-slate-600 font-bold">
               বোর্ড পরীক্ষার সিলেবাস অনুযায়ী স্বয়ংক্রিয়ভাবে মানসম্পন্ন প্রশ্ন তৈরি হয়ে সরাসরি পেজে যুক্ত হবে।
             </p>
@@ -3982,16 +4012,95 @@ export function QuestionPrintView({
               <Select value={aiDifficulty} onValueChange={(v: any) => setAiDifficulty(v)}>
                 <SelectTrigger className="h-9 font-bold text-xs"><SelectValue /></SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="easy">সহজ মান (Textbook Direct)</SelectItem>
-                  <SelectItem value="medium">সাধারণ মান (Standard)</SelectItem>
-                  <SelectItem value="hard">কঠিন মান (Advanced / HOTS)</SelectItem>
+                  <SelectItem value="easy">🟢 সহজ মান (Textbook Direct)</SelectItem>
+                  <SelectItem value="medium">🟡 মধ্যম মান (Board Standard)</SelectItem>
+                  <SelectItem value="hard">🔴 কঠিন মান (Advanced / HOTS)</SelectItem>
+                  <SelectItem value="mixed">🟣 মিশ্র বোর্ড মান (২০% সহজ, ৩০% মধ্যম, ৫০% কঠিন)</SelectItem>
                 </SelectContent>
               </Select>
             </div>
+            {printBoardSpecs && (
+              <div className="space-y-1.5 bg-indigo-50/60 p-2.5 rounded-xl border border-indigo-200 max-h-44 overflow-y-auto">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-black text-indigo-950">বোর্ড প্রশ্ন আইটেম (একাধিক বাছাই ও সংখ্যা দিন)</span>
+                  {Object.keys(aiBoardSelection).length > 0 && (
+                    <button type="button" onClick={() => setAiBoardSelection({})} className="text-[10px] font-bold text-rose-600 hover:underline">রিসেট</button>
+                  )}
+                </div>
+                {printBoardSpecs.map(spec => {
+                  const checked = (aiBoardSelection[spec.id] || 0) > 0;
+                  return (
+                    <div key={spec.id} className="flex items-center justify-between gap-2 text-xs py-0.5">
+                      <label className="flex items-center gap-1.5 cursor-pointer flex-1 min-w-0">
+                        <Checkbox
+                          checked={checked}
+                          onCheckedChange={(c) => {
+                            setAiBoardSelection(prev => {
+                              const next = { ...prev };
+                              if (c) next[spec.id] = spec.defaultCount;
+                              else delete next[spec.id];
+                              return next;
+                            });
+                          }}
+                        />
+                        <span className="font-bold text-slate-800 truncate" title={spec.label}>{spec.label}</span>
+                      </label>
+                      {checked && (
+                        <Input
+                          type="number"
+                          min={1}
+                          max={30}
+                          value={aiBoardSelection[spec.id]}
+                          onChange={(e) => setAiBoardSelection(prev => ({ ...prev, [spec.id]: Math.max(1, parseInt(e.target.value) || 1) }))}
+                          className="h-6 w-12 text-center font-bold text-[11px] p-0 bg-white"
+                        />
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+            {!['bangla_1st', 'bangla_2nd', 'english_1st', 'english_2nd'].includes(getSubjectCategory(meta.subject || '')) && (
+              <div className="p-2.5 rounded-lg border border-indigo-200 bg-indigo-50/40 space-y-2">
+                <label className="flex items-center gap-2 cursor-pointer select-none">
+                  <Checkbox checked={aiIncludeDiagrams} onCheckedChange={(c) => setAiIncludeDiagrams(!!c)} />
+                  <span className="text-xs font-black text-indigo-950">
+                    🖼️ চিত্রসহ প্রশ্ন (৪০% চিত্রভিত্তিক প্রশ্ন তৈরি হবে)
+                  </span>
+                </label>
+                {aiIncludeDiagrams && (
+                  <div className="flex flex-wrap items-center gap-3 pl-6 pt-1 border-t border-indigo-200/70">
+                    <span className="text-[11px] font-bold text-slate-700">কোন প্রশ্নে চিত্র হবে:</span>
+                    {([
+                      { key: 'creative', label: 'সৃজনশীল (CQ)' },
+                      { key: 'mcq', label: 'বহুনির্বাচনী (MCQ)' },
+                      { key: 'short', label: 'সংক্ষিপ্ত প্রশ্ন' },
+                    ] as const).map(opt => {
+                      const active = aiDiagramTypes.includes(opt.key);
+                      return (
+                        <label key={opt.key} className="flex items-center gap-1 text-[11px] font-black text-indigo-900 cursor-pointer select-none">
+                          <Checkbox
+                            checked={active}
+                            onCheckedChange={(c) => {
+                              setAiDiagramTypes(prev =>
+                                c
+                                  ? Array.from(new Set([...prev, opt.key]))
+                                  : prev.filter(x => x !== opt.key)
+                              );
+                            }}
+                          />
+                          <span>{opt.label}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
             <div className="space-y-2">
-              <label className="text-xs font-bold text-slate-700">নির্দিষ্ট টপিক বা অধ্যায়</label>
+              <label className="text-xs font-bold text-slate-700">নির্দিষ্ট টপিক বা ফোকাস এরিয়া (ঐচ্ছিক)</label>
               <Input
-                placeholder="যেমন: বল ও গতির সমীকরণ..."
+                placeholder="যেমন: বল ও গতির সমীকরণ, বা বিশেষ নির্দেশনা..."
                 value={aiTopic}
                 onChange={(e) => setAiTopic(e.target.value)}
                 className="h-9 text-xs font-bold"
@@ -4461,9 +4570,33 @@ export function QuestionPrintView({
           }
           .paper * {
             color: #000000 !important;
+            border-color: #000000 !important;
             text-shadow: none !important;
             box-shadow: none !important;
-            filter: none !important;
+            -webkit-print-color-adjust: exact !important;
+            print-color-adjust: exact !important;
+          }
+          .paper svg path,
+          .paper svg line,
+          .paper svg circle,
+          .paper svg rect,
+          .paper svg polygon,
+          .paper svg polyline {
+            stroke: #000000 !important;
+            stroke-width: 1.65 !important;
+          }
+          .paper svg text {
+            fill: #000000 !important;
+            font-weight: 700 !important;
+          }
+          .paper img {
+            filter: grayscale(100%) contrast(1.75) brightness(0.92) !important;
+            -webkit-print-color-adjust: exact !important;
+            print-color-adjust: exact !important;
+          }
+          .paper .katex, .paper .katex * {
+            color: #000000 !important;
+            border-color: #000000 !important;
           }
           .paper .mcq-item,
           .paper .cq-item,

@@ -8,15 +8,17 @@ export async function POST(req: NextRequest) {
     const body = await req.json();
     const {
       mediaDataUris,
+      textPages,
       board,
       year,
       classId,
       subject,
       chapters,
       fixedChapter,
+      keyOffset,
     } = body || {};
 
-    if (!Array.isArray(mediaDataUris) || mediaDataUris.length === 0) {
+    if ((!Array.isArray(mediaDataUris) || mediaDataUris.length === 0) && (!Array.isArray(textPages) || textPages.length === 0)) {
       return NextResponse.json(
         { success: false, error: 'কোনো PDF বা ছবির ডাটা পাওয়া যায়নি।' },
         { status: 400 }
@@ -31,18 +33,22 @@ export async function POST(req: NextRequest) {
     }
 
     const result = await parseBoardPdfBatch({
-      mediaDataUris,
-      board: board || 'বোর্ড পরীক্ষা',
-      year: year || '',
+      mediaDataUris: Array.isArray(mediaDataUris) ? mediaDataUris : undefined,
+      textPages: Array.isArray(textPages) ? textPages : undefined,
+      board: board || 'auto',
+      year: year || 'auto',
       classId: String(classId),
       subject: String(subject),
       chapters: Array.isArray(chapters) ? chapters : undefined,
       fixedChapter: typeof fixedChapter === 'string' && fixedChapter.trim() ? fixedChapter.trim() : undefined,
+      keyOffset: typeof keyOffset === 'number' ? keyOffset : 0,
     });
 
     return NextResponse.json({
       success: true,
       detectedSubject: result.detectedSubject,
+      detectedBoard: result.detectedBoard,
+      detectedYear: result.detectedYear,
       questions: result.questions,
     });
   } catch (err: any) {

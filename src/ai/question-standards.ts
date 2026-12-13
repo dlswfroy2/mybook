@@ -24,9 +24,12 @@ export interface QuestionStandardsOptions {
   count?: number;
   difficulty?: 'easy' | 'medium' | 'hard' | 'mixed';
   includeDiagramSvgSchema?: boolean;
+  includeDiagrams?: boolean;
+  diagramQuestionTypes?: Array<'creative' | 'short' | 'mcq'>;
   isEnglish?: boolean;
   requestedTypes?: RequestedQuestionBreakdown;
   singleTypeOnly?: 'creative' | 'short' | 'mcq' | 'mixed';
+  focusInstruction?: string;
 }
 
 function buildStrictCountDirective(opts: QuestionStandardsOptions): string {
@@ -106,8 +109,11 @@ export function getQuestionStandardsPrompt(opts: QuestionStandardsOptions = {}):
   const {
     count,
     difficulty = 'mixed',
+    includeDiagrams = true,
+    diagramQuestionTypes,
     isEnglish = false,
     subject = '',
+    focusInstruction = '',
   } = opts;
 
   const category = getSubjectCategory(subject);
@@ -117,51 +123,94 @@ export function getQuestionStandardsPrompt(opts: QuestionStandardsOptions = {}):
     category === 'english_1st' ||
     category === 'english_2nd';
 
-  const diagramTarget = !isLanguageSubject && count && count > 1 ? Math.max(1, Math.round(count * 0.4)) : undefined;
+  const enableDiagrams = includeDiagrams && !isLanguageSubject;
+  const diagramTypeLabels: Record<string, string> = {
+    creative: 'সৃজনশীল (CQ)',
+    mcq: 'বহুনির্বাচনি (MCQ)',
+    short: 'সংক্ষিপ্ত প্রশ্ন',
+  };
+  const specificDiagramTypesHint =
+    enableDiagrams && Array.isArray(diagramQuestionTypes) && diagramQuestionTypes.length > 0 && diagramQuestionTypes.length < 3
+      ? `\n   - **নির্ধারিত ধরন নিয়ম**: শুধুমাত্র ${diagramQuestionTypes.map(t => diagramTypeLabels[t] || t).join(' এবং ')} প্রশ্নগুলোতে চিত্র (প্রায় ৪০%) দিবে; বাকি ধরনের প্রশ্নে কোনো চিত্র বা diagramDescription দিবে না ("diagramDescription": "" রাখবে)।`
+      : '';
+  const diagramTarget = enableDiagrams && count && count >= 1 ? Math.max(1, Math.round(count * 0.4)) : undefined;
   const diagramCountHint = diagramTarget
-    ? ` (মোট ${count}টি প্রশ্নের মধ্যে প্রায় ${diagramTarget}টি চিত্রভিত্তিক ও বাকিগুলো তথ্য, ধারণা ও প্রয়োগভিত্তিক)`
+    ? ` (মোট ${count}টি প্রশ্নের মধ্যে প্রায় ${diagramTarget}টি চিত্রভিত্তিক — ৪০% চিত্রভিত্তিক এবং বাকি ৬০% তত্ত্ব, সূত্র ও ধারণাভিত্তিক)`
     : '';
   const strictCountRule = buildStrictCountDirective(opts);
+
+  const focusBlock = focusInstruction.trim()
+    ? (isEnglish
+        ? `\nMANDATORY TOPIC / FOCUS INSTRUCTION (STRICT COMPLIANCE REQUIRED): Follow the user's explicit focus/instruction 100%: "${focusInstruction.trim()}". Every generated item MUST strictly match this instruction.\n`
+        : `\nবিশেষ টপিক ও নির্দেশনা (সর্বোচ্চ অগ্রাধিকার — শতভাগ পালন করতে হবে): ব্যবহারকারীর প্রদত্ত নির্দেশনা "${focusInstruction.trim()}" হুবহু অনুসরণ করে কেবল এই নির্দিষ্ট বিষয়বস্তুর ওপরই প্রশ্ন তৈরি করবে।\n`)
+    : '';
+
+  const getDiffDirective = (langEn: boolean) => {
+    if (difficulty === 'easy') {
+      return langEn
+        ? `STRICT 100% EASY LEVEL: All items MUST be direct textbook knowledge, core definitions, single-step basic facts, or elementary rules. NO tricky distractors, NO multi-step hard problems!`
+        : `১০০% খাঁটি সহজ মান (Easy Level - কঠোরভাবে পালনীয়): প্রতিটি প্রশ্ন সরাসরি মূল পাঠ্যবইয়ের সংজ্ঞা, সহজ সাধারণ তথ্য, মৌলিক সূত্র বা এক-ধাপের সহজ হিসাবের ওপর হবে। কোনো প্যাঁচানো বা কঠিন প্রশ্ন রাখা সম্পূর্ণ নিষিদ্ধ!`;
+    }
+    if (difficulty === 'medium') {
+      return langEn
+        ? `STRICT 100% MEDIUM LEVEL (BOARD STANDARD): Standard NCTB board exam balance combining comprehension, formula application, and textbook mastery—neither trivial nor overly obscure.`
+        : `১০০% বোর্ড স্ট্যান্ডার্ড মধ্যম মান (Medium Level - কঠোরভাবে পালনীয়): NCTB বোর্ড পরীক্ষার আদর্শ মান অনুযায়ী জ্ঞান, অনুধাবন ও মাঝারি মানের প্রয়োগমূলক প্রশ্ন তৈরি করবে।`;
+    }
+    if (difficulty === 'hard') {
+      return langEn
+        ? `STRICT 100% HARD LEVEL (HOTS & ANALYTICAL): Every item MUST challenge higher-order thinking (HOTS), multi-step derivations/analysis, comparative judgment, and tricky multiple-statement MCQs.`
+        : `১০০% খাঁটি কঠিন মান (Hard Level - কঠোরভাবে পালনীয়): প্রতিটি প্রশ্ন হতে হবে উচ্চতর চিন্তন দক্ষতা (HOTS), বহু-ধাপ বিশ্লেষণ, জটিল গাণিতিক/ধারণাগত প্রয়োগ এবং বহুপদী (i, ii, iii) বিভ্রান্তিকর অপশনসমৃদ্ধ। কোনো সহজ বা সাধারণ প্রশ্ন দেওয়া যাবে না!`;
+    }
+    return langEn
+      ? `MIXED DIFFICULTY: Strict 20% Easy, 30% Medium, 50% Hard distribution.`
+      : `মিশ্র মান: কঠোরভাবে সহজমান ২০%, মধ্যমমান ৩০% এবং কঠিনমান ৫০% বজায় রাখবে।`;
+  };
 
   if (isEnglish) {
     return `
 MANDATORY NCTB / BOARD / NTRCA QUALITY STANDARDS (HIGHEST PRIORITY):
-${strictCountRule ? `0. ${strictCountRule}\n` : ''}1. STRICT NCTB SYLLABUS & EXAM FORMAT: Follow the exact Bangladesh NCTB Board pattern for ${subject || 'English'} (no Creative/CQ ক, খ, গ, ঘ structure!).
-2. DIFFICULTY DISTRIBUTION (${difficulty === 'mixed' ? 'STRICT 20% EASY / 30% MEDIUM / 50% HARD' : `TARGET: ${difficulty.toUpperCase()} WITHIN BOARD STANDARD`}):
-   - Maintain 20% Easy, 30% Medium, and 50% Hard / analytical items.${difficulty !== 'mixed' ? ` (Prioritize "${difficulty}" while keeping board rigor.)` : ''}
+${strictCountRule ? `0. ${strictCountRule}\n` : ''}${focusBlock}1. STRICT NCTB SYLLABUS & EXAM FORMAT: Follow the exact Bangladesh NCTB Board pattern for ${subject || 'English'} (no Creative/CQ ক, খ, গ, ঘ structure!).
+2. ${getDiffDirective(true)}
 3. 100% BOARD EXAM RELEVANCE & STRICT ACCURACY:
    - Ensure high board-exam probability, verifying every item against reliable NCTB/Board/NTRCA sources.
-   - ZERO guesswork, fabrication, or irrelevant details. No answers unless requested.`;
+   - ZERO guesswork, fabrication, or answers unless requested.`;
   }
 
   if (isLanguageSubject) {
     return `
 বাধ্যতামূলক NCTB বোর্ড ভাষা ও সাহিত্য প্রশ্ন মানদণ্ড (সর্বোচ্চ অগ্রাধিকার):
-${strictCountRule ? `০. ${strictCountRule}\n` : ''}১. সিলেবাস ও প্রশ্নকাঠামো অনুসরণ:
+${strictCountRule ? `০. ${strictCountRule}\n` : ''}${focusBlock}১. সিলেবাস ও প্রশ্নকাঠামো অনুসরণ:
    - ${category === 'bangla_2nd' ? 'বাংলা ২য় পত্রে কোনো সৃজনশীল (উদ্দীপক + ক, খ, গ, ঘ) প্রশ্ন হয় না — কঠোরভাবে ব্যাকরণ MCQ, ব্যাকরণিক সংক্ষিপ্ত প্রশ্ন ও নির্মিতি কাঠামো অনুসরণ করবে।' : 'বাংলা ১ম পত্রে সাহিত্যিক ও জীবনঘনিষ্ঠ দৃশ্যকল্পমূলক সৃজনশীল (ক, খ, গ, ঘ) এবং পাঠভিত্তিক MCQ তৈরি করবে।'}
    - ভাষা বিষয়ে কোনো বিজ্ঞান বা জ্যামিতির কৃত্রিম চিত্র (SVG) যুক্ত করবে না।
-২. কাঠিন্য মান বণ্টন (${difficulty === 'mixed' ? 'বাধ্যতামূলক ২০% সহজ, ৩০% মধ্যম, ৫০% কঠিন' : `নির্বাচিত মান: ${difficulty}`}):
-   - প্রশ্ন সবসময় সহজমান ২০%, মধ্যমান ৩০% এবং কঠিনমান ৫০% বজায় রাখবে${difficulty !== 'mixed' ? ` (ব্যবহারকারী নির্দিষ্ট "${difficulty}" মান চাইলে সেই মানকে প্রাধান্য দিয়েও বোর্ড স্ট্যান্ডার্ড বজায় রাখবে)` : ''}।
+২. ${getDiffDirective(false)}
 ৩. ১০০% নির্ভুল প্রমিত বাংলা ও NCTB মূল পাঠ্যবই ভিত্তিক তথ্য:
-   - মূল পাঠ্যবইয়ের তথ্য, বানান, ব্যাকরণ সূত্র ও উদ্ধৃতি শতভাগ নির্ভুল রাখবে; কোনো মনগড়া তথ্য দেবে না।`;
+   - মূল পাঠ্যবইয়ের তথ্য, বানান, ব্যাকরণ সূত্র, সংজ্ঞা ও উদ্ধৃতি শতভাগ নির্ভুল রাখবে; কোনো মনগড়া তথ্য দেবে না।`;
+  }
+
+  if (!enableDiagrams) {
+    return `
+বাধ্যতামূলক বোর্ড/NTRCA প্রশ্ন মানদণ্ড (সর্বোচ্চ অগ্রাধিকার — চিত্রবিহীন সম্পূর্ণ টেক্সট ও তত্ত্বভিত্তিক):
+${strictCountRule ? `০. ${strictCountRule}\n` : ''}${focusBlock}১. চিত্র নিষেধাজ্ঞা (ব্যবহারকারী চিত্রসহ অপশন নির্বাচন করেননি):
+   - কোনো প্রশ্নেই চিত্র, গ্রাফ বা "diagramDescription" তৈরি করবে না — "diagramDescription" সর্বদা খালি ("") রাখবে। সব প্রশ্ন তথ্য, মূল পাঠ্যবইয়ের সংজ্ঞা, সূত্র, ব্যাখ্যা ও সমস্যা সমাধানভিত্তিক হবে।
+২. ${getDiffDirective(false)}
+৩. সংক্ষিপ্ত, বহুনির্বাচনী ও সৃজনশীল স্বতন্ত্র কাঠামো:
+   - সংক্ষিপ্ত প্রশ্ন হলে অবশ্যই মূল পাঠ্যবইয়ের সংজ্ঞা, সূত্র, একক-মাত্রা, বৈশিষ্ট্য, কারণ-ব্যাখ্যা ও অনুশীলনীর ধরণ (গণিত হলে সংক্ষিপ্ত মান নির্ণয়/সূত্র প্রয়োগ) অনুসরণ করবে।
+   - ১০০% বোর্ড পরীক্ষায় আসার উপযোগী, যাচাইকৃত নির্ভুল প্রশ্ন দেবে — কোনো উত্তর নয়।`;
   }
 
   return `
 বাধ্যতামূলক বোর্ড/NTRCA প্রশ্ন ও চিত্র মানদণ্ড (সর্বোচ্চ অগ্রাধিকার — প্রতিটি নির্দেশনা অক্ষরে অক্ষরে পালন করবে):
-${strictCountRule ? `০. ${strictCountRule}\n` : ''}১. ৪০% চিত্রভিত্তিক ও ৬০–৭০% ধারণা/প্রয়োগভিত্তিক বণ্টন:
-   - অনুরোধকৃত প্রশ্নের মোট সংখ্যার ৪০% প্রশ্ন চিত্রভিত্তিক রাখতে হবে${diagramCountHint} (সংশ্লিষ্ট অধ্যায়ের পাঠ্যবই ও বোর্ডমানের প্রাসঙ্গিক চিত্রসহ)।
-   - বাকি ৭০% (ও অ-চিত্রভিত্তিক অংশ) গুরুত্বপূর্ণ তথ্য, মূল ধারণা ও বাস্তব প্রয়োগের ভিত্তিতে তৈরি করতে হবে।
+${strictCountRule ? `০. ${strictCountRule}\n` : ''}${focusBlock}১. ৪০% চিত্রভিত্তিক ও ৬০% ধারণা/প্রয়োগভিত্তিক বণ্টন:
+   - ব্যবহারকারী চিত্রসহ প্রশ্ন নির্বাচন করেছেন। অনুরোধকৃত প্রশ্নের মোট সংখ্যার **ঠিক ৪০% প্রশ্ন চিত্রভিত্তিক** রাখতে হবে${diagramCountHint} (সংশ্লিষ্ট অধ্যায়ের পাঠ্যবই ও বোর্ডমানের প্রাসঙ্গিক চিত্রসহ)।
+   - বাকি ৬০% প্রশ্ন গুরুত্বপূর্ণ তথ্য, সংজ্ঞা, মূল ধারণা ও বাস্তব প্রয়োগের ভিত্তিতে তৈরি করতে হবে (সবগুলোতে চিত্র দিবে না)।${specificDiagramTypesHint}
 ২. আসল ও বাস্তব চিত্র (শুধুমাত্র কয়েকটি রেখা, ফাঁকা বক্স [A B] বা ফাঁকা বৃত্ত (A) সম্পূর্ণ নিষিদ্ধ):
-   - শুধুমাত্র NTRCA, শিক্ষা বোর্ড পরীক্ষা, NCTB মূল পাঠ্যবই বা নির্ভরযোগ্য মূল উৎসের আসল ও বিস্তারিত চিত্র ব্যবহার করতে হবে (যেমন: হাইড্রার কর্ষিকা/গহ্বর/পাদচাকতি, ব্যাঙ বা হৃৎপিণ্ড/কোষের গঠন, সরল দোলকের স্ট্যান্ড-সুতা-পিণ্ড-কৌণিক বিস্তার, ব্যাপন বিকার/পটাশিয়াম পারম্যাঙ্গানেট/নল, বোর পরমাণু মডেল বা রাসায়নিক বিক্রিয়া সেটআপ, জ্যামিতিক চিত্র)।
-   - কোনো অবস্থাতেই কাল্পনিক, কৃত্রিম, বা শুধু দুটি রেখা/বক্স/বৃত্ত এঁকে A, B বসাবে না।
-   - চিত্রভিত্তিক প্রতিটি প্রশ্নে \`"diagramDescription"\` ফিল্ডে বাংলা বা ইংরেজিতে স্পষ্ট করে লিখবে আসল চিত্রটি কী এবং ঠিক কোন কোন অংশে A, B, C, D তীরচিহ্ন বসবে (যেমন: "হাইড্রার লম্বচ্ছেদের বিস্তারিত চিত্র: A=কর্ষিকা, B=মুখছিদ্র, C=সিলেন্টেরন গহ্বর, D=মুকুল বা পাদচাকতি")।
-   - **সতর্কতা**: চিত্রের ভেতরে কোনো নাম বা উত্তর লেখা যাবে না — শুধু A, B, C, D দিয়ে অংশ চিহ্নিত থাকবে এবং প্রশ্নগুলো ওই চিহ্নিত A, B, C, D অংশের ভিত্তিতে তৈরি হবে।
-৩. কাঠিন্য মান বণ্টন (${difficulty === 'mixed' ? 'বাধ্যতামূলক ২০% সহজ, ৩০% মধ্যম, ৫০% কঠিন' : `নির্বাচিত মান: ${difficulty}`}):
-   - প্রশ্ন সবসময় সহজমান ২০%, মধ্যমান ৩০% এবং কঠিনমান ৫০% বজায় রাখতে হবে${difficulty !== 'mixed' ? ` (ব্যবহারকারী নির্দিষ্ট "${difficulty}" মান চাইলে সেই মানকে প্রাধান্য দিয়েও বোর্ড স্ট্যান্ডার্ড বজায় রাখবে)` : ''}।
-৪. ১০০% বোর্ড পরীক্ষায় আসার উপযোগিতা ও জিরো-অনুমান নীতি:
-   - তৈরিকৃত প্রতিটি প্রশ্ন বোর্ড পরীক্ষায় আসার সর্বোচ্চ সম্ভাবনা ও বোর্ড-মান (১০০%) নিশ্চিত করতে হবে।
-   - নির্ভরযোগ্য মূল উৎস (NCTB পাঠ্যবই, বোর্ড ও NTRCA সিলেবাস) থেকে তথ্য যাচাই করে নির্ভুল প্রশ্ন/তথ্য দিবে।
-   - অনুমান, মনগড়া বা যাচাইবিহীন কোনো তথ্য দেওয়া যাবে না। অপ্রাসঙ্গিক কিছু যোগ, বাদ বা পরিবর্তন করবে না; নির্ধারিত কাঠামো ও মান বজায় রেখে নির্ভুলভাবে তৈরি করবে।`;
+   - শুধুমাত্র NTRCA, শিক্ষা বোর্ড পরীক্ষা, NCTB মূল পাঠ্যবই বা নির্ভরযোগ্য মূল উৎসের আসল ও বিস্তারিত চিত্র ব্যবহার করতে হবে।
+   - চিত্রভিত্তিক ৪০% প্রশ্নে \`"diagramDescription"\` ফিল্ডে স্পষ্ট লিখবে আসল চিত্রটি কী এবং ঠিক কোন কোন অংশে A, B, C, D তীরচিহ্ন বসবে। বাকি ৬০% প্রশ্নে \`"diagramDescription": ""\` রাখবে।
+   - চিত্রের ভেতরে কোনো নাম বা উত্তর লেখা যাবে না — শুধু A, B, C, D দিয়ে অংশ চিহ্নিত থাকবে।
+৩. ${getDiffDirective(false)}
+৪. সংক্ষিপ্ত, বহুনির্বাচনী ও সৃজনশীল স্বতন্ত্র কাঠামো (গণিতসহ):
+   - সংক্ষিপ্ত প্রশ্ন হলে মূল পাঠ্যবইয়ের প্রামাণিক সংজ্ঞা, একক, সূত্র, কারণ-ব্যাখ্যা ও সংক্ষিপ্ত গাণিতিক সমস্যা অনুসরণ করবে।
+   - তৈরিকৃত প্রতিটি প্রশ্ন বোর্ড মান (১০০%) অনুযায়ী নির্ভুল হবে এবং কোনো উত্তর থাকবে না।`;
 }
 
 export function getSheetStandardsPrompt(subject = ''): string {
@@ -210,16 +259,16 @@ CRITICAL ILLUSTRATION RULES (MUST OBEY 100%):
 2. Canvas: <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 380 230" width="380" height="230">
 3. First element MUST be: <rect width="380" height="230" fill="#ffffff"/>
 4. Include arrow marker in <defs>:
-   <defs><marker id="arr" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6 z" fill="#0f172a"/></marker></defs>
+   <defs><marker id="arr" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6 z" fill="#000000"/></marker></defs>
 5. REALISTIC MULTI-PART DRAWING (STRICTLY FORBIDDEN: lazy empty rectangles, empty circles, or bare lines with letters inside):
-   - Use rich smooth curved <path d="M... C... Q...">, shaded/hatched fills (#f8fafc, #e2e8f0, #cbd5e1, #ffffff with stroke="#0f172a" stroke-width="1.6"), dashed lines, arcs, stippling dots, and apparatus details:
+   - Use rich smooth curved <path d="M... C... Q...">, crisp shading (#f1f5f9, #e2e8f0, #ffffff with stroke="#000000" stroke-width="1.8"), dashed lines, arcs, stippling dots, and apparatus details:
      * Biology (Hydra, Frog, Heart, Cell, Neuron, Nephron, Stomata, Leaf, Flower): Draw realistic organic body outlines with smooth Bezier curves, internal walls/layers/organelles/tentacles/chambers/blood vessels/nuclei — resembling real NCTB Biology textbook figures!
      * Chemistry (Diffusion/Effusion tube, Beaker with liquid meniscus & diffusing solute particles, Electrolysis/Galvanic cell with electrodes, beaker, electrolyte level, salt bridge, wire & voltmeter, Bohr atom with concentric orbital rings & nucleus protons/neutrons, Bunsen burner/test tube): Draw actual glassware, liquid waves, particle dots, electron shells, arrows!
      * Physics (Simple Pendulum with rigid clamp stand, ceiling hook, thread, spherical bob at mean & extreme dotted positions, angular arc; Circuit with battery cells, zigzag resistors, switch, ammeter/voltmeter circles; Convex/Concave lens/mirror with principal axis, F, C/2F, object arrow, refracted/reflected rays with arrowheads; Inclined plane/Pulley): Draw real standard textbook physics apparatus!
      * Math/Geometry (Triangles, Circles with chords/tangents/inscribed angles, Cylinders/Cones): Draw accurate proportional shapes, right-angle square markers, angle arcs, dotted auxiliary lines!
 6. STRICT LABELING RULE (ONLY A, B, C, D — ZERO PART NAMES OR ANSWERS):
    - NEVER write any Bengali words, English part names, definitions, or answers inside the SVG.
-   - Label ONLY the requested key parts using clean straight pointer lines (<line ... marker-end="url(#arr)"/>) from the outer margin pointing accurately to each specific part, with bold letters A, B, C, D (font-family="sans-serif" font-size="14" font-weight="bold" fill="#0f172a") placed cleanly at the outer end of the pointer lines without overlapping any shapes!
+   - Label ONLY the requested key parts using clean straight pointer lines (<line ... stroke="#000000" stroke-width="1.5" marker-end="url(#arr)"/>) from the outer margin pointing accurately to each specific part, with bold letters A, B, C, D (font-family="sans-serif" font-size="14" font-weight="bold" fill="#000000") placed cleanly at the outer end of the pointer lines without overlapping any shapes!
    - Never cross pointer lines. Keep everything inside viewBox 0..380 x 0..230.`;
 
   const availableKeys = getAvailableApiKeys();

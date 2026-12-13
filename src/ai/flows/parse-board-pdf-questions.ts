@@ -3,13 +3,15 @@ import { CHAPTERS_DATA } from '@/lib/subject-chapters';
 import { repairCorruptedLatex } from '@/lib/math-formatter';
 
 export interface ParseBoardPdfBatchInput {
-  mediaDataUris: string[];
+  mediaDataUris?: string[];
+  textPages?: Array<{ pageIndex: number; text: string }>;
   board: string;
   year: string;
   classId: string;
   subject: string;
   chapters?: string[];
   fixedChapter?: string;
+  keyOffset?: number;
 }
 
 export interface DiagramBoundingBox {
@@ -26,10 +28,15 @@ export interface ParsedBoardQuestion {
   content: string;
   options?: string[];
   diagramBox?: DiagramBoundingBox;
+  diagramSvgDataUri?: string;
+  detectedBoard?: string;
+  detectedYear?: string;
 }
 
 export interface ParseBoardPdfBatchOutput {
   detectedSubject?: string;
+  detectedBoard?: string;
+  detectedYear?: string;
   questions: ParsedBoardQuestion[];
 }
 
@@ -69,6 +76,10 @@ const SUBJECT_ALIAS_TO_CHAPTER_KEY: Record<string, string> = {
   'হিসাববিজ্ঞান': 'হিসাব বিজ্ঞান',
   'ফিন্যান্স ও ব্যাংকিং': 'ফিন্যান্স ও ব্যাংকিং',
   'ব্যবসায় উদ্যোগ': 'ব্যবসায় উদ্যোগ',
+  'ইসলাম ধর্ম': 'ইসলাম ধর্ম ও নৈতিক শিক্ষা',
+  'ইসলাম ও নৈতিক শিক্ষা': 'ইসলাম ধর্ম ও নৈতিক শিক্ষা',
+  'হিন্দু ধর্ম': 'হিন্দু ধর্ম ও নৈতিক শিক্ষা',
+  'হিন্দুধর্ম ও নৈতিক শিক্ষা': 'হিন্দু ধর্ম ও নৈতিক শিক্ষা',
 };
 
 function resolveOfficialSubject(rawDetected: string | undefined, classId: string, fallbackSubject: string): string {
@@ -112,12 +123,46 @@ function cleanQuestionBody(raw: string): string {
     .replace(/\\text\{([^}]+)\}/g, '$1')
     // Strip AI diagram placeholder text like [চিত্র: ...] when real cropped diagram will be attached
     .replace(/\[\s*চিত্র\s*:[^\]]*\]\s*\n?/gi, '')
+    // Strip answers / hints like "(উত্তর: গ)", "উত্তর: ...", "সমাধান:", solution blocks
+    .replace(/\(\s*উত্তর\s*[:：\-]?\s*[^)\n]+\)/gi, '')
+    .replace(/^(?:উত্তর|সঠিক উত্তর|সমাধান|Ans\.?|Answer)\s*[:：\-].*$/gim, '')
     // Remove leading serial numbers like "১। ", "১. ", "1) ", "প্রশ্ন ১:"
     .replace(/^(?:প্রশ্ন\s*(?:নং\s*)?)?[০-৯0-9]+[।.):\-]\s*/u, '')
     // Remove inline board-year citations like [ঢাকা বোর্ড-২০২৪] or (দিনাজপুর বোর্ড ২০২৩)
-    .replace(/[\[(]\s*[^\]\n)]*(?:বোর্ড|Board|সাল)[^\]\n)]*[\])]/gi, '')
+    .replace(/[\[(]\s*[^\]\n)]*(?:বোর্ড|Board|সাল|কলেজ|স্কুল|বিদ্যালয়|Academy|School|College)[^\]\n)]*[\])]/gi, '')
     .replace(/\r\n/g, '\n')
     .trim();
+}
+
+function toBnYear(raw?: string): string {
+  if (!raw) return '';
+  const cleaned = String(raw).trim();
+  const match = cleaned.match(/(?:২০|20)\d{2}|[০-৯]{4}|[0-9]{4}/);
+  if (!match) return cleaned;
+  const enToBn: Record<string, string> = { '0':'০','1':'১','2':'২','3':'৩','4':'৪','5':'৫','6':'৬','7':'৭','8':'৮','9':'৯' };
+  return match[0].replace(/[0-9]/g, d => enToBn[d] || d);
+}
+
+function sanitizeReplicatedSvgToDataUri(rawSvg?: string): string | undefined {
+  if (!rawSvg || typeof rawSvg !== 'string') return undefined;
+  const trimmed = rawSvg.replace(/^```(?:svg|xml|html)?\s*/i, '').replace(/\s*```$/i, '').trim();
+  if (!/<svg[\s>]/i.test(trimmed) || !/<\/svg>/i.test(trimmed)) return undefined;
+  const normalized = trimmed
+    .replace(/<svg\b([^>]*)>/i, (_full, attrs) => {
+      let nextAttrs = attrs;
+      if (!/xmlns=/.test(nextAttrs)) nextAttrs += ' xmlns="http://www.w3.org/2000/svg"';
+      if (!/style=/.test(nextAttrs)) nextAttrs += ' style="background:#ffffff;color:#000000"';
+      return `<svg${nextAttrs}>`;
+    })
+    // Ensure all lines/strokes are dark pure black and crisp for print
+    .replace(/stroke\s*=\s*["'](?:#(?:[3-9a-fA-F]{3,6})|gray|grey|silver|slate)["']/gi, 'stroke="#000000"')
+    .replace(/stroke-width\s*=\s*["']0?\.[1-9]["']/gi, 'stroke-width="1.6"');
+
+  try {
+    return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(normalized)}`;
+  } catch {
+    return undefined;
+  }
 }
 
 function normalizeCreativeSubQuestions(raw: string): string {
@@ -279,7 +324,7 @@ function tryParseJsonWithRepair(jsonCandidate: string): any {
   }
 }
 
-function extractJsonPayload(rawText: string): { detectedSubject?: string; questions?: any[] } {
+function extractJsonPayload(rawText: string): { detectedSubject?: string; detectedBoard?: string; detectedYear?: string; questions?: any[] } {
   const cleaned = rawText
     .replace(/^```(?:json)?\s*/i, '')
     .replace(/\s*```$/i, '')
@@ -313,10 +358,13 @@ function extractJsonPayload(rawText: string): { detectedSubject?: string; questi
 }
 
 export async function parseBoardPdfBatch(input: ParseBoardPdfBatchInput): Promise<ParseBoardPdfBatchOutput> {
-  const { mediaDataUris, board, year, classId, subject, chapters, fixedChapter } = input;
-  if (!mediaDataUris || mediaDataUris.length === 0) {
+  const { mediaDataUris = [], textPages = [], board, year, classId, subject, chapters, fixedChapter, keyOffset = 0 } = input;
+  if ((!mediaDataUris || mediaDataUris.length === 0) && (!textPages || textPages.length === 0)) {
     return { questions: [] };
   }
+
+  const isAutoBoard = !board || board === 'auto' || board === 'বোর্ড পরীক্ষা' || /স্বয়ংক্রিয়|auto/i.test(board);
+  const isAutoYear = !year || year === 'auto' || /স্বয়ংক্রিয়|auto/i.test(year);
 
   const clsSubjectMap = CHAPTERS_DATA[String(classId)] || {};
   const allSubjectsInClass = Object.keys(clsSubjectMap);
@@ -333,47 +381,59 @@ export async function parseBoardPdfBatch(input: ParseBoardPdfBatchInput): Promis
         ? `নিচে এই বিষয়ের অফিশিয়াল অধ্যায় তালিকা দেওয়া হলো। প্রতিটি প্রশ্নের "chapter" ফিল্ডে তালিকা থেকে হুবহু সবচেয়ে উপযুক্ত অধ্যায়ের নাম বসাতে হবে:\n${officialChapters.map((c, i) => `${i + 1}. ${c}`).join('\n')}`
         : `প্রতিটি প্রশ্নের বিষয়বস্তু অনুযায়ী সঠিক বাংলা অধ্যায়ের নাম "chapter" ফিল্ডে লিখুন।`;
 
-  const promptText = `আপনি একজন অভিজ্ঞ NCTB বোর্ড প্রশ্ন বিশ্লেষক ও নির্ভুল বাংলা OCR বিশেষজ্ঞ।
-প্রদত্ত বোর্ড প্রশ্নপত্রের ডকুমেন্ট/পৃষ্ঠাসমূহ থেকে **অবশ্যই** সবকটি প্রকৃত পরীক্ষা-প্রশ্ন নিখুঁত ইউনিকোড বাংলা/ইংরেজি টেক্সটে উদ্ধার করুন।
+  const boardYearInstruction = isAutoBoard || isAutoYear
+    ? `**বোর্ড / স্কুল / প্রতিষ্ঠান ও সাল সনাক্তকরণ (অত্যন্ত গুরুত্বপূর্ণ)**:
+   - ব্যবহারকারী ${isAutoBoard ? 'বোর্ডের/প্রতিষ্ঠানের নাম' : ''}${isAutoBoard && isAutoYear ? ' ও ' : ''}${isAutoYear ? 'পরীক্ষার সাল' : ''} "অটো সনাক্ত" রেখেছেন।
+   - প্রতিটি পৃষ্ঠার শীর্ষ শিরোনাম, হেডার, ওয়াটারমার্ক এবং প্রতিটি প্রশ্নের পাশে বা শেষে থাকা ট্যাগ (যেমন: [ঢাকা বোর্ড-২০২৪], [রা. বো. ২৩], অথবা "ভিকারুননিসা নূন স্কুল এন্ড কলেজ - নির্বাচনী পরীক্ষা ২০২৫") নিখুঁতভাবে পড়ুন।
+   - একটি ফাইলে একাধিক স্কুল, কলেজ বা বোর্ডের প্রশ্ন থাকলে **প্রতিটি প্রশ্নের** নিজস্ব \`"detectedBoard"\` (বোর্ডের নাম যেমন "ঢাকা বোর্ড" অথবা স্কুল/কলেজের নাম যেমন "রাজউক উত্তরা মডেল কলেজ") এবং \`"detectedYear"\` (বাংলা সংখ্যায় সাল যেমন "২০২৪", "২০২৫") আলাদাভাবে নির্ভুলভাবে লিখুন!`
+    : `- বোর্ড (নির্বাচিত): ${board} (তবে প্রশ্নে ভিন্ন বোর্ড/স্কুল ট্যাগ থাকলে \`detectedBoard\`-এ তা দিন)\n- সাল (নির্বাচিত): ${year}`;
 
-প্রেক্ষাপট (ব্যবহারকারীর নির্বাচিত ডিফল্ট):
+  const promptText = `আপনি একজন অভিজ্ঞ NCTB বোর্ড প্রশ্ন বিশ্লেষক, জ্যামিতিক/বৈজ্ঞানিক চিত্র SVG অঙ্কন বিশেষজ্ঞ ও নির্ভুল বাংলা OCR বিশেষজ্ঞ।
+প্রদত্ত বোর্ড বা স্কুল/কলেজ প্রশ্নপত্রের ডকুমেন্ট/পৃষ্ঠাসমূহ থেকে **অবশ্যই** সবকটি প্রকৃত পরীক্ষা-প্রশ্ন নিখুঁত ইউনিকোড বাংলা/ইংরেজি টেক্সটে উদ্ধার করুন।
+
+প্রেক্ষাপট:
 - শ্রেণি: ${classId}ম/ষ্ঠ শ্রেণি
-- বিষয় (ডিফল্ট): ${subject} (সতর্কতা: যদি ডকুমেন্টে অন্য কোনো বিষয় যেমন পদার্থবিজ্ঞান, রসায়ন, গণিত, জীববিজ্ঞান ইত্যাদি থাকে, তবুও কোনো প্রশ্ন বাদ দিবেন না — ডকুমেন্টের আসল সব প্রশ্ন উদ্ধার করবেন এবং \`detectedSubject\`-এ আসল বিষয়টির নাম লিখবেন!)
-- বোর্ড: ${board}
-- সাল: ${year}
+- বিষয় (ডিফল্ট): ${subject} (ডকুমেন্টে অন্য কোনো বিষয় থাকলে কোনো প্রশ্ন বাদ দিবেন না — \`detectedSubject\`-এ আসল বিষয় দিন!)
+${boardYearInstruction}
 
 ${chaptersInstruction}
 
 কঠোর নিয়মাবলি (অবশ্যই মানতে হবে):
-১. **অপ্রয়োজনীয় লেখা সম্পূর্ণ বাদ দিন**:
-   - প্রতিষ্ঠানের/বোর্ডের নাম, পরীক্ষার শিরোনাম, বিষয় কোড, সময়, পূর্ণমান, "বিশেষ দ্রষ্টব্য", "যেকোনো ৫টি/৭টি প্রশ্নের উত্তর দাও", বিভাগীয় নির্দেশনা, উত্তরপত্রের ইঙ্গিত, পৃষ্ঠা নম্বর বা ওয়াটারমার্ক লেখা বাদ দিন।
-   - প্রশ্নের ভেতরে থাকা অতিরিক্ত বোর্ড-সাল ট্যাগ যেমন "[ঢাকা বোর্ড-২০২৪]" এবং শুরুর নম্বর ("১।", "২.") বাদ দিন।
+১. **অপ্রয়োজনীয় লেখা, উত্তর ও শিরোনাম সম্পূর্ণ বাদ দিন**:
+   - প্রতিষ্ঠানের/বোর্ডের নাম (প্রশ্নের মূল বডি থেকে), পরীক্ষার শিরোনাম, বিষয় কোড, সময়, পূর্ণমান, "বিশেষ দ্রষ্টব্য", "যেকোনো ৫টি/৭টি প্রশ্নের উত্তর দাও", বিভাগীয় নির্দেশনা, পৃষ্ঠা নম্বর, ওয়াটারমার্ক লেখা বাদ দিন।
+   - **যেকোনো প্রশ্নের উত্তর বা সমাধান সম্পূর্ণভাবে মুছে দিন**: যেমন \`(উত্তর: গ)\`, \`উত্তর: ...\`, \`সমাধান:\`, বা প্রশ্নের নিচে থাকা উত্তরমালা ছক—কোনো উত্তর রাখবেন না, **শুধুমাত্র পরিষ্কার প্রশ্ন রাখুন**।
+   - প্রশ্নের ভেতরে থাকা অতিরিক্ত "[ঢাকা বোর্ড-২০২৪]" ট্যাগ ও শুরুর ক্রমিক নম্বর ("১।", "২.") বাদ দিন।
 ২. **কেবল ৩টি ধরনে ভাগ করুন**:
-   - \`"creative"\` (সৃজনশীল): উদ্দীপক (যদি কোনো ছক/সারণি থাকে তবে সুন্দর টেক্সট আকারে রাখুন) + \`ক.\`, \`খ.\`, \`গ.\`, \`ঘ.\` (গণিত হলে ক, খ, গ) প্রতিটি উপ-প্রশ্ন নতুন লাইনে লিখুন।
-   - \`"mcq"\` (বহুনির্বাচনী): মূল প্রশ্নটি \`"content"\`-এ এবং **অবশ্যই ৪টি অপশনই** (ক, খ, গ, ঘ — কোনোটিই বাদ না দিয়ে) \`"options"\` অ্যারেতে ["অপশন ক", "অপশন খ", "অপশন গ", "অপশন ঘ"] আকারে দিন (অপশনের শুরুতে "(ক)" বা "ক." লিখবেন না)। সতর্কতা: প্রশ্নপত্রে অপশনগুলো অনেক সময় এক লাইনে পাশাপাশি \`(ক) ... (খ) ... (গ) ... (ঘ) ...\` অথবা ২×২ গ্রিডে (\`(ক) ... (খ) ...\` নিচে \`(গ) ... (ঘ) ...\`) থাকে — ডানদিকের (খ) ও (ঘ) অপশন কখনোই বাদ দিবেন না। বহুপদী সমাপ্তিসূচক (i, ii, iii) বা অভিন্ন তথ্যভিত্তিক উদ্দীপক থাকলে \`"content"\`-এ রাখুন।
+   - \`"creative"\` (সৃজনশীল): উদ্দীপক + \`ক.\`, \`খ.\`, \`গ.\`, \`ঘ.\` (গণিত হলে ক, খ, গ) প্রতিটি উপ-প্রশ্ন নতুন লাইনে লিখুন।
+   - \`"mcq"\` (বহুনির্বাচনী): মূল প্রশ্ন \`"content"\`-এ এবং **৪টি অপশনই** \`"options"\` অ্যারেতে ["অপশন ক", "অপশন খ", "অপশন গ", "অপশন ঘ"] আকারে দিন। কোনো উত্তর টিক বা হাইলাইট রাখবেন না।
    - \`"short"\` (সংক্ষিপ্ত): সংক্ষিপ্ত প্রশ্নগুলো \`"content"\`-এ লিখুন।
-৩. **বানান, বাংলা ও গাণিতিক প্রতীক (অত্যন্ত সতর্কতা)**:
-   - কখনোই হিন্দি/দেবনাগরী অক্ষর (যেমন बि) ব্যবহার করবেন না; শুধু খাঁটি বাংলা ইউনিকোড ব্যবহার করুন। ওয়াটারমার্কের কারণে বাংলা বানান বিকৃত করবেন না (যেমন: "হুকের সূত্র", "বিভব শক্তি", "সরণের অনুপাত", "1 C", "2য় মোটর")।
-   - ভগ্নাংশ \`$\\frac{a}{b}$\`, বর্গমূল \`$\\sqrt{x}$\`, ঘাত \`$x^2$\`, পাদলিপি \`$x_1$\`, কোণ \`$\\angle ABC$\`, ত্রিভুজ \`$\\triangle ABC$\`, ডিগ্রি \`$^\\circ$\` লিখুন; সাধারণ একক ও সংখ্যা (যেমন \`15 cm\`, \`220 Volt\`, \`30°C\`, \`10 kg\`) পরিষ্কারভাবে লিখুন এবং কখনোই ব্যাকটিক (\`) চিহ্ন ব্যবহার করবেন না।
-৪. **প্রশ্নের চিত্র / ডায়াগ্রাম**:
-   - প্রদত্ত ইমেজগুলোর \`pageIndex\` হলো \`0\` থেকে \`${mediaDataUris.length - 1}\` পর্যন্ত।
-   - কোনো প্রশ্নে জ্যামিতিক চিত্র, গ্রাফ, বর্তনী, আলোক রশ্মিচিত্র, রসায়ন বা জীববিজ্ঞানের ডায়াগ্রাম থাকলে, চিত্রটির চারপাশের নিখুঁত স্থানাঙ্ক (\`0\` থেকে \`1000\` স্কেলে) \`"diagramBox": { "pageIndex": 0, "ymin": 120, "xmin": 150, "ymax": 380, "xmax": 480 }\` আকারে দিন (সব লেবেল যেন ভেতরে থাকে; পুরো প্রশ্ন নয়, শুধু চিত্রটুকু)। যে প্রশ্নে চিত্র নেই সেখানে \`"diagramBox"\` দিবেন না।
-৫. **২-কলাম লেআউট ও প্রতিটি প্রশ্ন আলাদা রাখা (অত্যন্ত গুরুত্বপূর্ণ)**:
-   - বোর্ড প্রশ্নপত্রে প্রায়ই বাম কলামে (যেমন ১, ২, ৩, ৪) ও ডান কলামে (যেমন ৫, ৬, ৭, ৮) প্রশ্ন থাকে।
-   - আগে বাম কলামের প্রতিটি প্রশ্ন ওপর থেকে নিচে, এরপর ডান কলামের প্রতিটি প্রশ্ন ওপর থেকে নিচে পড়ুন। প্রতিটি নম্বরযুক্ত প্রশ্ন (\`১।\`, \`২।\` ... \`৮।\`) অবশ্যই আলাদা অবজেক্ট হিসেবে রাখুন — কোনো দুটি প্রশ্ন কখনোই একসাথে জোড়া লাগাবেন না এবং একটি প্রশ্নও বাদ দিবেন না।
+৩. **বানান, বাংলা ও গাণিতিক প্রতীক**:
+   - শুধু খাঁটি বাংলা ইউনিকোড ব্যবহার করুন (কখনো হিন্দি/দেবনাগরী নয়)।
+   - ভগ্নাংশ \`$\\frac{a}{b}$\`, বর্গমূল \`$\\sqrt{x}$\`, ঘাত \`$x^2$\`, পাদলিপি \`$x_1$\`, কোণ \`$\\angle ABC$\`, ত্রিভুজ \`$\\triangle ABC$\`, ডিগ্রি \`$^\\circ$\` লিখুন; ব্যাকটিক (\`) ব্যবহার করবেন না।
+৪. **চিত্র হুবহু অঙ্কন (\`diagramSvg\`) ও \`diagramBox\` (অত্যন্ত গুরুত্বপূর্ণ)**:
+   - প্রদত্ত পৃষ্ঠাগুলোতে কোনো প্রশ্নের সাথে জ্যামিতিক চিত্র, গ্রাফ, বর্তনী, বলবিদ্যা/আলোক রশ্মিচিত্র, রসায়ন বা জীববিজ্ঞানের ডায়াগ্রাম থাকলে, মূল চিত্রটি ভালোভাবে পর্যবেক্ষণ করে **হুবহু একই আকৃতি, একই কৌণিক বিন্যাস, একই অক্ষর (A, B, C, O), একই সংখ্যা/পরিমাপ (5 cm, 60°, 10Ω) ও তীরচিহ্নসহ কোনো পরিবর্তন না করে** ঝকঝকে কালো-সাদা ভেক্টর SVG তৈরি করে \`"diagramSvg"\` ফিল্ডে দিন!
+   - SVG নিয়ম: \`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 260 170" width="260" height="170">...</svg>\` — background সাদা (\`#ffffff\`), সব রেখা ও অক্ষ \`stroke="#000000" stroke-width="1.8" fill="none"\` এবং সব টেক্সট \`fill="#000000" font-weight="bold" font-size="13"\` রাখুন।
+   - সাথে (যদি ইমেজ পেজ থাকে) \`"diagramBox": { "pageIndex": 0, "ymin": ..., "xmin": ..., "ymax": ..., "xmax": ... }\`ও দিন (0..1000 স্কেলে)। চিত্র না থাকলে দুটিই বাদ দিন।
+৫. **২-কলাম লেআউট ও প্রতিটি প্রশ্ন আলাদা রাখা**:
+   - বাম কলাম থেকে ওপর-নিচে পড়ে ডান কলামে যান। একটি প্রশ্নও বাদ দিবেন না।
 ৬. **আউটপুট ফরম্যাট (শুধুমাত্র বৈধ JSON)**:
 {
-  "detectedSubject": "ডকুমেন্টের আসল বিষয়ের নাম",
+  "detectedSubject": "আসল বিষয়ের নাম",
+  "detectedBoard": "পৃষ্ঠার মূল বোর্ড বা স্কুল/কলেজের নাম",
+  "detectedYear": "২০২৪",
   "questions": [
     {
       "type": "creative",
-      "chapter": "উপরের তালিকা থেকে হুবহু অধ্যায়ের নাম",
-      "content": "উদ্দীপক এখানে...\\nক. প্রশ্ন...\\nখ. প্রশ্ন...\\nগ. প্রশ্ন...\\nঘ. প্রশ্ন...",
+      "chapter": "তালিকা থেকে হুবহু অধ্যায়ের নাম",
+      "detectedBoard": "ঢাকা বোর্ড বা স্কুলের নাম",
+      "detectedYear": "২০২৪",
+      "content": "উদ্দীপক...\\nক. প্রশ্ন...\\nখ. প্রশ্ন...\\nগ. প্রশ্ন...\\nঘ. প্রশ্ন...",
+      "diagramSvg": "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 240 160'>...</svg>",
       "diagramBox": { "pageIndex": 0, "ymin": 120, "xmin": 150, "ymax": 320, "xmax": 460 }
     }
   ]
 }
-যদি প্রদত্ত পৃষ্ঠাগুলোতে কোনো প্রশ্নই না থাকে তবে \`{"detectedSubject": "${subject}", "questions": []}\` দিন।`;
+যদি কোনো প্রশ্ন না থাকে তবে \`{"detectedSubject": "${subject}", "questions": []}\` দিন।`;
 
   const promptParts: Array<{ text: string } | { media: { url: string; contentType?: string } }> = [
     { text: promptText },
@@ -388,8 +448,12 @@ ${chaptersInstruction}
     }
   });
 
+  textPages.forEach(tp => {
+    promptParts.push({ text: `\n--- পৃষ্ঠা টেক্সট (pageIndex=${tp.pageIndex}) ---\n${tp.text}` });
+  });
+
   const parseDiagramBox = (rawBox: any): DiagramBoundingBox | undefined => {
-    if (!rawBox || typeof rawBox !== 'object') return undefined;
+    if (!rawBox || typeof rawBox !== 'object' || mediaDataUris.length === 0) return undefined;
     const pageIndex = Number(rawBox.pageIndex ?? 0);
     const ymin = Number(rawBox.ymin);
     const xmin = Number(rawBox.xmin);
@@ -417,19 +481,32 @@ ${chaptersInstruction}
     };
   };
 
-  const availableKeys = getAvailableApiKeys();
+  const allKeys = getAvailableApiKeys();
+  const rotatedKeys = allKeys.length > 1
+    ? allKeys.map((_, i) => allKeys[(i + (Math.abs(keyOffset) % allKeys.length)) % allKeys.length])
+    : allKeys;
+
+  const isTextOnly = mediaDataUris.length === 0 && textPages.length > 0;
   const modelsToTry = Array.from(
-    new Set([
-      'googleai/gemini-3-flash-preview',
-      'googleai/gemini-3.1-flash-lite',
-      'googleai/gemini-flash-lite-latest',
-      'googleai/gemini-flash-latest',
-      ...CANDIDATE_MODELS,
-    ])
+    new Set(
+      isTextOnly
+        ? [
+            'googleai/gemini-3.1-flash-lite',
+            'googleai/gemini-flash-lite-latest',
+            'googleai/gemini-3-flash-preview',
+            ...CANDIDATE_MODELS,
+          ]
+        : [
+            'googleai/gemini-3-flash-preview',
+            'googleai/gemini-3.1-flash-lite',
+            'googleai/gemini-flash-lite-latest',
+            ...CANDIDATE_MODELS,
+          ]
+    )
   );
   let lastError: any = null;
 
-  for (const key of availableKeys) {
+  for (const key of rotatedKeys) {
     for (const model of modelsToTry) {
       try {
         const client = createAiClient(key, model);
@@ -449,6 +526,9 @@ ${chaptersInstruction}
         const resolvedSubject = fixedChapter
           ? subject
           : resolveOfficialSubject(parsedJson?.detectedSubject, classId, subject);
+        const batchDetectedBoard = String(parsedJson?.detectedBoard || '').trim();
+        const batchDetectedYear = toBnYear(parsedJson?.detectedYear);
+
         const targetChapters = getChaptersList(classId, resolvedSubject, resolvedSubject === subject ? chapters : undefined);
         const rawList = Array.isArray(parsedJson?.questions) ? parsedJson.questions : [];
         const normalized: ParsedBoardQuestion[] = [];
@@ -465,6 +545,16 @@ ${chaptersInstruction}
 
           const chapter = fixedChapter || snapChapterToOfficial(item.chapter, targetChapters);
           const diagramBox = parseDiagramBox(item.diagramBox);
+          const diagramSvgDataUri = sanitizeReplicatedSvgToDataUri(item.diagramSvg);
+          const itemBoard = String(item.detectedBoard || batchDetectedBoard || '').trim();
+          const itemYear = toBnYear(item.detectedYear || batchDetectedYear);
+
+          const metaFields = {
+            ...(diagramBox ? { diagramBox } : {}),
+            ...(diagramSvgDataUri ? { diagramSvgDataUri } : {}),
+            ...(itemBoard ? { detectedBoard: itemBoard } : {}),
+            ...(itemYear ? { detectedYear: itemYear } : {}),
+          };
 
           if (qType === 'mcq') {
             const { stem, options } = extractMcqStemAndOptions(
@@ -477,7 +567,7 @@ ${chaptersInstruction}
               chapter,
               content: stem,
               options,
-              ...(diagramBox ? { diagramBox } : {}),
+              ...metaFields,
             });
           } else if (qType === 'creative') {
             const content = normalizeCreativeSubQuestions(String(item.content));
@@ -486,7 +576,7 @@ ${chaptersInstruction}
               type: 'creative',
               chapter,
               content,
-              ...(diagramBox ? { diagramBox } : {}),
+              ...metaFields,
             });
           } else {
             const content = cleanQuestionBody(String(item.content))
@@ -497,13 +587,15 @@ ${chaptersInstruction}
               type: 'short',
               chapter,
               content,
-              ...(diagramBox ? { diagramBox } : {}),
+              ...metaFields,
             });
           }
         }
 
         return {
           detectedSubject: resolvedSubject,
+          ...(batchDetectedBoard ? { detectedBoard: batchDetectedBoard } : {}),
+          ...(batchDetectedYear ? { detectedYear: batchDetectedYear } : {}),
           questions: normalized,
         };
       } catch (err: any) {

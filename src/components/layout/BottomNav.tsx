@@ -3,7 +3,7 @@
 import { Suspense, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useSearchParams, useRouter } from 'next/navigation';
-import { LayoutDashboard, PlusCircle, Settings, BookOpen, Library, Users, NotebookPen, BookOpenText, Search, Edit3 } from 'lucide-react';
+import { LayoutDashboard, PlusCircle, Settings, BookOpen, Library, Users, NotebookPen, BookOpenText, Search, Edit3, BrainCircuit } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useUser } from '@/firebase';
 import { useAuth as useAppAuth } from '@/hooks/useAuth';
@@ -47,6 +47,8 @@ function BottomNavContent() {
       targetPath = '/board-books';
     } else if (q.includes('ডায়েরি') || q.includes('ডায়েরি') || q.includes('ডাইরী')) {
       targetPath = '/diary';
+    } else if (q.includes('ব্যাংক') || q.includes('question bank')) {
+      targetPath = '/question-bank';
     } else if (q.includes('প্রশ্ন') || q.includes('তৈরি')) {
       targetPath = '/create-question';
     } else if (q.includes('প্রোফাইল') || q.includes('শিক্ষার্থী তথ্য')) {
@@ -99,6 +101,7 @@ function BottomNavContent() {
     { label: 'বোর্ড বই', icon: BookOpenText, href: '/board-books', perms: ['view:board-books', 'manage:board-books', 'view:content-module'] },
     { label: 'ডায়েরি', icon: NotebookPen, href: '/diary', perms: ['view:diary', 'manage:diary'] },
     { label: 'প্রশ্ন তৈরি', icon: PlusCircle, href: '/create-question', perms: ['view:create-questions', 'create:questions', 'view:questions-module'] },
+    { label: 'প্রশ্ন ব্যাংক', icon: BrainCircuit, href: '/question-bank', perms: ['view:question-bank', 'manage:questions', 'view:questions-module'] },
     { label: 'শিট তৈরি', icon: BookOpen, href: '/create-lecture-sheet', perms: ['view:lecture-sheets', 'create:lecture-sheets', 'manage:lecture-sheets'] },
     { label: 'শিক্ষার্থী', icon: Users, href: '/students', perms: ['view:students', 'manage:students', 'view:students-module'] },
     { label: 'লাইব্রেরি', icon: Library, href: '/my-questions', perms: ['view:my-questions', 'manage:my-questions', 'view:question-bank'] },

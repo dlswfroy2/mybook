@@ -26,7 +26,9 @@ import {
   Split,
   Cloud,
   RefreshCw,
-  FileUp
+  FileUp,
+  Hash,
+  Droplets
 } from 'lucide-react';
 import { BoardPdfUploadDialog } from '@/components/question-bank/BoardPdfUploadDialog';
 import { AnswerSheetAiDialog } from '@/components/question-bank/AnswerSheetAiDialog';
@@ -425,7 +427,7 @@ function renderMcqFormatted(
       />
       {imageUrl && (
         <div className="my-1.5 flex justify-center break-inside-avoid">
-          <img src={imageUrl} alt="প্রশ্নের চিত্র" className="max-w-full sm:max-w-[92%] max-h-36 print:max-h-28 object-contain" />
+          <img src={imageUrl} alt="প্রশ্নের চিত্র" className="print-diagram-img max-w-full sm:max-w-[92%] max-h-36 print:max-h-28 object-contain" />
         </div>
       )}
       {/* Options grid */}
@@ -467,7 +469,7 @@ function renderCreativeWithDiagram(content: string, subject: string, imageUrl?: 
           <div dangerouslySetInnerHTML={{ __html: formatContentWithBoardMarks(stimulus, { subject }) }} />
         )}
         <div className="my-1.5 flex justify-center break-inside-avoid">
-          <img src={imageUrl} alt="উদ্দীপকের চিত্র" className="max-w-[95%] max-h-44 print:max-h-36 object-contain" />
+          <img src={imageUrl} alt="উদ্দীপকের চিত্র" className="print-diagram-img max-w-[95%] max-h-44 print:max-h-36 object-contain" />
         </div>
         {subQuestions && (
           <div dangerouslySetInnerHTML={{ __html: formatContentWithBoardMarks(subQuestions, { subject }) }} />
@@ -480,10 +482,126 @@ function renderCreativeWithDiagram(content: string, subject: string, imageUrl?: 
     <div className="math-rendered space-y-1">
       <div dangerouslySetInnerHTML={{ __html: formatContentWithBoardMarks(content, { subject }) }} />
       <div className="my-1.5 flex justify-center break-inside-avoid">
-        <img src={imageUrl} alt="প্রশ্নের চিত্র" className="max-w-[95%] max-h-44 print:max-h-36 object-contain" />
+        <img src={imageUrl} alt="প্রশ্নের চিত্র" className="print-diagram-img max-w-[95%] max-h-44 print:max-h-36 object-contain" />
       </div>
     </div>
   );
+}
+
+/** Auto NCTB subject code lookup (editable in Print Setup) */
+function getAutoSubjectCode(classId: string, subject: string): string {
+  const s = (subject || '').trim().toLowerCase();
+  const c = String(classId || '').trim();
+  const isHigher = c === '11' || c === '12';
+  const rules: Array<[RegExp, string]> = [
+    [/বাংলা.*১ম|বাংলা প্রথম|bangla\s*1/i, isHigher ? '১০১' : '১০১'],
+    [/বাংলা.*২য়|বাংলা দ্বিতীয়|bangla\s*2/i, isHigher ? '১০২' : '১০২'],
+    [/^বাংলা$|বাংলা সাহিত্য|bangla/i, '১০১'],
+    [/ইংরেজি.*১ম|ইংরেজি প্রথম|english\s*1/i, '১০৭'],
+    [/ইংরেজি.*২য়|ইংরেজি দ্বিতীয়|english\s*2/i, '১০৮'],
+    [/^ইংরেজি$|^english$/i, '১০৭'],
+    [/উচ্চতর\s*গণিত|higher\s*math/i, isHigher ? '২৬৫' : '১২৬'],
+    [/^গণিত$|সাধারণ\s*গণিত|math/i, c === '6' || c === '7' || c === '8' ? '১০৯' : '১০৯'],
+    [/পদার্থ|physics/i, isHigher ? '১৭৪' : '১৩৬'],
+    [/রসায়ন|রসায়ন|chemistry/i, isHigher ? '১৭৬' : '১৩৭'],
+    [/জীববিজ্ঞান|biology/i, isHigher ? '১৭৮' : '১৩৮'],
+    [/বিজ্ঞান|science/i, '১২৭'],
+    [/তথ্য\s*ও\s*যোগাযোগ|ict/i, isHigher ? '২৭৫' : '১৫৪'],
+    [/হিন্দু/i, '১১২'],
+    [/খ্রিষ্ট|খ্রিস্ট/i, '১১৩'],
+    [/বৌদ্ধ/i, '১১৪'],
+    [/ইসলাম|ধর্ম|নৈতিক/i, '১১১'],
+    [/ভূগোল|geography/i, '১১০'],
+    [/ইতিহাস|history/i, '১৫৩'],
+    [/পৌরনীতি|civics/i, '১৪০'],
+    [/অর্থনীতি|economics/i, '১৪১'],
+    [/বাংলাদেশ\s*ও\s*বিশ্ব|বাওবি|bgs/i, '১৫০'],
+    [/হিসাব|accounting/i, isHigher ? '২৫৩' : '১৪৬'],
+    [/ব্যবসায়|ব্যবসায়|business/i, '১৪৩'],
+    [/ফিন্যান্স|ব্যাংকিং|finance/i, '১৫২'],
+    [/কৃষি|agriculture/i, '১৩৪'],
+    [/গার্হস্থ্য|home\s*science/i, '১৫১'],
+  ];
+  for (const [rx, code] of rules) {
+    if (rx.test(s)) return code;
+  }
+  return c === '6' || c === '7' || c === '8' ? '১০৫' : '১০০';
+}
+
+/** Deterministic shuffled MCQ generator for 4 authentic board sets (ক, খ, গ, ঘ) */
+function shuffleMcqsForSet(mcqs: BankQuestion[], setIndex: number): BankQuestion[] {
+  if (setIndex === 0 || mcqs.length === 0) return mcqs;
+  const seededRand = (seedInput: string) => {
+    let h = 2166136261 + setIndex * 9973;
+    for (let i = 0; i < seedInput.length; i++) {
+      h ^= seedInput.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return () => {
+      h += 0x6D2B79F5;
+      let t = Math.imul(h ^ (h >>> 15), 1 | h);
+      t ^= t + Math.imul(t ^ (t >>> 7), 61 | t);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  };
+
+  const rand = seededRand(`set-${setIndex}-${mcqs.map(m => m.id).join(',')}`);
+  const cloned = [...mcqs];
+  for (let i = cloned.length - 1; i > 0; i--) {
+    const j = Math.floor(rand() * (i + 1));
+    [cloned[i], cloned[j]] = [cloned[j], cloned[i]];
+  }
+  if (cloned.length > 1 && cloned[0]?.id === mcqs[0]?.id) {
+    const shift = setIndex % cloned.length || 1;
+    const rotated = [...cloned.slice(shift), ...cloned.slice(0, shift)];
+    cloned.splice(0, cloned.length, ...rotated);
+  }
+
+  const cleanOpt = (s: string) => s.replace(/^\(?[ক-ঘa-d]\)?[.)।]?\s*/i, '').trim();
+  const letters = ['(ক)', '(খ)', '(গ)', '(ঘ)'];
+
+  return cloned.map((q, idx) => {
+    let cleaned = q.content.replace(/^[০-৯0-9]+[।.)]\s*/, '').trim();
+    let stem = cleaned;
+    let opts: string[] = [];
+
+    if (q.options && q.options.length > 0) {
+      for (const raw of q.options) {
+        const inline = splitInlineMcqOptionsFromText(String(raw || ''));
+        if (inline.length >= 2) opts.push(...inline.map(cleanOpt).filter(Boolean));
+        else {
+          const c = cleanOpt(String(raw || ''));
+          if (c) opts.push(c);
+        }
+      }
+    }
+    if (opts.length < 4) {
+      const marker = /(?:^|\n|\s)(?:\(([কaA])\)|([কaA])[.)।])\s*/;
+      const m = cleaned.match(marker);
+      if (m && m.index !== undefined) {
+        stem = cleaned.slice(0, m.index).trim();
+        const parts = splitInlineMcqOptionsFromText(cleaned.slice(m.index).trim()).map(cleanOpt).filter(Boolean);
+        if (parts.length >= 2) opts = parts.slice(0, 4);
+      }
+    }
+
+    if (opts.length === 4) {
+      const hasFixedLast = /উপরের\s*সব|সবগুলো|কোনটিই\s*নয়|কোনোটিই\s*নয়|i,\s*ii\s*ও\s*iii/i.test(opts[3]);
+      const optRand = seededRand(`${q.id}-set-${setIndex}-${idx}`);
+      const limit = hasFixedLast ? 3 : 4;
+      const shuffled = [...opts];
+      for (let i = limit - 1; i > 0; i--) {
+        const j = Math.floor(optRand() * (i + 1));
+        [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+      }
+      return {
+        ...q,
+        content: stem,
+        options: shuffled.map((txt, i) => `${letters[i]} ${txt}`),
+      };
+    }
+    return q;
+  });
 }
 
 export default function QuestionBankPage() {
@@ -504,7 +622,8 @@ export default function QuestionBankPage() {
   const [selectedClass, setSelectedClass] = useState<string>('9');
   const [selectedSubject, setSelectedSubject] = useState<string>('গণিত');
   const [selectedChapter, setSelectedChapter] = useState<string>('all');
-  const [selectedBoardFilter, setSelectedBoardFilter] = useState<string>('all');
+  const [selectedBoardNameFilter, setSelectedBoardNameFilter] = useState<string>('all');
+  const [selectedYearFilter, setSelectedYearFilter] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
 
   // Interactive Tab: 'all' | 'creative' | 'mcq' | 'short'
@@ -523,6 +642,12 @@ export default function QuestionBankPage() {
   const [examName, setExamName] = useState('মূল্যায়ন পরীক্ষা');
   const [examTime, setExamTime] = useState('২ ঘণ্টা ৩০ মিনিট');
   const [examTotalMarks, setExamTotalMarks] = useState('১০০');
+  const [subjectCode, setSubjectCode] = useState(() => getAutoSubjectCode('9', 'গণিত'));
+  const [questionSetOption, setQuestionSetOption] = useState<'auto' | 'ক' | 'খ' | 'গ' | 'ঘ' | 'all4' | 'none'>('auto');
+  const [activeSetPreview, setActiveSetPreview] = useState<'all' | 'ক' | 'খ' | 'গ' | 'ঘ'>('all');
+  const [watermarkEnabled, setWatermarkEnabled] = useState(false);
+  const [watermarkText, setWatermarkText] = useState('টপ গ্রেড টিউটোরিয়ালস');
+  const [watermarkOpacity, setWatermarkOpacity] = useState<'0.06' | '0.10' | '0.15'>('0.10');
 
   // Section headline, inclusion & instruction configs
   const [includeCreative, setIncludeCreative] = useState(true);
@@ -647,8 +772,13 @@ export default function QuestionBankPage() {
   useEffect(() => {
     if (appName) {
       setInstitutionName(appName);
+      setWatermarkText(prev => (!prev || prev === 'টপ গ্রেড টিউটোরিয়ালস' ? appName : prev));
     }
   }, [appName]);
+
+  useEffect(() => {
+    setSubjectCode(getAutoSubjectCode(selectedClass, selectedSubject));
+  }, [selectedClass, selectedSubject]);
 
   // Available subjects for selected class
   const availableSubjects = useMemo(() => {
@@ -680,7 +810,7 @@ export default function QuestionBankPage() {
     return list;
   }, [selectedClass, selectedSubject, questions]);
 
-  // Available Board & Year combinations for the selected class, subject (and optional chapter)
+  // Available Board Names & Years (two independent dropdowns) for selected class, subject (and optional chapter)
   const availableBoardFilterOptions = useMemo(() => {
     const scoped = questions.filter(q => {
       if (selectedClass && String(q.classId) !== String(selectedClass)) return false;
@@ -689,48 +819,34 @@ export default function QuestionBankPage() {
       return true;
     });
 
-    const pairMap = new Map<string, { label: string; board: string; year: string; count: number }>();
     const boardMap = new Map<string, { board: string; count: number }>();
     const yearMap = new Map<string, { year: string; count: number }>();
 
     scoped.forEach(q => {
       const b = (q.board || '').trim();
       const y = (q.year || '').trim();
-      if (b || y) {
-        const pairKey = `pair::${b}||${y}`;
-        const label = `${b || 'বোর্ড পরীক্ষা'}${y ? ` - ${y}` : ''}`;
-        const existingPair = pairMap.get(pairKey);
-        if (existingPair) existingPair.count += 1;
-        else pairMap.set(pairKey, { label, board: b, year: y, count: 1 });
-      }
-      if (b) {
-        const bKey = `board::${b}`;
-        const existingB = boardMap.get(bKey);
+      if (b && (selectedYearFilter === 'all' || normalizeText(y) === normalizeText(selectedYearFilter))) {
+        const existingB = boardMap.get(b);
         if (existingB) existingB.count += 1;
-        else boardMap.set(bKey, { board: b, count: 1 });
+        else boardMap.set(b, { board: b, count: 1 });
       }
-      if (y) {
-        const yKey = `year::${y}`;
-        const existingY = yearMap.get(yKey);
+      if (y && (selectedBoardNameFilter === 'all' || normalizeText(b) === normalizeText(selectedBoardNameFilter))) {
+        const existingY = yearMap.get(y);
         if (existingY) existingY.count += 1;
-        else yearMap.set(yKey, { year: y, count: 1 });
+        else yearMap.set(y, { year: y, count: 1 });
       }
     });
 
-    const pairs = Array.from(pairMap.entries())
-      .map(([value, info]) => ({ value, ...info }))
-      .sort((a, b) => b.year.localeCompare(a.year) || a.board.localeCompare(b.board));
-
-    const boards = Array.from(boardMap.entries())
-      .map(([value, info]) => ({ value, ...info }))
+    const boards = Array.from(boardMap.values())
+      .map(info => ({ value: info.board, ...info }))
       .sort((a, b) => a.board.localeCompare(b.board));
 
-    const years = Array.from(yearMap.entries())
-      .map(([value, info]) => ({ value, ...info }))
+    const years = Array.from(yearMap.values())
+      .map(info => ({ value: info.year, ...info }))
       .sort((a, b) => b.year.localeCompare(a.year));
 
-    return { pairs, boards, years };
-  }, [questions, selectedClass, selectedSubject, selectedChapter]);
+    return { boards, years };
+  }, [questions, selectedClass, selectedSubject, selectedChapter, selectedBoardNameFilter, selectedYearFilter]);
 
   // Set default subject if not available
   useEffect(() => {
@@ -739,28 +855,19 @@ export default function QuestionBankPage() {
     }
   }, [availableSubjects, selectedSubject]);
 
-  // Filtered Questions with robust chapter, board & year matching
+  // Filtered Questions with robust chapter, separate board & year matching
   const filteredQuestions = useMemo(() => {
     return questions.filter(q => {
       if (selectedClass && String(q.classId) !== String(selectedClass)) return false;
       if (selectedSubject && normalizeText(q.subject) !== normalizeText(selectedSubject)) return false;
       if (selectedChapter !== 'all' && !isSameChapter(q.chapter, selectedChapter)) return false;
-      if (selectedBoardFilter !== 'all') {
+      if (selectedBoardNameFilter !== 'all') {
         const qBoard = (q.board || '').trim();
+        if (normalizeText(qBoard) !== normalizeText(selectedBoardNameFilter)) return false;
+      }
+      if (selectedYearFilter !== 'all') {
         const qYear = (q.year || '').trim();
-        if (selectedBoardFilter.startsWith('pair::')) {
-          const [, rest] = selectedBoardFilter.split('pair::');
-          const [targetBoard = '', targetYear = ''] = rest.split('||');
-          if (normalizeText(qBoard) !== normalizeText(targetBoard) || normalizeText(qYear) !== normalizeText(targetYear)) {
-            return false;
-          }
-        } else if (selectedBoardFilter.startsWith('board::')) {
-          const targetBoard = selectedBoardFilter.slice('board::'.length);
-          if (normalizeText(qBoard) !== normalizeText(targetBoard)) return false;
-        } else if (selectedBoardFilter.startsWith('year::')) {
-          const targetYear = selectedBoardFilter.slice('year::'.length);
-          if (normalizeText(qYear) !== normalizeText(targetYear)) return false;
-        }
+        if (normalizeText(qYear) !== normalizeText(selectedYearFilter)) return false;
       }
       if (searchQuery.trim()) {
         const query = searchQuery.toLowerCase();
@@ -772,7 +879,7 @@ export default function QuestionBankPage() {
       }
       return true;
     });
-  }, [questions, selectedClass, selectedSubject, selectedChapter, selectedBoardFilter, searchQuery]);
+  }, [questions, selectedClass, selectedSubject, selectedChapter, selectedBoardNameFilter, selectedYearFilter, searchQuery]);
 
   // Partitioned by type
   const mcqQuestions = useMemo(() => {
@@ -970,6 +1077,13 @@ export default function QuestionBankPage() {
     
     const shortCount = selectedShorts.length || 10;
     setShortInstruction(`সকল প্রশ্নের উত্তর দাও: ${toBengaliNumber(shortCount)} × ২ = ${toBengaliNumber(shortCount * 2)}`);
+
+    // Auto-configure Subject Code & Set option
+    setSubjectCode(getAutoSubjectCode(selectedClass, selectedSubject));
+    setActiveSetPreview('all');
+    if (hasMcq && !hasCq && !hasShort) {
+      setQuestionSetOption(prev => (prev === 'none' || prev === 'খ' || prev === 'গ' || prev === 'ঘ' ? prev : 'all4'));
+    }
 
     setSetupModalOpen(true);
   };
@@ -1200,6 +1314,19 @@ export default function QuestionBankPage() {
     const activeSize = FONT_SIZE_CONFIG[printFontSize] || FONT_SIZE_CONFIG['13'];
     const activeLeading = LINE_SPACING_CONFIG[printLineSpacing]?.line || activeSize.line;
 
+    const all4SetsActive =
+      includeMcq &&
+      selectedMcqs.length > 0 &&
+      (questionSetOption === 'all4' || (questionSetOption === 'auto' && isOnlyMcq));
+
+    const resolvedSingleSet = questionSetOption === 'auto' ? 'ক' : questionSetOption;
+    const allSetsList: Array<'ক' | 'খ' | 'গ' | 'ঘ'> = ['ক', 'খ', 'গ', 'ঘ'];
+    const setsToRender: Array<{ label: string; setIndex: number }> = all4SetsActive
+      ? (activeSetPreview === 'all'
+          ? allSetsList.map((lbl, idx) => ({ label: lbl, setIndex: idx }))
+          : [{ label: activeSetPreview, setIndex: allSetsList.indexOf(activeSetPreview) }])
+      : [{ label: resolvedSingleSet === 'none' ? '' : resolvedSingleSet, setIndex: Math.max(0, allSetsList.indexOf(resolvedSingleSet as any)) }];
+
     return (
       <div 
         style={{ fontFamily: activeFont }}
@@ -1295,6 +1422,25 @@ export default function QuestionBankPage() {
               ))}
             </div>
 
+            {all4SetsActive && (
+              <div className="flex items-center bg-amber-50 p-0.5 rounded-lg border border-amber-300 gap-0.5">
+                <span className="text-[10px] font-black text-amber-900 px-1.5">সেট:</span>
+                {(['all', 'ক', 'খ', 'গ', 'ঘ'] as const).map(sOpt => (
+                  <button
+                    key={sOpt}
+                    type="button"
+                    onClick={() => setActiveSetPreview(sOpt)}
+                    className={cn(
+                      "px-1.5 py-0.5 text-[10px] font-black rounded transition-colors",
+                      activeSetPreview === sOpt ? "bg-amber-600 text-white shadow-xs" : "text-amber-900 hover:bg-amber-100"
+                    )}
+                  >
+                    {sOpt === 'all' ? 'সব ৪ সেট' : sOpt}
+                  </button>
+                ))}
+              </div>
+            )}
+
             <span className="text-xs font-black text-indigo-900 bg-indigo-50 px-2.5 py-1 rounded-lg border border-indigo-200 hidden sm:inline">
               মোট প্রশ্ন: {toBengaliNumber(selectedIds.size)}টি | পূর্ণমান: {examTotalMarks}
             </span>
@@ -1326,32 +1472,62 @@ export default function QuestionBankPage() {
           </div>
         </div>
 
-        {/* The Printable Board A4 Paper Container */}
+        {/* Printable Watermark Overlay (fixed across every printed page when enabled) */}
+        {watermarkEnabled && watermarkText.trim() && (
+          <div className="print-watermark-layer fixed inset-0 pointer-events-none select-none flex items-center justify-center overflow-hidden z-[1]">
+            <div
+              style={{
+                opacity: Number(watermarkOpacity),
+                transform: 'rotate(-32deg)',
+                fontFamily: activeFont,
+              }}
+              className="text-5xl sm:text-7xl font-black tracking-wider text-black whitespace-nowrap text-center px-6"
+            >
+              {watermarkText}
+            </div>
+          </div>
+        )}
+
+        {/* The Printable Board A4 Paper Container (supports single or 4-set printing) */}
+        {setsToRender.map((activeSet, renderIdx) => {
+          const setMcqs = all4SetsActive ? shuffleMcqsForSet(selectedMcqs, activeSet.setIndex) : selectedMcqs;
+          const isLastSet = renderIdx === setsToRender.length - 1;
+          return (
         <div 
+          key={`print-set-${activeSet.label || 'single'}`}
           style={{ fontFamily: activeFont, fontSize: activeSize.font }}
-          className="print-page-container max-w-[8.27in] mx-auto bg-white shadow-lg p-6 sm:p-10 border-0 min-h-[11in] text-black leading-normal box-border print:p-0 print:border-none print:shadow-none print:max-w-none"
+          className={cn(
+            "print-page-container relative z-[2] max-w-[8.27in] mx-auto bg-white shadow-lg p-6 sm:p-10 border-0 min-h-[11in] text-black leading-normal box-border print:p-0 print:border-none print:shadow-none print:max-w-none print:bg-transparent",
+            !isLastSet && "mb-8 print:mb-0 print:break-after-page [page-break-after:always]"
+          )}
         >
           {/* Institutional Header (Spans across full width of both columns) */}
-          <div className="text-center border-b border-black pb-2 mb-2 select-none [column-span:all]">
+          <div className="relative text-center border-b-[1.5px] border-black pb-2 mb-2 select-none [column-span:all]">
+            {activeSet.label && (
+              <div className="sm:absolute sm:right-0 sm:top-0 inline-block mb-1 sm:mb-0 border-2 border-black px-2.5 py-0.5 text-xs font-black text-black bg-white">
+                সেট: {activeSet.label}
+              </div>
+            )}
             <h1 className="font-black text-2xl text-black leading-tight uppercase tracking-wide">
               {institutionName}
             </h1>
             <h2 className="text-base font-bold text-black mt-0.5 underline">
               {examName}
             </h2>
-            <div className="flex justify-center items-center gap-6 sm:gap-10 text-xs font-bold mt-1 px-2 flex-wrap">
+            <div className="flex justify-center items-center gap-4 sm:gap-8 text-xs font-bold mt-1 px-2 flex-wrap text-black">
               <span>শ্রেণি: {CLASSES.find(c => c.id === selectedClass)?.label || selectedClass} শ্রেণি</span>
               <span>বিষয়: {selectedSubject}</span>
+              {subjectCode.trim() && <span>বিষয় কোড: {toBengaliNumber(subjectCode.trim())}</span>}
               {selectedChapter !== 'all' && <span>অধ্যায়: {selectedChapter}</span>}
             </div>
-            <div className="flex justify-between items-center text-xs font-bold mt-1 px-2 italic">
+            <div className="flex justify-between items-center text-xs font-bold mt-1 px-2 italic text-black">
               <span>সময়: {examTime}</span>
               <span>পূর্ণমান: {examTotalMarks}</span>
             </div>
 
             {/* When single section (e.g. only MCQ test or only CQ test), display instruction centered across full page width */}
             {isSingleTypeExam && singleTypeInstruction && !creativeSections.some(s => s.fromQ === 0 && s.toQ === 0 && s.instruction) && (
-              <div className="text-xs font-bold text-slate-900 mt-1">
+              <div className="text-xs font-bold text-black mt-1">
                 [{singleTypeInstruction}]
               </div>
             )}
@@ -1434,7 +1610,7 @@ export default function QuestionBankPage() {
             })}
 
             {/* Section 2: Multiple Choice Questions (MCQ) */}
-            {includeMcq && selectedMcqs.length > 0 && (
+            {includeMcq && setMcqs.length > 0 && (
               <div className="section-block mb-2">
                 {/* Centered Section Header Banner (Omitted if single-type exam) */}
                 {!isSingleTypeExam && (mcqTitle || mcqInstruction) && (
@@ -1445,24 +1621,24 @@ export default function QuestionBankPage() {
                       </div>
                     )}
                     {mcqInstruction && (
-                      <div className="text-[11px] font-bold italic text-slate-800 mt-0.5">
+                      <div className="text-[11px] font-bold italic text-black mt-0.5">
                         [{mcqInstruction}]
                       </div>
                     )}
                   </div>
                 )}
                 <div className="space-y-1">
-                  {selectedMcqs.map((q, idx) => {
+                  {setMcqs.map((q, idx) => {
                     const startNum = parseInt(mcqStartSerial, 10) || 1;
                     const qNum = toBengaliNumber(startNum + idx);
                     return (
-                      <div key={q.id} className="question-item break-inside-avoid text-xs leading-normal mb-1">
+                      <div key={`${activeSet.label || 's'}-${q.id}`} className="question-item break-inside-avoid text-xs leading-normal mb-1">
                         <div className="flex items-start gap-1.5">
                           <span className="font-black shrink-0 text-xs">{qNum}।</span>
                           <div className="flex-1 math-rendered">
                             {renderMcqFormatted(q.content, q.options, q.imageUrl)}
                             {includeBoardTagInPrint && formatBoardTag(q) && (
-                              <span className="inline-block text-[10px] font-bold text-slate-700 mt-0.5">
+                              <span className="inline-block text-[10px] font-bold text-black mt-0.5">
                                 [{formatBoardTag(q)}]
                               </span>
                             )}
@@ -1507,11 +1683,11 @@ export default function QuestionBankPage() {
                             />
                             {q.imageUrl && (
                               <div className="my-1.5 flex justify-center break-inside-avoid">
-                                <img src={q.imageUrl} alt="প্রশ্নের চিত্র" className="max-w-[92%] max-h-36 print:max-h-28 object-contain" />
+                                <img src={q.imageUrl} alt="প্রশ্নের চিত্র" className="print-diagram-img max-w-[92%] max-h-36 print:max-h-28 object-contain" />
                               </div>
                             )}
                             {includeBoardTagInPrint && formatBoardTag(q) && (
-                              <span className="inline-block text-[10px] font-bold text-slate-700 mt-0.5">
+                              <span className="inline-block text-[10px] font-bold text-black mt-0.5">
                                 [{formatBoardTag(q)}]
                               </span>
                             )}
@@ -1525,13 +1701,21 @@ export default function QuestionBankPage() {
             )}
           </div>
         </div>
+          );
+        })}
 
-        {/* Global Print Stylesheet: ZERO clutter, no grey borders, clean hairlines, custom font */}
+        {/* Global Print Stylesheet: Crisp pure #000000 high-ink print, sharp diagrams & custom font */}
         <style dangerouslySetInnerHTML={{ __html: `
+          .print-page-container svg, .print-diagram-img {
+            filter: contrast(1.45) brightness(0.95);
+          }
           @media print {
             *, *::before, *::after {
               -webkit-print-color-adjust: exact !important;
               print-color-adjust: exact !important;
+              color: #000000 !important;
+              border-color: #000000 !important;
+              -webkit-font-smoothing: antialiased !important;
             }
             html, body, .print-wrapper, .min-h-screen {
               background: #ffffff !important;
@@ -1543,6 +1727,40 @@ export default function QuestionBankPage() {
               height: auto !important;
               min-height: 0 !important;
               font-family: ${activeFont} !important;
+            }
+            .print-watermark-layer {
+              position: fixed !important;
+              inset: 0 !important;
+              display: flex !important;
+              align-items: center !important;
+              justify-content: center !important;
+              z-index: 0 !important;
+              pointer-events: none !important;
+            }
+            .print-page-container {
+              position: relative !important;
+              z-index: 2 !important;
+            }
+            .print-page-container img, .print-diagram-img {
+              filter: grayscale(100%) contrast(1.75) brightness(0.92) !important;
+              -webkit-print-color-adjust: exact !important;
+              print-color-adjust: exact !important;
+            }
+            .print-page-container svg path,
+            .print-page-container svg line,
+            .print-page-container svg circle,
+            .print-page-container svg rect,
+            .print-page-container svg polygon {
+              stroke: #000000 !important;
+              stroke-width: 1.6 !important;
+            }
+            .print-page-container svg text {
+              fill: #000000 !important;
+              font-weight: 700 !important;
+            }
+            .math-rendered .katex, .math-rendered .katex * {
+              color: #000000 !important;
+              border-color: #000000 !important;
             }
             .no-print, header, nav, footer, button, .app-header, .site-header {
               display: none !important;
@@ -1712,13 +1930,13 @@ export default function QuestionBankPage() {
         {/* Filter Controls Card */}
         <Card className="border border-slate-200 shadow-xs bg-white">
           <CardContent className="p-3 sm:p-5">
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 items-end">
               {/* 1. Class Select */}
               <div className="space-y-1">
                 <label className="text-xs font-bold text-slate-700 flex items-center gap-1">
                   <BookOpen className="w-3.5 h-3.5 text-indigo-600" /> শ্রেণি নির্বাচন
                 </label>
-                <Select value={selectedClass} onValueChange={(v) => { setSelectedClass(v); setSelectedChapter('all'); setSelectedBoardFilter('all'); }}>
+                <Select value={selectedClass} onValueChange={(v) => { setSelectedClass(v); setSelectedChapter('all'); setSelectedBoardNameFilter('all'); setSelectedYearFilter('all'); }}>
                   <SelectTrigger className="h-9 text-xs font-bold"><SelectValue /></SelectTrigger>
                   <SelectContent>
                     {CLASSES.map(c => (
@@ -1735,7 +1953,7 @@ export default function QuestionBankPage() {
                 <label className="text-xs font-bold text-slate-700 flex items-center gap-1">
                   <Layers className="w-3.5 h-3.5 text-indigo-600" /> বিষয় নির্বাচন
                 </label>
-                <Select value={selectedSubject} onValueChange={(v) => { setSelectedSubject(v); setSelectedChapter('all'); setSelectedBoardFilter('all'); }}>
+                <Select value={selectedSubject} onValueChange={(v) => { setSelectedSubject(v); setSelectedChapter('all'); setSelectedBoardNameFilter('all'); setSelectedYearFilter('all'); }}>
                   <SelectTrigger className="h-9 text-xs font-bold"><SelectValue /></SelectTrigger>
                   <SelectContent>
                     {availableSubjects.map(s => (
@@ -1752,7 +1970,7 @@ export default function QuestionBankPage() {
                 <label className="text-xs font-bold text-slate-700 flex items-center gap-1">
                   <Filter className="w-3.5 h-3.5 text-indigo-600" /> অধ্যায় নির্বাচন
                 </label>
-                <Select value={selectedChapter} onValueChange={(v) => { setSelectedChapter(v); setSelectedBoardFilter('all'); }}>
+                <Select value={selectedChapter} onValueChange={(v) => { setSelectedChapter(v); setSelectedBoardNameFilter('all'); setSelectedYearFilter('all'); }}>
                   <SelectTrigger className="h-9 text-xs font-bold"><SelectValue /></SelectTrigger>
                   <SelectContent>
                     <SelectItem value="all" className="text-xs font-bold text-indigo-700">
@@ -1767,37 +1985,47 @@ export default function QuestionBankPage() {
                 </Select>
               </div>
 
-              {/* 4. Board & Year Filter Select */}
+              {/* 4. Separate Board / Institution Name Select */}
               <div className="space-y-1">
                 <label className="text-xs font-bold text-slate-700 flex items-center gap-1">
-                  <Sparkles className="w-3.5 h-3.5 text-amber-600" /> বোর্ড ও সাল নির্বাচন
+                  <Sparkles className="w-3.5 h-3.5 text-amber-600" /> বোর্ডের নাম নির্বাচন করুন
                 </label>
-                <Select value={selectedBoardFilter} onValueChange={setSelectedBoardFilter}>
+                <Select value={selectedBoardNameFilter} onValueChange={setSelectedBoardNameFilter}>
                   <SelectTrigger className="h-9 text-xs font-bold"><SelectValue /></SelectTrigger>
                   <SelectContent>
                     <SelectItem value="all" className="text-xs font-bold text-indigo-700">
-                      ★ সকল বোর্ড ও সাল
+                      ★ সকল বোর্ড / প্রতিষ্ঠান
                     </SelectItem>
-                    {availableBoardFilterOptions.pairs.map(item => (
-                      <SelectItem key={item.value} value={item.value} className="text-xs font-bold">
-                        📌 {item.label} ({toBengaliNumber(item.count)}টি)
-                      </SelectItem>
-                    ))}
-                    {availableBoardFilterOptions.boards.length > 0 && availableBoardFilterOptions.boards.map(b => (
+                    {availableBoardFilterOptions.boards.map(b => (
                       <SelectItem key={b.value} value={b.value} className="text-xs font-bold text-slate-700">
-                        🏛️ শুধু {b.board} (সব সাল • {toBengaliNumber(b.count)}টি)
-                      </SelectItem>
-                    ))}
-                    {availableBoardFilterOptions.years.length > 0 && availableBoardFilterOptions.years.map(y => (
-                      <SelectItem key={y.value} value={y.value} className="text-xs font-bold text-slate-700">
-                        📅 শুধু {y.year} সাল (সব বোর্ড • {toBengaliNumber(y.count)}টি)
+                        🏛️ {b.board} ({toBengaliNumber(b.count)}টি)
                       </SelectItem>
                     ))}
                   </SelectContent>
                 </Select>
               </div>
 
-              {/* 5. Search Filter */}
+              {/* 5. Separate Year Select */}
+              <div className="space-y-1">
+                <label className="text-xs font-bold text-slate-700 flex items-center gap-1">
+                  <Sparkles className="w-3.5 h-3.5 text-emerald-600" /> সাল নির্বাচন করুন
+                </label>
+                <Select value={selectedYearFilter} onValueChange={setSelectedYearFilter}>
+                  <SelectTrigger className="h-9 text-xs font-bold"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all" className="text-xs font-bold text-indigo-700">
+                      ★ সকল সাল
+                    </SelectItem>
+                    {availableBoardFilterOptions.years.map(y => (
+                      <SelectItem key={y.value} value={y.value} className="text-xs font-bold text-slate-700">
+                        📅 {y.year} সাল ({toBengaliNumber(y.count)}টি)
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+
+              {/* 6. Search Filter */}
               <div className="space-y-1 sm:col-span-2 lg:col-span-1">
                 <label className="text-xs font-bold text-slate-700 flex items-center gap-1">
                   <Search className="w-3.5 h-3.5 text-indigo-600" /> প্রশ্ন বা কি-ওয়ার্ড খুঁজুন
@@ -2209,6 +2437,15 @@ export default function QuestionBankPage() {
                 </div>
                 <div className="space-y-1">
                   <label className="font-bold text-slate-700 flex items-center gap-1">
+                    <Hash className="w-3.5 h-3.5 text-indigo-600" /> বিষয়কোড (অটো)
+                  </label>
+                  <Input value={subjectCode} onChange={e => setSubjectCode(e.target.value)} placeholder="যেমন: ১০৯" className="h-8 font-bold text-center bg-white" />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                <div className="space-y-1">
+                  <label className="font-bold text-slate-700 flex items-center gap-1">
                     <Columns className="w-3.5 h-3.5 text-indigo-600" /> কলাম সংখ্যা (লেআউট)
                   </label>
                   <Select value={columnLayout} onValueChange={(v: '1' | '2') => setColumnLayout(v)}>
@@ -2219,6 +2456,61 @@ export default function QuestionBankPage() {
                     </SelectContent>
                   </Select>
                 </div>
+
+                <div className="space-y-1">
+                  <label className="font-bold text-slate-700 flex items-center gap-1">
+                    <Layers className="w-3.5 h-3.5 text-amber-600" /> প্রশ্নের সেট (ক, খ, গ, ঘ)
+                  </label>
+                  <Select value={questionSetOption} onValueChange={(v: any) => setQuestionSetOption(v)}>
+                    <SelectTrigger className="h-8 font-bold text-xs bg-white"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="auto" className="text-xs font-bold text-indigo-700">অটো (MCQ-তে ৪ সেট / অন্যথায় সেট-ক)</SelectItem>
+                      {selectedMcqs.length > 0 && (
+                        <SelectItem value="all4" className="text-xs font-bold text-amber-800">★ ৪ সেট একসাথে (ক, খ, গ, ঘ - আলাদা MCQ সেট)</SelectItem>
+                      )}
+                      <SelectItem value="ক" className="text-xs font-bold">শুধু সেট: ক</SelectItem>
+                      <SelectItem value="খ" className="text-xs font-bold">শুধু সেট: খ</SelectItem>
+                      <SelectItem value="গ" className="text-xs font-bold">শুধু সেট: গ</SelectItem>
+                      <SelectItem value="ঘ" className="text-xs font-bold">শুধু সেট: ঘ</SelectItem>
+                      <SelectItem value="none" className="text-xs font-bold text-slate-500">সেট নাম প্রিন্ট হবে না</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+
+              {/* Watermark Option inside Exam Setup */}
+              <div className="p-2.5 bg-white rounded-lg border border-slate-200 space-y-2">
+                <div className="flex items-center justify-between">
+                  <label className="flex items-center gap-2 font-black text-slate-800 text-xs cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={watermarkEnabled}
+                      onChange={e => setWatermarkEnabled(e.target.checked)}
+                      className="w-4 h-4 accent-indigo-600 rounded"
+                    />
+                    <span className="flex items-center gap-1"><Droplets className="w-3.5 h-3.5 text-indigo-600" /> প্রশ্নপত্রে জলছাপ (Watermark) যুক্ত করুন</span>
+                  </label>
+                </div>
+                {watermarkEnabled && (
+                  <div className="grid grid-cols-3 gap-2 pt-1">
+                    <div className="col-span-2">
+                      <Input
+                        value={watermarkText}
+                        onChange={e => setWatermarkText(e.target.value)}
+                        placeholder="জলছাপের লেখা (যেমন: প্রতিষ্ঠানের নাম)"
+                        className="h-7 text-xs font-bold"
+                      />
+                    </div>
+                    <Select value={watermarkOpacity} onValueChange={(v: any) => setWatermarkOpacity(v)}>
+                      <SelectTrigger className="h-7 text-xs font-bold"><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="0.06" className="text-xs font-bold">হালকা (৬%)</SelectItem>
+                        <SelectItem value="0.10" className="text-xs font-bold">মাঝারি (১০%)</SelectItem>
+                        <SelectItem value="0.15" className="text-xs font-bold">গাঢ় (১৫%)</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                )}
               </div>
             </div>
 

@@ -34,6 +34,15 @@ export interface GeneratedQuestionItem {
   formattedText: string;
 }
 
+export interface SelectedBoardItemInput {
+  id: string;
+  serial?: string;
+  label: string;
+  promptDirective: string;
+  itemType: 'creative' | 'short' | 'mcq';
+  count: number;
+}
+
 export interface GeneratePracticeQuestionsInput {
   classId: string;
   subject: string;
@@ -41,6 +50,11 @@ export interface GeneratePracticeQuestionsInput {
   type: 'creative' | 'short' | 'mcq' | 'mixed';
   count: number;
   institutionName?: string;
+  difficulty?: 'easy' | 'medium' | 'hard' | 'mixed';
+  includeDiagrams?: boolean;
+  diagramQuestionTypes?: Array<'creative' | 'short' | 'mcq'>;
+  focusInstruction?: string;
+  selectedBoardItems?: SelectedBoardItemInput[];
 }
 
 export interface GeneratePracticeQuestionsOutput {
@@ -52,10 +66,80 @@ export async function generatePracticeQuestions(
 ): Promise<GeneratePracticeQuestionsOutput> {
   const category = getSubjectCategory(input.subject);
   const chapterText = input.chapter ? `অধ্যায়/টপিক: "${input.chapter}"` : '';
+  const focusText = input.focusInstruction?.trim()
+    ? `\nবিশেষ নির্দেশনা / ফোকাস এরিয়া (অবশ্যই শতভাগ পালন করবে): "${input.focusInstruction.trim()}"\n`
+    : '';
+  const boardItems = Array.isArray(input.selectedBoardItems) && input.selectedBoardItems.length > 0
+    ? input.selectedBoardItems
+    : null;
+  const totalExpectedCount = boardItems
+    ? boardItems.reduce((sum, it) => sum + Math.max(1, Number(it.count) || 1), 0)
+    : input.count;
+  const shouldIncludeDiagrams = input.includeDiagrams !== false;
 
   let prompt = '';
 
-  if (category === 'english_1st') {
+  if (boardItems) {
+    const isEngSubj = category === 'english_1st' || category === 'english_2nd';
+    const itemsSpecText = boardItems
+      .map(
+        (it, idx) =>
+          `${idx + 1}. [${it.serial || it.label}] — Count: ${it.count} item(s), JSON "type": "${it.itemType}" -> ${it.promptDirective}`
+      )
+      .join('\n');
+
+    prompt = isEngSubj
+      ? `You are a Chief Examiner and official Question Setter for Bangladesh NCTB Board Exams for ${input.subject} (Class ${input.classId}).
+Institution: "${input.institutionName || 'Top Grade Tutorials'}"
+${chapterText}
+${input.focusInstruction?.trim() ? `MANDATORY FOCUS / USER INSTRUCTION: "${input.focusInstruction.trim()}"` : ''}
+
+GENERATE EXACTLY THESE SELECTED BOARD QUESTION ITEMS (Total ${totalExpectedCount} JSON objects in "questions" array):
+${itemsSpecText}
+
+STRICT RULES:
+1. 100% authentic NCTB English Board format & flawless English. Include question numbers/headers (like "1. ...", "4. ...") clearly at the top of each item's "formattedText"/"shortText".
+2. NEVER write any answers, hints, or solutions!
+3. Produce the EXACT requested count for each item above.
+
+Output strictly in JSON format:
+{
+  "questions": [
+    {
+      "type": "short",
+      "shortText": "Item text in exact board format...",
+      "formattedText": "Item text in exact board format..."
+    }
+  ]
+}`
+      : `তুমি বাংলাদেশের জাতীয় শিক্ষাক্রম ও পাঠ্যপুস্তক বোর্ড (NCTB)-এর ${input.subject} বিষয়ের প্রধান পরীক্ষক ও প্রশ্নপ্রণেতা।
+প্রতিষ্ঠান: "${input.institutionName || 'টপ গ্রেড টিউটোরিয়ালস'}" | শ্রেণি: ${input.classId} শ্রেণি
+${chapterText}
+${focusText}
+
+ব্যবহারকারীর নির্বাচিত নিচের প্রতিটি বোর্ড আইটেম ও সংখ্যা অনুযায়ী (মোট ঠিক ${totalExpectedCount}টি প্রশ্ন অবজেক্ট) তৈরি করো:
+${itemsSpecText}
+
+কঠোর নিয়মাবলি:
+১. সৃজনশীল (type: "creative") হলে উদ্দীপক + আলাদা লাইনে ক, খ, গ, ঘ (গণিতে ক, খ, গ) রাখবে।
+২. বহুনির্বাচনি (type: "mcq") হলে স্পষ্ট প্রশ্ন + ৪টি অপশন (ক), (খ), (গ), (ঘ) রাখবে।
+৩. নির্মিতি / সংক্ষিপ্ত (type: "short") হলে বোর্ডমানের নির্মিতি নির্দেশনা বা পাঠ্যবইভিত্তিক সংজ্ঞা ও সংক্ষিপ্ত প্রশ্ন রাখবে।
+৪. কোনো অবস্থাতেই প্রশ্নের উত্তর বা উত্তরমালা লিখবে না!
+
+Output strictly in valid JSON format:
+{
+  "questions": [
+    {
+      "type": "creative | mcq | short",
+      "stimulus": "...",
+      "qA": "...", "qB": "...", "qC": "...", "qD": "...",
+      "mcqQuestion": "...", "optA": "...", "optB": "...", "optC": "...", "optD": "...",
+      "shortText": "...",
+      "formattedText": "পূর্ণাঙ্গ সাজানো প্রশ্ন এখানে..."
+    }
+  ]
+}`;
+  } else if (category === 'english_1st') {
     prompt = `You are a Chief Examiner and official Question Setter for Bangladesh National Curriculum and Textbook Board (NCTB) for English First Paper (Classes 6-10 / SSC).
 Institution: "${input.institutionName || 'Top Grade Tutorials'}"
 Class: Class ${input.classId}
@@ -277,25 +361,28 @@ Output strictly in JSON format (no markdown backticks):
 শ্রেণি: ${input.classId} শ্রেণি
 বিষয়: ${input.subject}
 ${chapterText}
+${focusText}
 প্রশ্নের ধরণ: ${input.type === 'creative' ? 'সৃজনশীল প্রশ্ন' : input.type === 'mcq' ? 'বহুনির্বাচনি প্রশ্ন' : 'সংক্ষিপ্ত প্রশ্ন'}
 মোট প্রশ্নের সংখ্যা: ${input.count} টি
 
 কঠোর ও অলঙ্ঘনীয় নিয়মাবলী:
 ১. কোনো অবস্থাতেই প্রশ্নের উত্তর বা সমাধান দেওয়া যাবে না!
 ২. সৃজনশীল প্রশ্নের ক্ষেত্রে উদ্দীপক এবং ৪টি উপ-প্রশ্ন আলাদা আলাদা লাইনে থাকবে: ক. [১], খ. [২], গ. [৩], ঘ. [৪]।
-৩. বহুনির্বাচনির ক্ষেত্রে ৪টি স্পষ্ট অপশন (ক, খ, গ, ঘ) থাকবে।
-৪. ভাষা হবে শতভাগ নির্ভুল ও প্রমিত বাংলা।
+৩. বহুনির্বাচনির ক্ষেত্রে ৪টি স্পষ্ট অপশন (ক, খ, গ, ঘ) এবং প্রয়োজনে বহুপদী (i, ii, iii) প্রশ্ন থাকবে।
+৪. সংক্ষিপ্ত প্রশ্ন হলে অবশ্যই মূল পাঠ্যবই অনুসরণ করে সংজ্ঞা, সূত্র, একক-মাত্রা, বৈশিষ্ট্য, কারণ-ব্যাখ্যা ও অনুশীলনীর ধরণ (গণিত হলে ছোট মান নির্ণয়/সূত্র প্রয়োগ) বজায় রাখবে।
+৫. ভাষা হবে শতভাগ নির্ভুল ও প্রমিত বাংলা।
 
 Output strictly in JSON format (no markdown backticks):
 {
   "questions": [
     {
-      "type": "${input.type === 'mcq' ? 'mcq' : 'creative'}",
+      "type": "${input.type === 'mcq' ? 'mcq' : input.type === 'short' ? 'short' : 'creative'}",
       "stimulus": "উদ্দীপকের দৃশ্যকল্প...",
       "qA": "জ্ঞানমূলক প্রশ্ন...",
       "qB": "অনুধাবনমূলক প্রশ্ন...",
       "qC": "প্রয়োগমূলক প্রশ্ন...",
       "qD": "উচ্চতর দক্ষতামূলক প্রশ্ন...",
+      "shortText": "সংক্ষিপ্ত প্রশ্ন (যদি সংক্ষিপ্ত হয়)...",
       "formattedText": "উদ্দীপক...\\nক. জ্ঞানমূলক প্রশ্ন... [১]\\nখ. অনুধাবনমূলক প্রশ্ন... [২]\\nগ. প্রয়োগমূলক প্রশ্ন... [৩]\\nঘ. উচ্চতর দক্ষতামূলক প্রশ্ন... [৪]"
     }
   ]
@@ -305,11 +392,14 @@ Output strictly in JSON format (no markdown backticks):
   const isEng = category === 'english_1st' || category === 'english_2nd';
   const standardsBlock = getQuestionStandardsPrompt({
     subject: input.subject,
-    count: input.count,
-    difficulty: 'mixed',
-    includeDiagramSvgSchema: true,
+    count: totalExpectedCount,
+    difficulty: input.difficulty || 'mixed',
+    includeDiagramSvgSchema: shouldIncludeDiagrams,
+    includeDiagrams: shouldIncludeDiagrams,
+    diagramQuestionTypes: input.diagramQuestionTypes,
     isEnglish: isEng,
-    singleTypeOnly: input.type,
+    singleTypeOnly: boardItems ? 'mixed' : input.type,
+    focusInstruction: input.focusInstruction || '',
   });
 
   prompt = `${prompt}\n\n${standardsBlock}`;
@@ -363,17 +453,17 @@ Output strictly in JSON format (no markdown backticks):
     const parsed = JSON.parse(clean);
     const rawItems: any[] = Array.isArray(parsed?.questions) ? parsed.questions : [];
 
-    // Filter strictly to requested type (when not 'mixed') and exact requested count
-    const filteredItems = (input.type !== 'mixed'
+    // Filter strictly to requested type (when single type and not multi-item board selection) and exact requested count
+    const filteredItems = (!boardItems && input.type !== 'mixed'
       ? rawItems.filter(q => q && (q.type === input.type || !q.type)).map(q => ({ ...q, type: input.type }))
       : rawItems.filter(Boolean)
-    ).slice(0, input.count);
+    ).slice(0, totalExpectedCount);
 
     const mappedItems: GeneratedQuestionItem[] = filteredItems.map((q: any) => {
       const normalizedType: 'creative' | 'short' | 'mcq' =
-        category === 'bangla_2nd'
+        !boardItems && category === 'bangla_2nd'
           ? (q.type === 'mcq' || input.type === 'mcq' ? 'mcq' : 'short')
-          : input.type !== 'mixed'
+          : !boardItems && input.type !== 'mixed'
           ? input.type
           : q.type === 'mcq'
           ? 'mcq'
@@ -396,16 +486,24 @@ Output strictly in JSON format (no markdown backticks):
         }
       }
 
+      const allowsDiagForType =
+        shouldIncludeDiagrams &&
+        (!Array.isArray(input.diagramQuestionTypes) ||
+          input.diagramQuestionTypes.length === 0 ||
+          input.diagramQuestionTypes.includes(normalizedType));
+
       const extractedFromText = extractInlineSvgFromText(fText);
-      const rawInlineSvg = q.diagramSvg || (fText.match(/<svg[\s\S]*?<\/svg>/i)?.[0] || '');
-      const validInlineUri = isDetailedDiagramSvg(rawInlineSvg) ? svgToDataUri(rawInlineSvg) : '';
+      const rawInlineSvg = allowsDiagForType
+        ? (q.diagramSvg || (fText.match(/<svg[\s\S]*?<\/svg>/i)?.[0] || ''))
+        : '';
+      const validInlineUri = allowsDiagForType && isDetailedDiagramSvg(rawInlineSvg) ? svgToDataUri(rawInlineSvg) : '';
 
       return {
         ...q,
         type: normalizedType,
         correctOpt: undefined,
         imageUrl: validInlineUri,
-        diagramDescription: typeof q.diagramDescription === 'string' ? q.diagramDescription.trim() : '',
+        diagramDescription: allowsDiagForType && typeof q.diagramDescription === 'string' ? q.diagramDescription.trim() : '',
         formattedText: stripAnswers(extractedFromText.text),
         stimulus: stripAnswers(q.stimulus || '').replace(/<svg[\s\S]*?<\/svg>/gi, '').trim(),
         mcqQuestion: stripAnswers(q.mcqQuestion || '').replace(/<svg[\s\S]*?<\/svg>/gi, '').trim(),
@@ -419,8 +517,8 @@ Output strictly in JSON format (no markdown backticks):
       category === 'english_1st' ||
       category === 'english_2nd';
 
-    // Generate authentic detailed textbook SVGs in parallel for items needing diagrams (non-language subjects)
-    const diagramIndices = isLanguageSubject
+    // Generate authentic detailed textbook SVGs ONLY when user enabled includeDiagrams (and non-language subject)
+    const diagramIndices = (!shouldIncludeDiagrams || isLanguageSubject)
       ? []
       : mappedItems
           .map((item, idx) => ({ item, idx }))

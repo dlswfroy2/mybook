@@ -42,9 +42,12 @@ export function useDoc<T = DocumentData>(docRef: DocumentReference<T> | null) {
             operation: 'get',
           });
           errorEmitter.emit('permission-error', permissionError);
-        } else if (serverError.code !== 'unavailable') {
-          // Suppress "unavailable" connectivity warnings from annoying the developer overlay
-          console.error("Firestore useDoc Error:", serverError);
+        } else if (
+          serverError.code !== 'unavailable' &&
+          !String(serverError.message || '').includes('IndexedDb')
+        ) {
+          // Suppress "unavailable" / IndexedDB transient warnings from annoying the developer overlay
+          console.warn("Firestore useDoc notice:", serverError);
         }
         setError(serverError);
         setLoading(false);

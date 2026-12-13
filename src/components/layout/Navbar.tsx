@@ -28,7 +28,8 @@ import {
   FileArchive,
   Clock,
   FolderOpen,
-  Edit3
+  Edit3,
+  BrainCircuit
 } from 'lucide-react';
 import { useUser, useAuth, useFirestore, useDoc } from '@/firebase';
 import { useAuth as useAppAuth } from '@/hooks/useAuth';
@@ -139,6 +140,7 @@ function NavbarContent() {
       { label: 'রেকর্ড শাখা', icon: Award, href: '/public-exam-records', bg: 'bg-[#0891b2] hover:bg-[#0e7490] border-b-[2.5px] border-[#155e75]', shadow: 'shadow-cyan-900/40', perms: ['view:public-records', 'manage:public-records'] },
       { label: 'টিচার্স ডায়েরি', icon: NotebookPen, href: '/diary', bg: 'bg-[#4338ca] hover:bg-[#3730a3] border-b-[2.5px] border-[#312e81]', shadow: 'shadow-indigo-900/40', perms: ['view:diary', 'manage:diary'] },
       { label: 'প্রশ্ন তৈরি', icon: PlusCircle, href: '/create-question', bg: 'bg-[#f97316] hover:bg-[#ea580c] border-b-[2.5px] border-[#c2410c]', shadow: 'shadow-orange-900/40', perms: ['view:create-questions', 'create:questions', 'view:questions-module'] },
+      { label: 'প্রশ্ন ব্যাংক', icon: BrainCircuit, href: '/question-bank', bg: 'bg-[#6366f1] hover:bg-[#4f46e5] border-b-[2.5px] border-[#4338ca]', shadow: 'shadow-indigo-900/40', perms: ['view:question-bank', 'manage:questions', 'view:questions-module'] },
       { label: 'শিট তৈরি', icon: BookOpen, href: '/create-lecture-sheet', bg: 'bg-[#10b981] hover:bg-[#059669] border-b-[2.5px] border-[#047857]', shadow: 'shadow-emerald-900/40', perms: ['view:lecture-sheets', 'create:lecture-sheets', 'manage:lecture-sheets'] },
       { label: 'আমার লাইব্রেরি', icon: Library, href: '/my-questions', bg: 'bg-[#be123c] hover:bg-[#9f1239] border-b-[2.5px] border-[#881337]', shadow: 'shadow-rose-900/40', perms: ['view:my-questions', 'manage:my-questions'] },
       { label: 'সেটিংস', icon: SettingsIcon, href: '/settings', bg: 'bg-[#475569] hover:bg-[#334155] border-b-[2.5px] border-[#1e293b]', shadow: 'shadow-slate-900/40', perms: ['view:settings-module', 'view:settings-profile', 'manage:settings-profile', 'view:settings-school', 'manage:settings-school', 'view:settings-books', 'manage:settings-books', 'view:settings-sheets', 'view:settings-requests', 'view:settings-result-pub', 'view:settings-software', 'view:settings-holidays', 'view:settings-users', 'manage:settings', 'view:settings-backup', 'manage:backup-export', 'view:settings-gallery', 'manage:gallery', 'view:settings-system'] },
@@ -256,6 +258,17 @@ function NavbarContent() {
       </Link>
       
       <div className="ml-auto flex items-center gap-1.5 sm:gap-2 md:gap-3 shrink-0">
+        {/* Quick Question Bank Shortcut */}
+        {hasAnyPermission(['view:question-bank', 'manage:questions', 'view:questions-module']) && (
+          <Link
+            href="/question-bank"
+            className="hidden sm:inline-flex items-center gap-1.5 bg-white/15 hover:bg-white/25 text-white border border-white/25 rounded-xl px-2.5 py-1.5 text-xs font-black transition-all shadow-sm active:scale-95"
+            title="প্রশ্ন ব্যাংকে দ্রুত যান"
+          >
+            <BrainCircuit className="w-3.5 h-3.5 text-yellow-300 shrink-0" />
+            <span>প্রশ্ন ব্যাংক</span>
+          </Link>
+        )}
         {/* Academic Year Selector - Visible on Desktop, inside sidebar menu on mobile */}
         <div className="hidden sm:flex items-center gap-1.5 bg-black/25 hover:bg-black/35 border border-white/20 rounded-xl px-2.5 py-1 text-white shadow-inner">
           <Calendar className="w-3.5 h-3.5 text-yellow-400 shrink-0" />

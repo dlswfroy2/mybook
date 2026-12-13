@@ -31,6 +31,7 @@ import { toBengaliNumber, cn } from '@/lib/utils';
 import type { Firestore } from 'firebase/firestore';
 
 const BOARDS_LIST = [
+  'auto',
   'ঢাকা বোর্ড',
   'রাজশাহী বোর্ড',
   'দিনাজপুর বোর্ড',
@@ -47,6 +48,7 @@ const BOARDS_LIST = [
 ];
 
 const YEARS_LIST = [
+  'auto',
   '২০২৬',
   '২০২৫',
   '২০২৪',
@@ -72,9 +74,12 @@ export interface ReviewBoardQuestion {
   selected: boolean;
   type: 'creative' | 'mcq' | 'short';
   chapter: string;
+  board: string;
+  year: string;
   content: string;
   options: string[];
   imageUrl?: string;
+  diagramLabel?: string;
   sourcePageIndex?: number;
 }
 
@@ -105,9 +110,9 @@ export function BoardPdfUploadDialog({
   const [startPage, setStartPage] = useState<string>('1');
   const [endPage, setEndPage] = useState<string>('1');
 
-  const [board, setBoard] = useState<string>('ঢাকা বোর্ড');
+  const [board, setBoard] = useState<string>('auto');
   const [customBoard, setCustomBoard] = useState<string>('');
-  const [year, setYear] = useState<string>('২০২৪');
+  const [year, setYear] = useState<string>('auto');
   const [customYear, setCustomYear] = useState<string>('');
   const [classId, setClassId] = useState<string>(initialClassId || '10');
   const [subject, setSubject] = useState<string>(initialSubject || 'গণিত');
@@ -198,17 +203,20 @@ export function BoardPdfUploadDialog({
     }
 
     if (pdfs.length > 0) {
-      const pdf = pdfs[0];
-      setSelectedFiles([pdf]);
+      setSelectedFiles(pdfs);
       setUploadMode('pdf');
       setTotalPages(0);
 
       try {
         const pdfjsLib = await import('pdfjs-dist');
         pdfjsLib.GlobalWorkerOptions.workerSrc = '/pdf.worker.min.mjs';
-        const arrayBuf = await pdf.arrayBuffer();
-        const pdfDoc = await pdfjsLib.getDocument({ data: arrayBuf }).promise;
-        const pages = pdfDoc.numPages || 1;
+        let total = 0;
+        for (const pdfFile of pdfs) {
+          const arrayBuf = await pdfFile.arrayBuffer();
+          const pdfDoc = await pdfjsLib.getDocument({ data: arrayBuf }).promise;
+          total += pdfDoc.numPages || 1;
+        }
+        const pages = Math.max(1, total);
         setTotalPages(pages);
         setStartPage('1');
         setEndPage(String(pages));
@@ -258,35 +266,85 @@ export function BoardPdfUploadDialog({
     });
   };
 
-  const renderPdfPagesToImages = async (file: File, fromPage: number, toPage: number): Promise<string[]> => {
+  const extractAndRenderPdfPages = async (
+    files: File[],
+    fromPage: number,
+    toPage: number,
+    onRenderProgress?: (done: number, total: number) => void
+  ): Promise<Array<{ globalIdx: number; imageUri: string; digitalText?: string }>> => {
     const pdfjsLib = await import('pdfjs-dist');
     pdfjsLib.GlobalWorkerOptions.workerSrc = '/pdf.worker.min.mjs';
-    const arrayBuf = await file.arrayBuffer();
-    const pdfDoc = await pdfjsLib.getDocument({ data: arrayBuf }).promise;
 
-    const images: string[] = [];
-    const safeFrom = Math.max(1, fromPage);
-    const safeTo = Math.min(pdfDoc.numPages, toPage);
-
-    for (let p = safeFrom; p <= safeTo; p++) {
-      const page = await pdfDoc.getPage(p);
-      const baseViewport = page.getViewport({ scale: 1 });
-      const scale = Math.min(2.2, Math.max(1.6, 1700 / Math.max(1, baseViewport.width)));
-      const viewport = page.getViewport({ scale });
-
-      const canvas = document.createElement('canvas');
-      canvas.width = Math.floor(viewport.width);
-      canvas.height = Math.floor(viewport.height);
-      const ctx = canvas.getContext('2d');
-      if (!ctx) continue;
-
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-      await page.render({ canvas, viewport } as any).promise;
-      images.push(canvas.toDataURL('image/jpeg', 0.88));
+    const pageRefs: Array<{ pdfDoc: any; localPageNum: number; globalPageNum: number }> = [];
+    let runningPage = 0;
+    for (const file of files) {
+      const arrayBuf = await file.arrayBuffer();
+      const pdfDoc = await pdfjsLib.getDocument({ data: arrayBuf }).promise;
+      const numPages = pdfDoc.numPages || 0;
+      for (let p = 1; p <= numPages; p++) {
+        runningPage++;
+        if (runningPage >= fromPage && runningPage <= toPage) {
+          pageRefs.push({ pdfDoc, localPageNum: p, globalPageNum: runningPage });
+        }
+      }
     }
-    return images;
+
+    const totalCount = pageRefs.length;
+    const results: Array<{ globalIdx: number; imageUri: string; digitalText?: string }> = new Array(totalCount);
+    let doneCount = 0;
+    const RENDER_CONCURRENCY = Math.min(8, Math.max(1, totalCount));
+
+    let nextIndex = 0;
+    const worker = async () => {
+      while (nextIndex < totalCount) {
+        const idx = nextIndex++;
+        const { pdfDoc, localPageNum } = pageRefs[idx];
+        const page = await pdfDoc.getPage(localPageNum);
+
+        // Extract text & operator check concurrently with rendering for speed on 200-page PDFs
+        let digitalText: string | undefined;
+        let hasGraphicOps = true;
+        try {
+          const [textContent, opList] = await Promise.all([
+            page.getTextContent(),
+            page.getOperatorList().catch(() => null),
+          ]);
+          const joined = (textContent?.items || []).map((it: any) => it.str || '').join(' ').replace(/\s+/g, ' ').trim();
+          const hasReadableUnicode = /[\u0980-\u09FF]{6,}/.test(joined) || /[a-zA-Z]{25,}/.test(joined);
+          const fnArray: number[] = opList?.fnArray || [];
+          const imagePaintCount = fnArray.filter(fn => fn === 85 || fn === 86 || fn === 88 || fn === 84).length;
+          hasGraphicOps = imagePaintCount > 1 || !hasReadableUnicode;
+          if (hasReadableUnicode && joined.length >= 160 && !hasGraphicOps) {
+            digitalText = joined;
+          }
+        } catch {}
+
+        const baseViewport = page.getViewport({ scale: 1 });
+        const targetWidth = totalCount > 40 ? 1150 : 1450;
+        const scale = Math.min(2.0, Math.max(1.25, targetWidth / Math.max(1, baseViewport.width)));
+        const viewport = page.getViewport({ scale });
+
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.floor(viewport.width);
+        canvas.height = Math.floor(viewport.height);
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          await page.render({ canvas, viewport } as any).promise;
+        }
+        const imageUri = ctx ? canvas.toDataURL('image/jpeg', totalCount > 40 ? 0.78 : 0.85) : '';
+        results[idx] = { globalIdx: idx, imageUri, ...(digitalText ? { digitalText } : {}) };
+
+        doneCount++;
+        if (onRenderProgress && (doneCount % 4 === 0 || doneCount === totalCount)) {
+          onRenderProgress(doneCount, totalCount);
+        }
+      }
+    };
+
+    await Promise.all(Array.from({ length: RENDER_CONCURRENCY }, () => worker()));
+    return results.filter(Boolean);
   };
 
   const fileToBase64 = (file: File): Promise<string> =>
@@ -304,36 +362,44 @@ export function BoardPdfUploadDialog({
     }
 
     setIsParsing(true);
-    setProgressPercent(5);
-    setProgressText(uploadMode === 'images' ? 'ছবি প্রস্তুত করা হচ্ছে...' : 'PDF ফাইল প্রস্তুত করা হচ্ছে...');
+    setProgressPercent(4);
+    setProgressText(uploadMode === 'images' ? 'ছবি প্রস্তুত করা হচ্ছে...' : 'PDF পৃষ্ঠাগুলো সমান্তরালে প্রস্তুত করা হচ্ছে...');
 
     try {
       const sPage = Math.max(1, parseInt(startPage, 10) || 1);
       const ePage = Math.max(sPage, Math.min(totalPages || sPage, parseInt(endPage, 10) || totalPages || sPage));
       const fixedChap = selectedChapter !== 'auto' ? selectedChapter : undefined;
 
-      let pageImages: string[] = [];
+      let preparedPages: Array<{ globalIdx: number; imageUri: string; digitalText?: string }> = [];
       if (uploadMode === 'images') {
         const slicedFiles = selectedFiles.slice(sPage - 1, ePage);
         setProgressText(`ছবি (${toBengaliNumber(slicedFiles.length)}টি) প্রস্তুত করা হচ্ছে...`);
-        pageImages = await Promise.all(slicedFiles.map(normalizeImageFileToDataUri));
+        const uris = await Promise.all(slicedFiles.map(normalizeImageFileToDataUri));
+        preparedPages = uris.map((imageUri, globalIdx) => ({ globalIdx, imageUri }));
       } else {
         try {
-          setProgressText(`পৃষ্ঠা ${toBengaliNumber(sPage)} থেকে ${toBengaliNumber(ePage)} ইমেজে রূপান্তর হচ্ছে...`);
-          pageImages = await renderPdfPagesToImages(selectedFiles[0], sPage, ePage);
+          preparedPages = await extractAndRenderPdfPages(selectedFiles, sPage, ePage, (done, total) => {
+            setProgressText(`পৃষ্ঠা প্রস্তুত (${toBengaliNumber(done)}/${toBengaliNumber(total)})...`);
+            setProgressPercent(Math.min(28, 4 + Math.round((done / Math.max(1, total)) * 24)));
+          });
         } catch (renderErr) {
           console.warn('PDF canvas rendering fallback:', renderErr);
         }
       }
 
-      const collected: ReviewBoardQuestion[] = [];
+      const pageImages = preparedPages.map(p => p.imageUri).filter(Boolean);
       const seenKeys = new Set<string>();
       let effectiveSubject = subject;
       setRenderedPageImages(pageImages);
 
-      const pushExtracted = async (items: any[], batchImages: string[], batchOffset: number, activeSubj: string) => {
+      const processExtractedItems = async (
+        items: any[],
+        batchPageEntries: Array<{ globalIdx: number; imageUri: string }>,
+        activeSubj: string
+      ): Promise<ReviewBoardQuestion[]> => {
         const clsMap = CHAPTERS_DATA[classId] || {};
         const validChaps = clsMap[activeSubj] || availableChapters;
+        const batchOut: ReviewBoardQuestion[] = [];
 
         for (const item of items) {
           if (!item || !item.content) continue;
@@ -347,73 +413,142 @@ export function BoardPdfUploadDialog({
               ? item.chapter
               : validChaps[0] || item.chapter || 'সাধারণ অধ্যায়';
 
-          let croppedImageUrl: string | undefined;
-          let sourcePageIndex = batchOffset;
+          let attachedImageUrl: string | undefined = item.diagramSvgDataUri || undefined;
+          let diagramLabel: string | undefined = item.diagramSvgDataUri ? 'AI হুবহু অঙ্কিত চিত্র (SVG)' : undefined;
+          let sourcePageIndex = batchPageEntries[0]?.globalIdx || 0;
 
-          if (item.diagramBox && batchImages.length > 0) {
+          if (item.diagramBox && batchPageEntries.length > 0) {
             const localIdx = Number(item.diagramBox.pageIndex ?? 0);
-            if (localIdx >= 0 && localIdx < batchImages.length) {
-              sourcePageIndex = batchOffset + localIdx;
-              try {
-                croppedImageUrl = await cropImageByNormBox(batchImages[localIdx], item.diagramBox);
-              } catch (cropErr) {
-                console.warn('Auto-crop warning:', cropErr);
+            if (localIdx >= 0 && localIdx < batchPageEntries.length) {
+              sourcePageIndex = batchPageEntries[localIdx].globalIdx;
+              if (!attachedImageUrl && batchPageEntries[localIdx].imageUri) {
+                try {
+                  attachedImageUrl = await cropImageByNormBox(batchPageEntries[localIdx].imageUri, item.diagramBox);
+                  diagramLabel = 'চিত্র সংযুক্ত (হুবহু ক্রপ)';
+                } catch (cropErr) {
+                  console.warn('Auto-crop warning:', cropErr);
+                }
               }
             }
           }
 
-          collected.push({
+          const finalBoard = (resolvedBoard !== 'auto' ? resolvedBoard : '') || String(item.detectedBoard || '').trim() || 'বোর্ড পরীক্ষা';
+          const finalYear = (resolvedYear !== 'auto' ? resolvedYear : '') || String(item.detectedYear || '').trim();
+
+          batchOut.push({
             uid: `p_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
             selected: true,
             type: item.type === 'mcq' ? 'mcq' : item.type === 'short' ? 'short' : 'creative',
             chapter: matchedChap,
+            board: finalBoard,
+            year: finalYear,
             content: String(item.content).trim(),
             options: Array.isArray(item.options) ? item.options.map(String) : [],
-            ...(croppedImageUrl ? { imageUrl: croppedImageUrl } : {}),
+            ...(attachedImageUrl ? { imageUrl: attachedImageUrl } : {}),
+            ...(diagramLabel ? { diagramLabel } : {}),
             sourcePageIndex,
           });
         }
+        return batchOut;
       };
 
-      if (pageImages.length > 0) {
-        const BATCH_SIZE = 1;
-        const totalBatches = Math.ceil(pageImages.length / BATCH_SIZE);
+      const collected: ReviewBoardQuestion[] = [];
 
-        for (let i = 0; i < pageImages.length; i += BATCH_SIZE) {
-          const batchIndex = Math.floor(i / BATCH_SIZE) + 1;
-          const batch = pageImages.slice(i, i + BATCH_SIZE);
-          const pFrom = sPage + i;
-          const pTo = Math.min(ePage, sPage + i + batch.length - 1);
+      if (preparedPages.length > 0) {
+        // Group consecutive text-only digital pages (size 8) and vision/image pages (size 3 or 4)
+        type BatchTask = {
+          kind: 'text' | 'vision';
+          pages: typeof preparedPages;
+          batchIdx: number;
+        };
+        const batches: BatchTask[] = [];
+        let cursor = 0;
+        while (cursor < preparedPages.length) {
+          if (preparedPages[cursor].digitalText) {
+            const slice: typeof preparedPages = [];
+            while (cursor < preparedPages.length && preparedPages[cursor].digitalText && slice.length < 8) {
+              slice.push(preparedPages[cursor++]);
+            }
+            batches.push({ kind: 'text', pages: slice, batchIdx: batches.length });
+          } else {
+            const visionSize = preparedPages.length >= 24 ? 4 : 2;
+            const slice: typeof preparedPages = [];
+            while (cursor < preparedPages.length && !preparedPages[cursor].digitalText && slice.length < visionSize) {
+              slice.push(preparedPages[cursor++]);
+            }
+            batches.push({ kind: 'vision', pages: slice, batchIdx: batches.length });
+          }
+        }
 
-          setProgressText(
-            `AI প্রশ্ন, অধ্যায় ও চিত্র বিশ্লেষণ করছে (${uploadMode === 'images' ? 'ছবি' : 'পৃষ্ঠা'} ${toBengaliNumber(pFrom)}${pTo > pFrom ? `–${toBengaliNumber(pTo)}` : ''})...`
-          );
-          setProgressPercent(Math.min(95, Math.round((batchIndex / totalBatches) * 85) + 10));
+        const totalBatches = batches.length;
+        const batchResults: ReviewBoardQuestion[][] = new Array(totalBatches).fill([]);
+        let completedBatches = 0;
+        let nextBatch = 0;
+        const API_CONCURRENCY = Math.min(8, Math.max(1, totalBatches));
 
-          const res = await fetch('/api/question-bank/parse-board-pdf', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              mediaDataUris: batch,
-              board: resolvedBoard,
-              year: resolvedYear,
-              classId,
-              subject: effectiveSubject,
-              chapters: availableChapters,
-              ...(fixedChap ? { fixedChapter: fixedChap } : {}),
-            }),
-          });
-          const data = await res.json();
-          if (!res.ok || !data?.success) {
-            throw new Error(data?.error || 'ফাইল বিশ্লেষণ ব্যর্থ হয়েছে');
+        setProgressText(
+          `AI দ্রুত সমান্তরালে ${toBengaliNumber(preparedPages.length)}টি পৃষ্ঠা বিশ্লেষণ করছে (${toBengaliNumber(API_CONCURRENCY)}টি প্রসেস একসাথে)...`
+        );
+
+        const apiWorker = async () => {
+          while (nextBatch < totalBatches) {
+            const myIdx = nextBatch++;
+            const task = batches[myIdx];
+
+            const payloadBody = task.kind === 'text'
+              ? {
+                  textPages: task.pages.map((p, idx) => ({ pageIndex: idx, text: p.digitalText || '' })),
+                  board: resolvedBoard,
+                  year: resolvedYear,
+                  classId,
+                  subject: effectiveSubject,
+                  chapters: availableChapters,
+                  keyOffset: task.batchIdx,
+                  ...(fixedChap ? { fixedChapter: fixedChap } : {}),
+                }
+              : {
+                  mediaDataUris: task.pages.map(p => p.imageUri),
+                  board: resolvedBoard,
+                  year: resolvedYear,
+                  classId,
+                  subject: effectiveSubject,
+                  chapters: availableChapters,
+                  keyOffset: task.batchIdx,
+                  ...(fixedChap ? { fixedChapter: fixedChap } : {}),
+                };
+
+            const res = await fetch('/api/question-bank/parse-board-pdf', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(payloadBody),
+            });
+            const data = await res.json();
+            if (!res.ok || !data?.success) {
+              throw new Error(data?.error || 'ফাইল বিশ্লেষণ ব্যর্থ হয়েছে');
+            }
+            if (!fixedChap && data?.detectedSubject && data.detectedSubject !== effectiveSubject) {
+              effectiveSubject = data.detectedSubject;
+              setSubject(data.detectedSubject);
+            }
+            if (Array.isArray(data.questions)) {
+              batchResults[myIdx] = await processExtractedItems(
+                data.questions,
+                task.pages.map(p => ({ globalIdx: p.globalIdx, imageUri: p.imageUri })),
+                effectiveSubject
+              );
+            }
+
+            completedBatches++;
+            setProgressText(
+              `AI প্রশ্ন, প্রতিষ্ঠান/বোর্ড, সাল ও চিত্র সনাক্ত করছে (${toBengaliNumber(completedBatches)}/${toBengaliNumber(totalBatches)} ব্যাচ)...`
+            );
+            setProgressPercent(Math.min(97, 30 + Math.round((completedBatches / Math.max(1, totalBatches)) * 67)));
           }
-          if (!fixedChap && data?.detectedSubject && data.detectedSubject !== effectiveSubject) {
-            effectiveSubject = data.detectedSubject;
-            setSubject(data.detectedSubject);
-          }
-          if (Array.isArray(data.questions)) {
-            await pushExtracted(data.questions, batch, i, effectiveSubject);
-          }
+        };
+
+        await Promise.all(Array.from({ length: API_CONCURRENCY }, () => apiWorker()));
+        for (const chunk of batchResults) {
+          collected.push(...chunk);
         }
       } else {
         // Fallback: send raw PDF if file size is reasonable (<= 10MB)
@@ -446,7 +581,7 @@ export function BoardPdfUploadDialog({
           setSubject(data.detectedSubject);
         }
         if (Array.isArray(data.questions)) {
-          await pushExtracted(data.questions, [], 0, effectiveSubject);
+          collected.push(...await processExtractedItems(data.questions, [], effectiveSubject));
         }
       }
 
@@ -519,18 +654,20 @@ export function BoardPdfUploadDialog({
         options: q.type === 'mcq' ? q.options.filter(Boolean) : undefined,
         ...(q.imageUrl ? { imageUrl: q.imageUrl } : {}),
         source: 'board-pdf',
-        board: resolvedBoard,
-        year: resolvedYear,
+        board: (q.board || (resolvedBoard !== 'auto' ? resolvedBoard : 'বোর্ড পরীক্ষা')).trim(),
+        year: (q.year || (resolvedYear !== 'auto' ? resolvedYear : '')).trim(),
       }));
 
       const res = await addQuestionsToBankAsync(payload, db);
+      const uniqueSources = Array.from(new Set(payload.map(p => `${p.board}${p.year ? ` - ${p.year}` : ''}`)));
+      const sourceSummary = uniqueSources.slice(0, 2).join(', ') + (uniqueSources.length > 2 ? ` (+আরও ${toBengaliNumber(uniqueSources.length - 2)}টি)` : '');
       toast({
         title: res.synced
-          ? `মূল সার্ভারে ${toBengaliNumber(res.addedCount)}টি বোর্ড প্রশ্ন সংরক্ষিত! ☁️`
-          : `লোকালে ${toBengaliNumber(res.addedCount)}টি বোর্ড প্রশ্ন সেভ হয়েছে`,
+          ? `মূল সার্ভারে ${toBengaliNumber(res.addedCount)}টি বোর্ড/প্রতিষ্ঠানের প্রশ্ন সংরক্ষিত! ☁️`
+          : `লোকালে ${toBengaliNumber(res.addedCount)}টি প্রশ্ন সেভ হয়েছে`,
         description: selectedChapter !== 'auto'
-          ? `${resolvedBoard}${resolvedYear ? ` - ${resolvedYear}` : ''} (${subject}) → "${selectedChapter}" অধ্যায়ে যুক্ত হয়েছে।`
-          : `${resolvedBoard}${resolvedYear ? ` - ${resolvedYear}` : ''} (${subject}) স্বয়ংক্রিয়ভাবে নিজ নিজ অধ্যায়ে যুক্ত হয়েছে।`,
+          ? `${sourceSummary} (${subject}) → "${selectedChapter}" অধ্যায়ে যুক্ত হয়েছে।`
+          : `${sourceSummary} (${subject}) স্বয়ংক্রিয়ভাবে নিজ নিজ অধ্যায়ে ও সালে যুক্ত হয়েছে।`,
       });
       onSaved({ classId, subject, addedCount: res.addedCount });
       resetDialog();
@@ -612,14 +749,16 @@ export function BoardPdfUploadDialog({
             {/* Metadata Controls */}
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 bg-slate-50 p-4 rounded-2xl border border-slate-200">
               <div className="space-y-1.5">
-                <label className="text-xs font-black text-slate-700">শিক্ষা বোর্ড</label>
+                <label className="text-xs font-black text-slate-700">শিক্ষা বোর্ড / প্রতিষ্ঠান</label>
                 <Select value={board} onValueChange={setBoard} disabled={isParsing}>
                   <SelectTrigger className="bg-white h-9 font-bold text-xs">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
                     {BOARDS_LIST.map(b => (
-                      <SelectItem key={b} value={b} className="font-bold text-xs">{b}</SelectItem>
+                      <SelectItem key={b} value={b} className="font-bold text-xs">
+                        {b === 'auto' ? '★ স্বয়ংক্রিয় সনাক্ত (ফাইল থেকে বোর্ড/স্কুল)' : b}
+                      </SelectItem>
                     ))}
                   </SelectContent>
                 </Select>
@@ -627,7 +766,7 @@ export function BoardPdfUploadDialog({
                   <Input
                     value={customBoard}
                     onChange={e => setCustomBoard(e.target.value)}
-                    placeholder="বোর্ডের নাম লিখুন..."
+                    placeholder="বোর্ড বা স্কুলের নাম লিখুন..."
                     className="h-8 text-xs font-bold bg-white mt-1"
                   />
                 )}
@@ -641,7 +780,9 @@ export function BoardPdfUploadDialog({
                   </SelectTrigger>
                   <SelectContent>
                     {YEARS_LIST.map(y => (
-                      <SelectItem key={y} value={y} className="font-bold text-xs">{y}</SelectItem>
+                      <SelectItem key={y} value={y} className="font-bold text-xs">
+                        {y === 'auto' ? '★ স্বয়ংক্রিয় সাল সনাক্ত (ফাইল থেকে)' : y}
+                      </SelectItem>
                     ))}
                   </SelectContent>
                 </Select>
@@ -775,7 +916,7 @@ export function BoardPdfUploadDialog({
             <div className="px-6 py-3 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 shrink-0">
               <div className="flex flex-wrap items-center gap-2">
                 <Badge className="bg-indigo-600 text-white font-black text-xs">
-                  {resolvedBoard}{resolvedYear ? ` - ${resolvedYear}` : ''}
+                  {resolvedBoard === 'auto' ? 'স্বয়ংক্রিয় বোর্ড/স্কুল' : resolvedBoard}{resolvedYear && resolvedYear !== 'auto' ? ` - ${resolvedYear}` : ''}
                 </Badge>
                 <Badge variant="outline" className="font-black text-xs bg-white">
                   {CLASSES_LIST.find(c => c.id === classId)?.label} • {subject}
@@ -852,10 +993,21 @@ export function BoardPdfUploadDialog({
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-2">
-                        <Badge variant="outline" className="text-[10px] font-black bg-amber-50 text-amber-900 border-amber-300">
-                          📌 {resolvedBoard}{resolvedYear ? ` - ${resolvedYear}` : ''}
-                        </Badge>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <Input
+                          value={item.board}
+                          onChange={e => updateItem(item.uid, { board: e.target.value })}
+                          placeholder="বোর্ড/প্রতিষ্ঠান..."
+                          className="h-7 w-[145px] text-[10px] font-black bg-amber-50 text-amber-950 border-amber-300 px-2"
+                          title="বোর্ড বা স্কুলের নাম পরিবর্তন করুন"
+                        />
+                        <Input
+                          value={item.year}
+                          onChange={e => updateItem(item.uid, { year: e.target.value })}
+                          placeholder="সাল..."
+                          className="h-7 w-[64px] text-[10px] font-black text-center bg-amber-50 text-amber-950 border-amber-300 px-1.5"
+                          title="সাল পরিবর্তন করুন"
+                        />
                         <button
                           type="button"
                           onClick={() => removeItem(item.uid)}
@@ -885,7 +1037,7 @@ export function BoardPdfUploadDialog({
                           />
                           <div className="flex flex-col gap-1.5">
                             <span className="text-[10px] font-black text-emerald-700 flex items-center gap-1">
-                              <ImageIcon className="w-3 h-3" /> চিত্র সংযুক্ত (হুবহু ক্রপ)
+                              <ImageIcon className="w-3 h-3" /> {item.diagramLabel || 'চিত্র সংযুক্ত (হুবহু)'}
                             </span>
                             <div className="flex items-center gap-1.5">
                               {renderedPageImages.length > 0 && (

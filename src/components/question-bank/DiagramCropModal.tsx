@@ -60,7 +60,9 @@ export function cropImageByNormBox(
 
       ctx.fillStyle = '#ffffff';
       ctx.fillRect(0, 0, dw, dh);
+      ctx.filter = 'grayscale(100%) contrast(1.55) brightness(1.03)';
       ctx.drawImage(img, sx, sy, sw, sh, 0, 0, dw, dh);
+      ctx.filter = 'none';
 
       let dataUrl = canvas.toDataURL('image/webp', 0.86);
       if (!dataUrl.startsWith('data:image/webp')) {

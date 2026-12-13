@@ -42,9 +42,12 @@ export function useCollection<T = DocumentData>(query: Query<T> | null) {
             operation: 'list',
           });
           errorEmitter.emit('permission-error', permissionError);
-        } else if (serverError.code !== 'unavailable') {
-          // Suppress "unavailable" connectivity warnings from annoying the developer overlay
-          console.error("Firestore useCollection Error:", serverError);
+        } else if (
+          serverError.code !== 'unavailable' &&
+          !String(serverError.message || '').includes('IndexedDb')
+        ) {
+          // Suppress "unavailable" / IndexedDB transient warnings from annoying the developer overlay
+          console.warn("Firestore useCollection notice:", serverError);
         }
         setError(serverError);
         setLoading(false);
