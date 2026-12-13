@@ -32,12 +32,10 @@ export function toBengaliNumber(n: number | string | undefined | null): string {
 export function stripAnswers(text: string): string {
   if (!text) return '';
   return text
-    .replace(/\[\s*(?:সঠিক\s*উত্তর|উত্তরঃ?|উত্তর)[^\]]*\]/gi, '')
-    .replace(/\(\s*(?:সঠিক\s*উত্তর|উত্তরঃ?|উত্তর)[^)]*\)/gi, '')
-    .replace(/(?:সঠিক\s*উত্তর|উত্তরঃ?|উত্তর)\s*:\s*[^\n]+/gi, '')
-    .replace(/(?:সঠিক\s*উত্তর|উত্তরঃ?|উত্তর)\s*[:=]\s*[ক-ঘA-D1-4][^\n]*/gi, '')
-    .replace(/(?:\n|^)\s*উত্তরঃ?\s*[^\n]+/gi, '')
-    .replace(/(?:\n|^)\s*উত্তর\s*:[^\n]+/gi, '')
+    .replace(/\[\s*(?:সঠিক\s*উত্তর|উত্তরঃ?|Answer)\s*[:：\-][^\]]*\]/gi, '')
+    .replace(/\(\s*(?:সঠিক\s*উত্তর|উত্তরঃ?|Answer)\s*[:：\-][^)]*\)/gi, '')
+    .replace(/(?:^|\n)\s*(?:সঠিক\s*উত্তর|উত্তরঃ?|Answer)\s*[:=：\-]\s*[ক-ঘA-D1-4][^\n]{0,40}/gi, '')
+    .replace(/(?:^|\n)\s*(?:সঠিক\s*উত্তর|উত্তর)\s*[:=：]\s*[^\n]+/gi, '')
     .trim();
 }
 
