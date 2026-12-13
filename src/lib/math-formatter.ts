@@ -98,8 +98,14 @@ export function repairCorruptedLatex(input: string): string {
     .replace(/(?<![a-zA-Z\\])ight(?=[)\]}\\|.\s,]|$)/g, '\\right');
 }
 
+const MATH_HTML_CACHE = new Map<string, string>();
+const MAX_MATH_CACHE_SIZE = 4000;
+
 export function formatMathToHtml(text: string): string {
   if (!text) return '';
+  const cached = MATH_HTML_CACHE.get(text);
+  if (cached !== undefined) return cached;
+  const rawKey = text;
 
   text = repairCorruptedLatex(text);
 
@@ -285,6 +291,11 @@ export function formatMathToHtml(text: string): string {
 
   // 10. Restore tokenized KaTeX / HTML spans
   text = text.replace(/\uE000(\d+)\uE001/g, (_, idx) => tokens[Number(idx)] ?? '');
+
+  if (MATH_HTML_CACHE.size >= MAX_MATH_CACHE_SIZE) {
+    MATH_HTML_CACHE.clear();
+  }
+  MATH_HTML_CACHE.set(rawKey, text);
 
   return text;
 }

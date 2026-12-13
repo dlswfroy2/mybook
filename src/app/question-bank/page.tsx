@@ -44,6 +44,8 @@ import { useToast } from '@/hooks/use-toast';
 import { 
   BankQuestion, 
   getBankQuestions, 
+  loadBankFromIndexedDbCacheAsync,
+  loadLocalApiBankSeedAsync,
   addQuestionsToBank, 
   addQuestionsToBankAsync,
   deleteQuestionFromBank, 
@@ -488,6 +490,200 @@ function renderCreativeWithDiagram(content: string, subject: string, imageUrl?: 
   );
 }
 
+const QuestionRowMeta = React.memo(function QuestionRowMeta({
+  q,
+  canManage,
+  onDelete,
+}: {
+  q: BankQuestion;
+  canManage: boolean;
+  onDelete: (id: string) => void;
+}) {
+  const boardTag = (q.board || q.year) ? `${q.board || 'বোর্ড পরীক্ষা'}${q.year ? ` - ${q.year}` : ''}` : '';
+  return (
+    <div className="text-[10px] text-slate-500 font-bold mt-1.5 flex flex-wrap items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center gap-1.5">
+        <span>অধ্যায়: {q.chapter}</span>
+        {boardTag && (
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-50 text-amber-900 border border-amber-300 font-black text-[10px]">
+            📌 {boardTag}
+          </span>
+        )}
+      </div>
+      {canManage && (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onDelete(q.id);
+          }}
+          className="text-red-500 hover:text-red-700 hover:underline text-[10px]"
+        >
+          মুছুন
+        </button>
+      )}
+    </div>
+  );
+});
+
+const McqBankTableRow = React.memo(function McqBankTableRow({
+  q,
+  isChecked,
+  canManage,
+  onToggle,
+  onDelete,
+}: {
+  q: BankQuestion;
+  isChecked: boolean;
+  canManage: boolean;
+  onToggle: (id: string) => void;
+  onDelete: (id: string) => void;
+}) {
+  const formattedMcq = React.useMemo(
+    () => renderMcqFormatted(q.content, q.options, q.imageUrl, { isPreviewTable: true }),
+    [q.content, q.options, q.imageUrl]
+  );
+
+  return (
+    <tr
+      onClick={() => onToggle(q.id)}
+      className={cn(
+        "border-b border-black hover:bg-indigo-50/40 cursor-pointer select-none",
+        isChecked && "bg-indigo-50/70"
+      )}
+    >
+      <td className="text-center font-bold text-xs sm:text-base py-3 px-1 sm:px-2 border-r-2 border-black align-top">
+        {toBengaliNumber(q.serialNo)}।
+      </td>
+      <td className="py-3 px-2 sm:px-4 border-r-2 border-black align-top text-xs sm:text-sm leading-relaxed min-w-0 bank-table-cell">
+        <div className="font-medium text-slate-900 math-rendered min-w-0">
+          {formattedMcq}
+        </div>
+        <QuestionRowMeta q={q} canManage={canManage} onDelete={onDelete} />
+      </td>
+      <td className="text-center py-3 px-1 sm:px-2 align-middle">
+        <div className="flex justify-center items-center">
+          <input
+            type="checkbox"
+            checked={isChecked}
+            onChange={() => onToggle(q.id)}
+            onClick={(e) => e.stopPropagation()}
+            className="w-5 h-5 sm:w-6 sm:h-6 accent-indigo-600 rounded cursor-pointer"
+          />
+        </div>
+      </td>
+    </tr>
+  );
+});
+
+const CreativeBankTableRow = React.memo(function CreativeBankTableRow({
+  q,
+  subject,
+  isChecked,
+  canManage,
+  onToggle,
+  onDelete,
+}: {
+  q: BankQuestion;
+  subject: string;
+  isChecked: boolean;
+  canManage: boolean;
+  onToggle: (id: string) => void;
+  onDelete: (id: string) => void;
+}) {
+  const formattedCq = React.useMemo(
+    () => renderCreativeWithDiagram(q.content, subject, q.imageUrl),
+    [q.content, subject, q.imageUrl]
+  );
+
+  return (
+    <tr
+      onClick={() => onToggle(q.id)}
+      className={cn(
+        "border-b border-black hover:bg-indigo-50/40 cursor-pointer select-none",
+        isChecked && "bg-indigo-50/70"
+      )}
+    >
+      <td className="text-center font-bold text-xs sm:text-base py-3 px-1 sm:px-2 border-r-2 border-black align-top">
+        {toBengaliNumber(q.serialNo)}।
+      </td>
+      <td className="py-2.5 px-2 sm:px-4 border-r-2 border-black align-top text-xs sm:text-sm leading-relaxed min-w-0 bank-table-cell">
+        <div className="font-medium text-slate-900 min-w-0">
+          {formattedCq}
+        </div>
+        <QuestionRowMeta q={q} canManage={canManage} onDelete={onDelete} />
+      </td>
+      <td className="text-center py-3 px-1 sm:px-2 align-middle">
+        <div className="flex justify-center items-center">
+          <input
+            type="checkbox"
+            checked={isChecked}
+            onChange={() => onToggle(q.id)}
+            onClick={(e) => e.stopPropagation()}
+            className="w-5 h-5 sm:w-6 sm:h-6 accent-indigo-600 rounded cursor-pointer"
+          />
+        </div>
+      </td>
+    </tr>
+  );
+});
+
+const ShortBankTableRow = React.memo(function ShortBankTableRow({
+  q,
+  isChecked,
+  canManage,
+  onToggle,
+  onDelete,
+}: {
+  q: BankQuestion;
+  isChecked: boolean;
+  canManage: boolean;
+  onToggle: (id: string) => void;
+  onDelete: (id: string) => void;
+}) {
+  const formattedShortHtml = React.useMemo(
+    () => formatContentWithBoardMarks(q.content, { isShortQuestion: true }),
+    [q.content]
+  );
+
+  return (
+    <tr
+      onClick={() => onToggle(q.id)}
+      className={cn(
+        "border-b border-black hover:bg-indigo-50/40 cursor-pointer select-none",
+        isChecked && "bg-indigo-50/70"
+      )}
+    >
+      <td className="text-center font-bold text-xs sm:text-base py-3 px-1 sm:px-2 border-r-2 border-black align-top">
+        {toBengaliNumber(q.serialNo)}।
+      </td>
+      <td className="py-2.5 px-2 sm:px-4 border-r-2 border-black align-top text-xs sm:text-sm leading-relaxed min-w-0 bank-table-cell">
+        <div
+          className="font-medium text-slate-900 math-rendered space-y-0.5 min-w-0"
+          dangerouslySetInnerHTML={{ __html: formattedShortHtml }}
+        />
+        {q.imageUrl && (
+          <div className="my-1.5 flex justify-center">
+            <img src={q.imageUrl} alt="প্রশ্নের চিত্র" className="max-w-full sm:max-w-[92%] max-h-36 object-contain" />
+          </div>
+        )}
+        <QuestionRowMeta q={q} canManage={canManage} onDelete={onDelete} />
+      </td>
+      <td className="text-center py-3 px-1 sm:px-2 align-middle">
+        <div className="flex justify-center items-center">
+          <input
+            type="checkbox"
+            checked={isChecked}
+            onChange={() => onToggle(q.id)}
+            onClick={(e) => e.stopPropagation()}
+            className="w-5 h-5 sm:w-6 sm:h-6 accent-indigo-600 rounded cursor-pointer"
+          />
+        </div>
+      </td>
+    </tr>
+  );
+});
+
 /** Auto NCTB subject code lookup (editable in Print Setup) */
 function getAutoSubjectCode(classId: string, subject: string): string {
   const s = (subject || '').trim().toLowerCase();
@@ -752,20 +948,50 @@ export default function QuestionBankPage() {
   }, [db, toast]);
 
   useEffect(() => {
-    setQuestions(getBankQuestions());
-    // When not logged in, still attempt best-effort local API merge
+    let active = true;
+    const quickLocal = getBankQuestions();
+    if (quickLocal.length > 0) {
+      setQuestions(quickLocal);
+    }
+
+    // 1. Hydrate full cached dataset from IndexedDB in <50ms
+    loadBankFromIndexedDbCacheAsync().then((idbList) => {
+      if (!active) return;
+      if (idbList.length > quickLocal.length) {
+        setQuestions(idbList);
+      }
+      // 2. Simultaneously fetch local server JSON (/api/question-bank) so fresh browsers get all 11,000+ questions automatically!
+      if (idbList.length < 300) {
+        loadLocalApiBankSeedAsync().then((apiList) => {
+          if (active && apiList.length > idbList.length) {
+            setQuestions(apiList);
+          }
+        }).catch(() => {});
+      }
+    }).catch(() => {
+      loadLocalApiBankSeedAsync().then((apiList) => {
+        if (active && apiList.length > 0) setQuestions(apiList);
+      }).catch(() => {});
+    });
+
+    // When not logged in to Firebase, still ensure server sync completes
     if (!userLoading && !user?.uid) {
       reloadQuestions();
     }
+    return () => { active = false; };
   }, [userLoading, user?.uid, reloadQuestions]);
 
-  // Single real-time cloud listener (avoids duplicate getDocs reads to protect Firebase daily quota)
+  // Single real-time cloud listener (with fast 4s getDocs fallback if initial stream lags)
   useEffect(() => {
     if (!db || userLoading || !user?.uid) return;
-    const unsubscribe = subscribeToBankQuestions(db, (syncedList, isSynced) => {
-      setQuestions(syncedList);
-      setCloudSyncLive(isSynced);
-    });
+    const unsubscribe = subscribeToBankQuestions(
+      db,
+      (syncedList, isSynced) => {
+        setQuestions(syncedList);
+        setCloudSyncLive(isSynced);
+      },
+      { isUserAuthed: Boolean(user?.uid) }
+    );
     return () => unsubscribe();
   }, [db, userLoading, user?.uid]);
 
@@ -909,15 +1135,15 @@ export default function QuestionBankPage() {
   const selectedCreatives = useMemo(() => selectedQuestions.filter(q => q.type === 'creative'), [selectedQuestions]);
   const selectedShorts = useMemo(() => selectedQuestions.filter(q => q.type === 'short'), [selectedQuestions]);
 
-  // Selection handlers
-  const toggleSelect = (id: string) => {
+  // Selection handlers (memoized so toggling 1 checkbox never re-renders unrelated rows)
+  const toggleSelect = useCallback((id: string) => {
     setSelectedIds(prev => {
       const next = new Set(prev);
       if (next.has(id)) next.delete(id);
       else next.add(id);
       return next;
     });
-  };
+  }, []);
 
   const handleSelectAllType = (typeList: BankQuestion[]) => {
     setSelectedIds(prev => {
@@ -950,7 +1176,7 @@ export default function QuestionBankPage() {
   };
 
   // Delete handler
-  const handleDeleteQuestion = (id: string) => {
+  const handleDeleteQuestion = useCallback((id: string) => {
     if (confirm('আপনি কি এই প্রশ্নটি প্রশ্নব্যাংক থেকে মুছে ফেলতে চান?')) {
       deleteQuestionFromBank(id, db);
       setSelectedIds(prev => {
@@ -961,7 +1187,7 @@ export default function QuestionBankPage() {
       reloadQuestions();
       toast({ title: 'প্রশ্ন মুছে ফেলা হয়েছে' });
     }
-  };
+  }, [db, reloadQuestions, toast]);
 
   const formatBoardTag = (q: BankQuestion) => {
     if (!q.board && !q.year) return '';
@@ -1894,7 +2120,7 @@ export default function QuestionBankPage() {
               variant="outline"
               size="sm"
               onClick={() => setAddModalOpen(true)}
-              className="font-bold text-xs text-indigo-700 border-indigo-200 hover:bg-indigo-50 h-8 gap-1.5"
+              className="font-black text-xs bg-white text-indigo-700 border-indigo-300 hover:bg-indigo-50 h-8 gap-1.5"
             >
               <Plus className="w-3.5 h-3.5" /> নতুন প্রশ্ন যুক্ত করুন
             </Button>
@@ -2210,45 +2436,16 @@ export default function QuestionBankPage() {
                 </tr>
               </thead>
               <tbody>
-                {mcqQuestions.map((q) => {
-                  const isChecked = selectedIds.has(q.id);
-                  return (
-                    <tr
-                      key={q.id}
-                      onClick={() => toggleSelect(q.id)}
-                      className={cn(
-                        "border-b border-black hover:bg-indigo-50/40 cursor-pointer transition-colors select-none",
-                        isChecked && "bg-indigo-50/70"
-                      )}
-                    >
-                      {/* Column 1: Serial No */}
-                      <td className="text-center font-bold text-xs sm:text-base py-3 px-1 sm:px-2 border-r-2 border-black align-top">
-                        {toBengaliNumber(q.serialNo)}।
-                      </td>
-
-                      {/* Column 2: Question Content with formatted options */}
-                      <td className="py-3 px-2 sm:px-4 border-r-2 border-black align-top text-xs sm:text-sm leading-relaxed min-w-0 bank-table-cell">
-                        <div className="font-medium text-slate-900 math-rendered min-w-0">
-                          {renderMcqFormatted(q.content, q.options, q.imageUrl, { isPreviewTable: true })}
-                        </div>
-                        {renderQuestionMetaFooter(q)}
-                      </td>
-
-                      {/* Column 3: Checkbox */}
-                      <td className="text-center py-3 px-1 sm:px-2 align-middle">
-                        <div className="flex justify-center items-center">
-                          <input
-                            type="checkbox"
-                            checked={isChecked}
-                            onChange={() => toggleSelect(q.id)}
-                            onClick={(e) => e.stopPropagation()}
-                            className="w-5 h-5 sm:w-6 sm:h-6 accent-indigo-600 rounded cursor-pointer"
-                          />
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
+                {mcqQuestions.map((q) => (
+                  <McqBankTableRow
+                    key={q.id}
+                    q={q}
+                    isChecked={selectedIds.has(q.id)}
+                    canManage={canManageQuestionBank}
+                    onToggle={toggleSelect}
+                    onDelete={handleDeleteQuestion}
+                  />
+                ))}
               </tbody>
             </table>
           </div>
@@ -2281,45 +2478,17 @@ export default function QuestionBankPage() {
                 </tr>
               </thead>
               <tbody>
-                {creativeQuestions.map((q) => {
-                  const isChecked = selectedIds.has(q.id);
-                  return (
-                    <tr
-                      key={q.id}
-                      onClick={() => toggleSelect(q.id)}
-                      className={cn(
-                        "border-b border-black hover:bg-indigo-50/40 cursor-pointer transition-colors select-none",
-                        isChecked && "bg-indigo-50/70"
-                      )}
-                    >
-                      {/* Column 1: Serial No */}
-                      <td className="text-center font-bold text-xs sm:text-base py-3 px-1 sm:px-2 border-r-2 border-black align-top">
-                        {toBengaliNumber(q.serialNo)}।
-                      </td>
-
-                      {/* Column 2: Question Content */}
-                      <td className="py-2.5 px-2 sm:px-4 border-r-2 border-black align-top text-xs sm:text-sm leading-relaxed min-w-0 bank-table-cell">
-                        <div className="font-medium text-slate-900 min-w-0">
-                          {renderCreativeWithDiagram(q.content, selectedSubject, q.imageUrl)}
-                        </div>
-                        {renderQuestionMetaFooter(q)}
-                      </td>
-
-                      {/* Column 3: Checkbox */}
-                      <td className="text-center py-3 px-1 sm:px-2 align-middle">
-                        <div className="flex justify-center items-center">
-                          <input
-                            type="checkbox"
-                            checked={isChecked}
-                            onChange={() => toggleSelect(q.id)}
-                            onClick={(e) => e.stopPropagation()}
-                            className="w-5 h-5 sm:w-6 sm:h-6 accent-indigo-600 rounded cursor-pointer"
-                          />
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
+                {creativeQuestions.map((q) => (
+                  <CreativeBankTableRow
+                    key={q.id}
+                    q={q}
+                    subject={selectedSubject}
+                    isChecked={selectedIds.has(q.id)}
+                    canManage={canManageQuestionBank}
+                    onToggle={toggleSelect}
+                    onDelete={handleDeleteQuestion}
+                  />
+                ))}
               </tbody>
             </table>
           </div>
@@ -2352,51 +2521,16 @@ export default function QuestionBankPage() {
                 </tr>
               </thead>
               <tbody>
-                {shortQuestions.map((q) => {
-                  const isChecked = selectedIds.has(q.id);
-                  return (
-                    <tr
-                      key={q.id}
-                      onClick={() => toggleSelect(q.id)}
-                      className={cn(
-                        "border-b border-black hover:bg-indigo-50/40 cursor-pointer transition-colors select-none",
-                        isChecked && "bg-indigo-50/70"
-                      )}
-                    >
-                      {/* Column 1: Serial No */}
-                      <td className="text-center font-bold text-xs sm:text-base py-3 px-1 sm:px-2 border-r-2 border-black align-top">
-                        {toBengaliNumber(q.serialNo)}।
-                      </td>
-
-                      {/* Column 2: Question Content */}
-                      <td className="py-2.5 px-2 sm:px-4 border-r-2 border-black align-top text-xs sm:text-sm leading-relaxed min-w-0 bank-table-cell">
-                        <div 
-                          className="font-medium text-slate-900 math-rendered space-y-0.5 min-w-0"
-                          dangerouslySetInnerHTML={{ __html: formatContentWithBoardMarks(q.content, { isShortQuestion: true }) }}
-                        />
-                        {q.imageUrl && (
-                          <div className="my-1.5 flex justify-center">
-                            <img src={q.imageUrl} alt="প্রশ্নের চিত্র" className="max-w-full sm:max-w-[92%] max-h-36 object-contain" />
-                          </div>
-                        )}
-                        {renderQuestionMetaFooter(q)}
-                      </td>
-
-                      {/* Column 3: Checkbox */}
-                      <td className="text-center py-3 px-1 sm:px-2 align-middle">
-                        <div className="flex justify-center items-center">
-                          <input
-                            type="checkbox"
-                            checked={isChecked}
-                            onChange={() => toggleSelect(q.id)}
-                            onClick={(e) => e.stopPropagation()}
-                            className="w-5 h-5 sm:w-6 sm:h-6 accent-indigo-600 rounded cursor-pointer"
-                          />
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
+                {shortQuestions.map((q) => (
+                  <ShortBankTableRow
+                    key={q.id}
+                    q={q}
+                    isChecked={selectedIds.has(q.id)}
+                    canManage={canManageQuestionBank}
+                    onToggle={toggleSelect}
+                    onDelete={handleDeleteQuestion}
+                  />
+                ))}
               </tbody>
             </table>
           </div>

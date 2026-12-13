@@ -39,6 +39,9 @@ export interface BankQuestion {
 
 const STORAGE_KEY = 'topgrade_question_bank_v1';
 const TOMBSTONE_KEY = 'topgrade_question_bank_deleted_v1';
+const QB_IDB_NAME = 'topgrade_qb_cache_v1';
+const QB_IDB_STORE = 'bank_cache';
+const QB_IDB_KEY = 'all_questions';
 // Live Firestore rules ALREADY permit `questions/{id}` for authenticated users (`isAuthed()`).
 // Each bank question is stored as its own doc with `isQuestionBank: true` (no `userId`),
 // so it bypasses the 1 MiB single-doc ceiling AND never pollutes `my-questions` user docs.
@@ -48,6 +51,115 @@ const LEGACY_CENTRAL_DOC_ID = 'central_question_bank_items';
 // In-memory cache preserves full questions (including diagram imageUrl) even when localStorage hits quota
 let memoryCache: BankQuestion[] | null = null;
 let lastKnownDeletedIds: Set<string> = new Set();
+let localStorageQuotaExceeded = false;
+
+function openBankCacheIdb(): Promise<IDBDatabase | null> {
+  if (typeof window === 'undefined' || !window.indexedDB) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    try {
+      const req = window.indexedDB.open(QB_IDB_NAME, 1);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(QB_IDB_STORE)) {
+          db.createObjectStore(QB_IDB_STORE);
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => resolve(null);
+      req.onblocked = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+async function writeBankToIndexedDbAsync(list: BankQuestion[]): Promise<void> {
+  const idb = await openBankCacheIdb();
+  if (!idb) return;
+  try {
+    await new Promise<void>((resolve) => {
+      const tx = idb.transaction(QB_IDB_STORE, 'readwrite');
+      const store = tx.objectStore(QB_IDB_STORE);
+      store.put(list, QB_IDB_KEY);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+      tx.onabort = () => resolve();
+    });
+  } catch {}
+}
+
+/**
+ * Loads full 10,000+ question bank cache from dedicated IndexedDB in <50ms on page mount.
+ */
+export async function loadBankFromIndexedDbCacheAsync(): Promise<BankQuestion[]> {
+  if (typeof window === 'undefined') return [];
+  const idb = await openBankCacheIdb();
+  if (!idb) return getBankQuestions();
+  try {
+    const raw = await new Promise<any>((resolve) => {
+      const tx = idb.transaction(QB_IDB_STORE, 'readonly');
+      const store = tx.objectStore(QB_IDB_STORE);
+      const req = store.get(QB_IDB_KEY);
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => resolve(null);
+    });
+    if (!Array.isArray(raw) || raw.length === 0) return getBankQuestions();
+
+    const deletedIds = getLocalDeletedIds();
+    const filtered = raw.filter((q: any) => q && q.id && q.content && !q.deleted && !deletedIds.has(q.id));
+    if (memoryCache && memoryCache.length > filtered.length) {
+      return [...memoryCache];
+    }
+    const { list } = ensureSequentialSerials(filtered);
+    memoryCache = list;
+    return [...list];
+  } catch {
+    return getBankQuestions();
+  }
+}
+
+/**
+ * Fetches /api/question-bank directly (even when signed in) to seed memory + IndexedDB
+ * on fresh browsers so all 11,000+ questions appear immediately without manual Sync.
+ */
+export async function loadLocalApiBankSeedAsync(): Promise<BankQuestion[]> {
+  if (typeof window === 'undefined') return getBankQuestions();
+  const localSeed = getBankQuestions();
+  const deletedIds = getLocalDeletedIds();
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5000);
+  try {
+    const res = await fetch('/api/question-bank', {
+      method: 'GET',
+      cache: 'no-store',
+      signal: controller.signal,
+    });
+    if (!res.ok) return localSeed;
+    const data = await res.json();
+    if (!data?.success || !Array.isArray(data.questions) || data.questions.length === 0) {
+      return localSeed;
+    }
+
+    const mergedMap = new Map<string, BankQuestion>();
+    for (const q of data.questions) {
+      if (q && q.id && q.content && !q.deleted && !deletedIds.has(q.id)) {
+        mergedMap.set(q.id, q);
+      }
+    }
+    for (const q of localSeed) {
+      if (q && q.id && q.content && !q.deleted && !deletedIds.has(q.id)) {
+        mergedMap.set(q.id, q);
+      }
+    }
+    const { list } = ensureSequentialSerials(Array.from(mergedMap.values()));
+    saveLocalBankQuestions(list);
+    return [...list];
+  } catch {
+    return localSeed;
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 export function normalizeText(str?: string): string {
   if (!str) return '';
@@ -182,33 +294,32 @@ export function getBankQuestions(): BankQuestion[] {
 }
 
 /**
- * Save questions into memory cache and localStorage cache (gracefully stripping large diagrams on quota limit).
+ * Save questions into memory cache, async IndexedDB full-store cache, and compact localStorage fallback.
  */
 function saveLocalBankQuestions(list: BankQuestion[]) {
   if (typeof window === 'undefined') return;
   const activeOnly = list.filter(q => q && q.id && q.content && !q.deleted);
   memoryCache = [...activeOnly];
 
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(activeOnly));
-    return;
-  } catch {
-    // Quota exceeded with inline base64 diagrams; retry with text-only cache
+  // Always persist full list (all 11,000+ questions + diagrams) asynchronously to IndexedDB without blocking UI
+  writeBankToIndexedDbAsync(activeOnly);
+
+  if (!localStorageQuotaExceeded && activeOnly.length <= 800) {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(activeOnly));
+      return;
+    } catch {
+      localStorageQuotaExceeded = true;
+    }
+  } else if (activeOnly.length > 800) {
+    localStorageQuotaExceeded = true;
   }
 
   try {
-    const lightweight = activeOnly.map(({ imageUrl, ...rest }) => rest);
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(lightweight));
-    return;
-  } catch {
-    // Still over browser quota; keep recent lightweight items locally while full list persists in Firestore
-  }
-
-  try {
-    const recentLightweight = activeOnly.slice(-150).map(({ imageUrl, ...rest }) => rest);
+    const recentLightweight = activeOnly.slice(-120).map(({ imageUrl, ...rest }) => rest);
     localStorage.setItem(STORAGE_KEY, JSON.stringify(recentLightweight));
-  } catch (err) {
-    console.warn('[QuestionBank] localStorage cache skipped due to browser storage quota; cloud database remains active.', err);
+  } catch {
+    // Keep silent if localStorage quota is completely full; IndexedDB + Firestore remain active
   }
 }
 
@@ -518,16 +629,34 @@ export async function fetchBankQuestionsFromFirestore(providedDb?: Firestore | n
  */
 export function subscribeToBankQuestions(
   providedDb: Firestore | null | undefined,
-  onUpdate: (questions: BankQuestion[], cloudSynced: boolean) => void
+  onUpdate: (questions: BankQuestion[], cloudSynced: boolean) => void,
+  options?: { isUserAuthed?: boolean }
 ): () => void {
   const db = getQuestionBankDb(providedDb);
-  if (!db || !isFirebaseUserSignedIn()) return () => {};
+  if (!db || (!isFirebaseUserSignedIn() && !options?.isUserAuthed)) return () => {};
 
   let isFirstSnapshot = true;
+  let receivedSnapshot = false;
   const qbQuery = query(collection(db, CLOUD_COLLECTION), where('isQuestionBank', '==', true));
+
+  // If onSnapshot takes >4s (e.g. cold cache over long-polling), perform a fast single getDocs fallback
+  const fallbackTimer = setTimeout(() => {
+    if (!receivedSnapshot) {
+      syncBankWithServerDetailed(db)
+        .then((res) => {
+          if (!receivedSnapshot && res.questions.length > 0) {
+            onUpdate(res.questions, res.cloudSynced);
+          }
+        })
+        .catch(() => {});
+    }
+  }, 4000);
+
   const unsubscribe = onSnapshot(
     qbQuery,
     (snapshot) => {
+      receivedSnapshot = true;
+      clearTimeout(fallbackTimer);
       const docsData: Array<Record<string, any>> = [];
       snapshot.forEach((docSnap) => {
         if (docSnap.id === LEGACY_CENTRAL_DOC_ID) return;
@@ -555,12 +684,16 @@ export function subscribeToBankQuestions(
       isFirstSnapshot = false;
     },
     (err) => {
+      clearTimeout(fallbackTimer);
       console.warn('[QuestionBank] Real-time listener warning:', err);
       onUpdate(getBankQuestions(), false);
     }
   );
 
-  return unsubscribe;
+  return () => {
+    clearTimeout(fallbackTimer);
+    unsubscribe();
+  };
 }
 
 /**
