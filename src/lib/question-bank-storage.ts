@@ -15,7 +15,7 @@ import {
 } from 'firebase/firestore';
 import { getAuth } from 'firebase/auth';
 import { getFirebaseApp } from '@/firebase/config';
-import { ensureSequentialSerials } from '@/lib/question-bank-serials';
+import { ensureSequentialSerials, normalizeCurriculumClassId } from '@/lib/question-bank-serials';
 
 export interface BankQuestion {
   id: string;
@@ -734,7 +734,7 @@ export function addQuestionsToBank(
   const dedupSet = new Set<string>();
   const maxSerialByGroup = new Map<string, number>();
   for (const q of existing) {
-    const cClass = String(q.classId).trim();
+    const cClass = normalizeCurriculumClassId(q.classId);
     const cSubj = normalizeText(q.subject);
     const cChap = normalizeText(q.chapter);
     const cType = q.type || 'creative';
@@ -762,14 +762,15 @@ export function addQuestionsToBank(
     const normChap = normalizeText(cleanChap);
     const exactContentKey = cleanContent.replace(/\s+/g, ' ');
     const exactOptsKey = Array.isArray(item.options) ? item.options.map(o => String(o || '').trim().replace(/\s+/g, ' ')).join('||') : '';
-    const dedupKey = `${cleanClass}::${normSubj}::${normChap}::${cleanType}::${exactContentKey}::${exactOptsKey}`;
+    const normClass = normalizeCurriculumClassId(cleanClass);
+    const dedupKey = `${normClass}::${normSubj}::${normChap}::${cleanType}::${exactContentKey}::${exactOptsKey}`;
     if (dedupSet.has(dedupKey)) {
       skippedCount++;
       continue;
     }
     dedupSet.add(dedupKey);
 
-    const gKey = `${cleanClass}::${normSubj}::${cleanType}`;
+    const gKey = `${normClass}::${normSubj}::${cleanType}`;
     const newSerial = (maxSerialByGroup.get(gKey) || 0) + 1;
     maxSerialByGroup.set(gKey, newSerial);
     const nowIso = new Date(baseTimestamp + idx).toISOString();

@@ -126,7 +126,7 @@ export default function SubjectPage() {
 
     return query(
       collection(db, 'books'),
-      where('classId', '==', id),
+      (id === '9' || id === '10' ? where('classId', 'in', ['9', '10']) : where('classId', '==', id)),
       where('subject', 'in', namesToQuery)
     );
   }, [db, id, subject]);
@@ -135,7 +135,7 @@ export default function SubjectPage() {
     if (!db || !id || !subject) return null;
     return query(
       collection(db, 'lecture-sheets'),
-      where('classId', '==', id),
+      (id === '9' || id === '10' ? where('classId', 'in', ['9', '10']) : where('classId', '==', id)),
       where('subject', '==', subject)
     );
   }, [db, id, subject]);

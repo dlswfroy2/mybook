@@ -1697,16 +1697,17 @@ export default function Home() {
     CLASSES.forEach(c => { classData[c.id] = {}; });
     
     const aggregate = (cid: string, sub: string, chRaw: string, type: string) => {
-      if (!classData[cid]) return;
-      
+      const targetClasses = (cid === '9' || cid === '10') ? ['9', '10'] : [cid];
       let targetSub = normalize(sub);
-
-      if (!classData[cid][targetSub]) classData[cid][targetSub] = {};
       const key = getNormalizedKey(chRaw);
-      if (!classData[cid][targetSub][key]) {
-        classData[cid][targetSub][key] = { creative: 0, lectureSheet: 0, mcq: 0, answerKey: 0, modelTest: 0 };
+      for (const targetCid of targetClasses) {
+        if (!classData[targetCid]) continue;
+        if (!classData[targetCid][targetSub]) classData[targetCid][targetSub] = {};
+        if (!classData[targetCid][targetSub][key]) {
+          classData[targetCid][targetSub][key] = { creative: 0, lectureSheet: 0, mcq: 0, answerKey: 0, modelTest: 0 };
+        }
+        classData[targetCid][targetSub][key][type]++;
       }
-      classData[cid][targetSub][key][type]++;
     };
 
     allPdfSheets?.forEach(item => {

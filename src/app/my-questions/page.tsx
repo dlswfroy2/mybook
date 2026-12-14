@@ -1,5 +1,6 @@
 "use client";
 
+import { isSameCurriculumClass } from '@/lib/question-bank-serials';
 import { useMemo, useState, useEffect, Suspense, useCallback, useRef } from 'react';
 import { useUser, useFirestore, useCollection } from '@/firebase';
 import { useAuth } from '@/hooks/useAuth';
@@ -314,9 +315,9 @@ function MyLibraryContent() {
     });
 
     const fromDb = [
-      ...libraryData.questions.filter(q => q.classId === selectedClass).map(q => q.subject),
-      ...libraryData.sheets.filter(s => s.classId === selectedClass).map(s => s.subject),
-      ...libraryData.pdfSheets.filter(p => p.classId === selectedClass).map(p => p.subject)
+      ...libraryData.questions.filter(q => isSameCurriculumClass(q.classId, selectedClass)).map(q => q.subject),
+      ...libraryData.sheets.filter(s => isSameCurriculumClass(s.classId, selectedClass)).map(s => s.subject),
+      ...libraryData.pdfSheets.filter(p => isSameCurriculumClass(p.classId, selectedClass)).map(p => p.subject)
     ].filter(Boolean) as string[];
     
     return Array.from(new Set([...listWithSplitReligion, ...fromDb])).sort((a, b) => {
@@ -335,9 +336,9 @@ function MyLibraryContent() {
     const predefinedList = getChaptersForSubject(selectedClass, selectedSubject);
     
     const itemsInSubj = [
-       ...libraryData.questions.filter(q => q.classId === selectedClass && normalize(q.subject) === normalizedSubject),
-       ...libraryData.sheets.filter(s => s.classId === selectedClass && normalize(s.subject) === normalizedSubject),
-       ...libraryData.pdfSheets.filter(p => p.classId === selectedClass && normalize(p.subject) === normalizedSubject)
+       ...libraryData.questions.filter(q => isSameCurriculumClass(q.classId, selectedClass) && normalize(q.subject) === normalizedSubject),
+       ...libraryData.sheets.filter(s => isSameCurriculumClass(s.classId, selectedClass) && normalize(s.subject) === normalizedSubject),
+       ...libraryData.pdfSheets.filter(p => isSameCurriculumClass(p.classId, selectedClass) && normalize(p.subject) === normalizedSubject)
     ];
 
     const dbChapters = itemsInSubj.map(i => (i as any).chapter || (i as any).topic || (i as any).chapterName).filter(Boolean) as string[];
@@ -367,9 +368,9 @@ function MyLibraryContent() {
     let ps = libraryData.pdfSheets;
 
     if (selectedClass) { 
-      qs = qs.filter(q => q.classId === selectedClass); 
-      ss = ss.filter(s => s.classId === selectedClass);
-      ps = ps.filter(p => p.classId === selectedClass);
+      qs = qs.filter(q => isSameCurriculumClass(q.classId, selectedClass)); 
+      ss = ss.filter(s => isSameCurriculumClass(s.classId, selectedClass));
+      ps = ps.filter(p => isSameCurriculumClass(p.classId, selectedClass));
     }
     if (selectedSubject) { 
       const normalizedSub = normalize(selectedSubject);
@@ -528,9 +529,9 @@ function MyLibraryContent() {
       return getNormalizedKey(val || '') === key;
     };
 
-    const chapterSheets = libraryData.sheets.filter(s => s.classId === selectedClass && normalize(s.subject) === normalizedSelectedSubject && matches(s.topic));
-    const chapterPdfSheets = libraryData.pdfSheets.filter(p => p.classId === selectedClass && normalize(p.subject) === normalizedSelectedSubject && matches(p.chapterName));
-    const chapterQuestionSets = libraryData.questions.filter(q => q.classId === selectedClass && normalize(q.subject) === normalizedSelectedSubject && matches(q.chapter));
+    const chapterSheets = libraryData.sheets.filter(s => isSameCurriculumClass(s.classId, selectedClass) && normalize(s.subject) === normalizedSelectedSubject && matches(s.topic));
+    const chapterPdfSheets = libraryData.pdfSheets.filter(p => isSameCurriculumClass(p.classId, selectedClass) && normalize(p.subject) === normalizedSelectedSubject && matches(p.chapterName));
+    const chapterQuestionSets = libraryData.questions.filter(q => isSameCurriculumClass(q.classId, selectedClass) && normalize(q.subject) === normalizedSelectedSubject && matches(q.chapter));
     
     const init = () => ({ total: 0, pdf: 0, word: 0, editor: 0 });
     const stats: Record<string, any> = {

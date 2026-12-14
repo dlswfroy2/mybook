@@ -59,6 +59,7 @@ import {
   normalizeText 
 } from '@/lib/question-bank-storage';
 import { getSubjectCategory } from '@/lib/subject-utils';
+import { isSameCurriculumClass } from '@/lib/question-bank-serials';
 import { CHAPTERS_DATA } from '@/lib/subject-chapters';
 import { toBengaliNumber, cn } from '@/lib/utils';
 import { useFirestore, useDoc, useUser } from '@/firebase';
@@ -1220,7 +1221,7 @@ export default function QuestionBankPage() {
     
     // Also include any custom chapters stored in bank questions for this class/subject
     const storedChapters = questions
-      .filter(q => String(q.classId) === String(selectedClass) && normalizeText(q.subject) === normalizeText(selectedSubject))
+      .filter(q => isSameCurriculumClass(q.classId, selectedClass) && normalizeText(q.subject) === normalizeText(selectedSubject))
       .map(q => q.chapter)
       .filter(Boolean);
 
@@ -1282,7 +1283,7 @@ export default function QuestionBankPage() {
   // Available Board Names & Years (two independent dropdowns) for selected class, subject (and optional chapter)
   const availableBoardFilterOptions = useMemo(() => {
     const scoped = questions.filter(q => {
-      if (selectedClass && String(q.classId) !== String(selectedClass)) return false;
+      if (selectedClass && !isSameCurriculumClass(q.classId, selectedClass)) return false;
       if (selectedSubject && normalizeText(q.subject) !== normalizeText(selectedSubject)) return false;
       if (selectedChapter !== 'all' && !isSameChapter(q.chapter, selectedChapter)) return false;
       return true;
@@ -1338,7 +1339,7 @@ export default function QuestionBankPage() {
   // Filtered Questions with robust chapter, separate board & year matching
   const filteredQuestions = useMemo(() => {
     return questions.filter(q => {
-      if (selectedClass && String(q.classId) !== String(selectedClass)) return false;
+      if (selectedClass && !isSameCurriculumClass(q.classId, selectedClass)) return false;
       if (selectedSubject && normalizeText(q.subject) !== normalizeText(selectedSubject)) return false;
       if (selectedChapter !== 'all' && !isSameChapter(q.chapter, selectedChapter)) return false;
       if (selectedBoardNameFilter !== 'all') {

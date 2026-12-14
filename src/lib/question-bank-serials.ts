@@ -17,8 +17,20 @@ export function normalizeBankKeyPart(str?: string): string {
   return str.trim().toLowerCase().replace(/\s+/g, ' ');
 }
 
+export function normalizeCurriculumClassId(classId?: string | number | null): string {
+  const s = String(classId || '').trim();
+  if (s === '9' || s === '10') return '9-10';
+  return s;
+}
+
+export function isSameCurriculumClass(a?: string | number | null, b?: string | number | null): boolean {
+  const na = normalizeCurriculumClassId(a);
+  const nb = normalizeCurriculumClassId(b);
+  return Boolean(na) && na === nb;
+}
+
 export function getSerialGroupKey(q: SerializedQuestionLike): string {
-  return `${String(q.classId || '10').trim()}::${normalizeBankKeyPart(q.subject)}::${String(q.type || 'creative').trim()}`;
+  return `${normalizeCurriculumClassId(q.classId || '10')}::${normalizeBankKeyPart(q.subject)}::${String(q.type || 'creative').trim()}`;
 }
 
 /**
