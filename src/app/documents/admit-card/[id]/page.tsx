@@ -1,5 +1,6 @@
 ﻿'use client';
 
+import { PermissionGate } from '@/components/PermissionNotice';
 import { useState, useEffect } from 'react';
 import { useParams } from 'next/navigation';
 
@@ -67,6 +68,7 @@ export default function IndividualAdmitCardPage() {
     }
 
     return (
+      <PermissionGate perms={['view:documents', 'manage:documents', 'view:documents-subpages']}>
         <>
             <div className="flex min-h-screen w-full flex-col bg-slate-100 no-print">
                 
@@ -133,5 +135,6 @@ export default function IndividualAdmitCardPage() {
                 </div>
             )}
         </>
+      </PermissionGate>
     );
 }

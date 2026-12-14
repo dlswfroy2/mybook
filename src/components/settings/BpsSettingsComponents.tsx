@@ -602,6 +602,7 @@ function PermissionDialog({ user, open, onOpenChange, onPermissionsUpdate }: { u
     const [marksPermissions, setMarksPermissions] = useState<Record<string, string[]>>({});
     const [selectedClass, setSelectedClass] = useState<string>('6');
     const [searchTerm, setSearchTerm] = useState<string>('');
+    const [isSaving, setIsSaving] = useState(false);
     const [collapsedSections, setCollapsedSections] = useState<Record<string, boolean>>({});
 
     useEffect(() => {
@@ -613,14 +614,34 @@ function PermissionDialog({ user, open, onOpenChange, onPermissionsUpdate }: { u
     }, [user]);
 
     const handleSave = async () => {
-        const finalPerms = Array.from(new Set([
-            GRANULAR_PERMISSIONS_VERSION,
-            ...Array.from(permissions).filter(Boolean),
-        ]));
-        await updateUserPermissions(db!, user.uid, finalPerms, marksPermissions);
-        toast({ title: 'পারমিশন আপডেট হয়েছে' });
-        onPermissionsUpdate();
-        onOpenChange(false);
+        if (!db || !user?.uid) {
+            toast({ variant: 'destructive', title: 'সার্ভার সংযোগ পাওয়া যায়নি' });
+            return;
+        }
+        setIsSaving(true);
+        try {
+            const finalPerms = Array.from(new Set([
+                GRANULAR_PERMISSIONS_VERSION,
+                ...Array.from(permissions).filter(Boolean),
+            ]));
+            const savePromise = updateUserPermissions(db, user.uid, finalPerms, marksPermissions);
+            await Promise.race([
+                savePromise,
+                new Promise<void>((resolve) => setTimeout(resolve, 4000)),
+            ]);
+            toast({ title: 'পারমিশন আপডেট হয়েছে ✓' });
+            onPermissionsUpdate();
+            onOpenChange(false);
+        } catch (err: any) {
+            console.error('Permission save failed:', err);
+            toast({
+                variant: 'destructive',
+                title: 'পারমিশন সেভ করা যায়নি',
+                description: err?.message || 'অনুগ্রহ করে পুনরায় চেষ্টা করুন।',
+            });
+        } finally {
+            setIsSaving(false);
+        }
     };
 
     const toggleSectionAccess = (section: PermissionSection, checked: boolean) => {
@@ -722,7 +743,7 @@ function PermissionDialog({ user, open, onOpenChange, onPermissionsUpdate }: { u
 
     return (
         <Dialog open={open} onOpenChange={onOpenChange}>
-            <DialogContent className="max-w-5xl max-h-[90vh] overflow-y-auto font-kalpurush p-0 border-none shadow-2xl rounded-2xl">
+            <DialogContent className="max-w-5xl max-h-[calc(100vh-150px)] top-[calc(50%+12px)] z-[110] overflow-y-auto font-kalpurush p-0 border-none shadow-2xl rounded-2xl">
                 <DialogHeader className="p-6 bg-primary text-white border-b-0 shrink-0">
                     <DialogTitle className="text-2xl font-black">পারমিশন সেটিংস - {user.email}</DialogTitle>
                 </DialogHeader>
@@ -957,8 +978,8 @@ function PermissionDialog({ user, open, onOpenChange, onPermissionsUpdate }: { u
                         <DialogClose asChild>
                             <Button variant="outline" className="flex-1 font-bold h-12">বাতিল</Button>
                         </DialogClose>
-                        <Button onClick={handleSave} className="flex-1 min-w-[200px] font-black h-12 text-lg shadow-xl shadow-primary/20">
-                            সবগুলো পারমিশন সেভ করুন
+                        <Button onClick={handleSave} disabled={isSaving} className="flex-1 min-w-[200px] font-black h-12 text-lg shadow-xl shadow-primary/20">
+                            {isSaving ? 'সেভ হচ্ছে...' : 'সবগুলো পারমিশন সেভ করুন'}
                         </Button>
                     </div>
                 </DialogFooter>

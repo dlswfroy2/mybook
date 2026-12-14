@@ -81,7 +81,36 @@ function BottomNavContent() {
       targetPath = '/whiteboard';
     }
 
+    const routePermMap: Record<string, string[]> = {
+      '/': ['view:dashboard'],
+      '/results': ['view:results-module', 'input:results', 'manage:results'],
+      '/results?tab=full-marks': ['view:full-marks', 'manage:full-marks', 'view:results-module'],
+      '/create-lecture-sheet': ['view:lecture-sheets', 'create:lecture-sheets', 'manage:lecture-sheets'],
+      '/board-books': ['view:board-books', 'manage:board-books', 'view:content-module'],
+      '/diary': ['view:diary', 'manage:diary'],
+      '/question-bank': ['view:question-bank', 'manage:questions', 'view:questions-module'],
+      '/create-question': ['view:create-questions', 'create:questions', 'view:questions-module'],
+      '/student-profile': ['view:student-profile', 'view:students', 'view:students-module'],
+      '/add-student': ['view:add-student', 'manage:students'],
+      '/student-list': ['view:students', 'manage:students', 'view:students-module'],
+      '/attendance': ['view:attendance', 'manage:attendance', 'view:attendance-module'],
+      '/accounts': ['view:accounts', 'view:accounts-dashboard', 'collect:fees'],
+      '/messaging': ['view:messaging', 'send:messaging', 'manage:messaging'],
+      '/staff': ['view:staff', 'manage:staff', 'view:staff-module'],
+      '/documents': ['view:documents', 'manage:documents'],
+      '/routines': ['view:routines', 'manage:routines', 'view:academic-module'],
+      '/public-exam-records': ['view:public-records', 'manage:public-records'],
+      '/my-questions': ['view:my-questions', 'manage:my-questions'],
+      '/admissions-management': ['view:admissions', 'manage:admissions'],
+      '/settings': ['view:settings-module', 'manage:settings', 'view:settings-profile'],
+      '/whiteboard': ['view:whiteboard', 'manage:whiteboard', 'view:teaching-tools-module'],
+    };
+
     if (targetPath) {
+      const reqPerms = routePermMap[targetPath];
+      if (reqPerms && !hasAnyPermission(reqPerms)) {
+        return;
+      }
       setSearchOpen(false);
       setSearchQuery('');
       
@@ -134,6 +163,7 @@ function BottomNavContent() {
         })}
 
         {/* Menu Search Button */}
+        {hasAnyPermission(['view:command-palette', 'view:dashboard']) && (
         <Dialog open={searchOpen} onOpenChange={setSearchOpen}>
           <DialogTrigger asChild>
             <button
@@ -162,6 +192,7 @@ function BottomNavContent() {
             </form>
           </DialogContent>
         </Dialog>
+        )}
       </div>
     </nav>
   );

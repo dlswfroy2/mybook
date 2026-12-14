@@ -1,4 +1,5 @@
 'use client';
+import { PermissionGate } from '@/components/PermissionNotice';
 
 import { useState, useEffect, useMemo, useCallback } from 'react';
 
@@ -155,6 +156,7 @@ export default function TCGeneratorPage() {
   }
 
   return (
+    <PermissionGate perms={['view:documents', 'manage:documents', 'view:documents-subpages']}>
     <div className="flex min-h-screen w-full flex-col bg-slate-100 font-kalpurush">
       <main className="flex-1 p-4 md:p-8 no-print">
         <div className="max-w-[1400px] mx-auto space-y-6">
@@ -316,6 +318,7 @@ export default function TCGeneratorPage() {
         {selectedStudent && <TCTemplate student={selectedStudent} schoolInfo={schoolInfo} formData={formData} settings={customSettings} content={editableBody} />}
       </div>
     </div>
+    </PermissionGate>
   );
 }
 

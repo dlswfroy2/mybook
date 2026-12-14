@@ -41,7 +41,7 @@ export function GlobalCommandPalette() {
   const router = useRouter();
   const db = useFirestore();
   const { selectedYear } = useAcademicYear();
-  const { user } = useAuth();
+  const { user, hasAnyPermission } = useAuth();
 
   // Preload students & staff only for authenticated users
   useEffect(() => {
@@ -72,20 +72,24 @@ export function GlobalCommandPalette() {
     router.push(path);
   };
 
-  // Filter sections
+  // Filter sections strictly by user permissions
+  const permittedSections = useMemo(() => {
+    return ALL_SYSTEM_SECTIONS.filter((sec) => !sec.perms || hasAnyPermission(sec.perms));
+  }, [hasAnyPermission]);
+
   const filteredSections = useMemo(() => {
-    if (!queryText.trim()) return ALL_SYSTEM_SECTIONS.slice(0, 8);
+    if (!queryText.trim()) return permittedSections.slice(0, 8);
     const q = queryText.toLowerCase().trim();
-    return ALL_SYSTEM_SECTIONS.filter(
+    return permittedSections.filter(
       (sec) =>
         sec.label.toLowerCase().includes(q) ||
         sec.keywords.some((k) => k.toLowerCase().includes(q))
     ).slice(0, 6);
-  }, [queryText]);
+  }, [queryText, permittedSections]);
 
-  // Filter students
+  // Filter students (only if permitted)
   const filteredStudents = useMemo(() => {
-    if (!queryText.trim()) return [];
+    if (!queryText.trim() || !hasAnyPermission(['view:students', 'view:student-profile', 'view:students-module'])) return [];
     const q = queryText.toLowerCase().trim();
     return students
       .filter(
@@ -99,9 +103,9 @@ export function GlobalCommandPalette() {
       .slice(0, 5);
   }, [students, queryText, selectedYear]);
 
-  // Filter staff
+  // Filter staff (only if permitted)
   const filteredStaff = useMemo(() => {
-    if (!queryText.trim()) return [];
+    if (!queryText.trim() || !hasAnyPermission(['view:staff', 'view:staff-module'])) return [];
     const q = queryText.toLowerCase().trim();
     return staff
       .filter(
@@ -114,7 +118,7 @@ export function GlobalCommandPalette() {
   }, [staff, queryText]);
 
   // Security: Only render command palette for authenticated users
-  if (!user) return null;
+  if (!user || !hasAnyPermission(['view:command-palette', 'view:dashboard'])) return null;
 
   return (
     <>

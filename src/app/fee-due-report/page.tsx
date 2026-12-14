@@ -1,4 +1,5 @@
 'use client';
+import { PermissionGate } from '@/components/PermissionNotice';
 
 import React, { useState, useEffect, useMemo } from 'react';
 import { useFirestore } from '@/firebase';
@@ -148,6 +149,7 @@ export default function FeeDueReportPage() {
   };
 
   return (
+    <PermissionGate perms={['view:fee-due-report', 'view:accounts']}>
     <div className="p-3 sm:p-5 max-w-7xl mx-auto space-y-4 font-kalpurush">
       {/* Top Header */}
       <div className="bg-gradient-to-r from-emerald-700 via-teal-800 to-indigo-900 text-white p-5 rounded-2xl shadow-xl flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
@@ -336,5 +338,6 @@ export default function FeeDueReportPage() {
         />
       )}
     </div>
+    </PermissionGate>
   );
 }

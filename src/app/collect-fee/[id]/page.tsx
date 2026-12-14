@@ -1,4 +1,5 @@
 'use client';
+import { PermissionGate } from '@/components/PermissionNotice';
 
 import React, { useState } from 'react';
 import { useRouter, useParams } from 'next/navigation';
@@ -34,6 +35,7 @@ export default function CollectFeePage() {
   };
 
   return (
+    <PermissionGate perms={['view:collect-fees', 'collect:fees', 'view:accounts']}>
     <div className="container mx-auto p-4 max-w-lg">
       <Button variant="ghost" onClick={() => router.back()} className="mb-4">
         <ArrowLeft className="mr-2 h-4 w-4" /> ফিরে যান
@@ -78,5 +80,6 @@ export default function CollectFeePage() {
         </form>
       </Card>
     </div>
+    </PermissionGate>
   );
 }

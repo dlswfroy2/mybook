@@ -46,41 +46,41 @@ const CHAT_HISTORY_KEY = 'mybook_ai_chat_history_v2';
 const MAX_SAVED_MESSAGES = 40;
 
 // Master Section Routing Map for instant navigation to ALL parts of the application
-export const ALL_SYSTEM_SECTIONS: Array<{ label: string; path: string; keywords: string[] }> = [
-  { label: 'প্রধান ড্যাশবোর্ড', path: '/', keywords: ['হোম', 'হোমপেজ', 'মূল পেজ', 'ড্যাশবোর্ড', 'dashboard', 'home', 'main'] },
-  { label: 'শিক্ষার্থী তালিকা', path: '/student-list', keywords: ['ছাত্র তালিকা', 'শিক্ষার্থী তালিকা', 'ছাত্রদের লিস্ট', 'স্টুডেন্ট লিস্ট', 'student-list', 'esif', 'শিক্ষার্থী মডিউল'] },
-  { label: 'শিক্ষার্থী প্রোফাইল', path: '/student-profile', keywords: ['শিক্ষার্থী তথ্য', 'ছাত্র প্রোফাইল', 'শিক্ষার্থী প্রোফাইল', 'ব্যক্তিগত তথ্য', 'student profile'] },
-  { label: 'নতুন শিক্ষার্থী ভর্তি', path: '/add-student', keywords: ['ভর্তি', 'নতুন ভর্তি', 'নতুন ছাত্র', 'ছাত্র ভর্তি', 'ভর্তি ফরম', 'add student'] },
-  { label: 'ভর্তি আবেদন ব্যবস্থাপনা', path: '/admissions-management', keywords: ['ভর্তি আবেদন', 'অনলাইন আবেদন', 'আবেদন তালিকা', 'admissions-management', 'আবেদন'] },
-  { label: 'দৈনিক হাজিরা শাখা', path: '/attendance', keywords: ['হাজিরা', 'উপস্থিতি', 'উপস্থিতি শাখা', 'attendance', 'হাজিরা খাতা', 'দৈনিক হাজিরা'] },
-  { label: 'ফলাফল ও মার্কশিট শাখা', path: '/results', keywords: ['ফলাফল', 'রেজাল্ট', 'মার্কশিট', 'পরীক্ষার ফলাফল', 'গ্রেড', 'results', 'মেধা তালিকা'] },
-  { label: 'হিসাব শাখা ও ফি', path: '/accounts', keywords: ['হিসাব', 'হিসাব শাখা', 'ফি', 'বেতন', 'আদায়', 'বকেয়া', 'টাকা', 'খরচ', 'ভাউচার', 'accounts'] },
-  { label: 'নোটিশ বোর্ড', path: '/notices-management', keywords: ['নোটিশ', 'নোটিশ বোর্ড', 'ঘোষণা', 'notices', 'বিজ্ঞপ্তি'] },
-  { label: 'মেসেজ শাখা (SMS)', path: '/messaging', keywords: ['মেসেজ', 'এসএমএস', 'বার্তা', 'messaging', 'sms', 'অভিভাবক বার্তা'] },
-  { label: 'স্টাফ ও শিক্ষক পোর্টাল', path: '/staff', keywords: ['শিক্ষক', 'স্টাফ', 'টিচার', 'কর্মচারী', 'staff', 'teachers', 'শিক্ষক তালিকা'] },
-  { label: 'নতুন শিক্ষক যোগ', path: '/add-staff', keywords: ['নতুন শিক্ষক', 'নতুন স্টাফ', 'শিক্ষক যোগ', 'add staff'] },
-  { label: 'ক্লাস রুটিন শাখা', path: '/routines', keywords: ['রুটিন', 'ক্লাস রুটিন', 'সময়সূচী', 'পিরিয়ড', 'routines', 'প্রক্সি'] },
-  { label: 'ডকুমেন্ট পোর্টাল', path: '/documents', keywords: ['ডকুমেন্ট', 'দলিল', 'কাগজপত্র', 'documents', 'সনদ'] },
-  { label: 'ডিজিটাল আর্কাইভ (নথিপত্র)', path: '/documents/archive', keywords: ['আর্কাইভ', 'নথিপত্র', 'ফাইল সংরক্ষণ', 'archive'] },
-  { label: 'আইডি কার্ড তৈরি', path: '/documents/id-card', keywords: ['আইডি কার্ড', 'পরিচয়পত্র', 'id card'] },
-  { label: 'প্রবেশ পত্র (Admit Card)', path: '/documents/admit-card', keywords: ['প্রবেশপত্র', 'প্রবেশ পত্র', 'admit card'] },
-  { label: 'একাডেমিক মার্কশিট প্রিন্ট', path: '/documents/marksheet', keywords: ['মার্কশিট প্রিন্ট', 'নম্বরপত্র', 'marksheet print'] },
-  { label: 'আসন বিন্যাস (Seat Plan)', path: '/documents/seat-plan', keywords: ['আসন বিন্যাস', 'সিট প্ল্যান', 'seat plan'] },
-  { label: 'প্রত্যয়ন পত্র', path: '/documents/testimonial', keywords: ['প্রত্যয়ন', 'প্রত্যয়ন পত্র', 'testimonial'] },
-  { label: 'প্রশংসাপত্র', path: '/documents/appreciation', keywords: ['প্রশংসাপত্র', 'চারিত্রিক সনদ', 'appreciation'] },
-  { label: 'ছাড়পত্র (TC)', path: '/documents/tc', keywords: ['ছাড়পত্র', 'টিসি', 'tc', 'ট্রান্সফার'] },
-  { label: 'প্রতিষ্ঠানের প্যাড', path: '/documents/custom-pad', keywords: ['প্যাড', 'লেটারহেড', 'custom pad'] },
-  { label: 'পাবলিক পরীক্ষার রেকর্ড', path: '/public-exam-records', keywords: ['পাবলিক পরীক্ষা', 'এসএসসি রেকর্ড', 'জেএসসি রেকর্ড', 'বোর্ড পরীক্ষা', 'public exam'] },
+export const ALL_SYSTEM_SECTIONS: Array<{ label: string; path: string; keywords: string[]; perms?: string[] }> = [
+  { label: 'প্রধান ড্যাশবোর্ড', path: '/', keywords: ['হোম', 'হোমপেজ', 'মূল পেজ', 'ড্যাশবোর্ড', 'dashboard', 'home', 'main'], perms: ['view:dashboard'] },
+  { label: 'শিক্ষার্থী তালিকা', path: '/student-list', keywords: ['ছাত্র তালিকা', 'শিক্ষার্থী তালিকা', 'ছাত্রদের লিস্ট', 'স্টুডেন্ট লিস্ট', 'student-list', 'esif', 'শিক্ষার্থী মডিউল'], perms: ['view:students', 'manage:students', 'view:students-module'] },
+  { label: 'শিক্ষার্থী প্রোফাইল', path: '/student-profile', keywords: ['শিক্ষার্থী তথ্য', 'ছাত্র প্রোফাইল', 'শিক্ষার্থী প্রোফাইল', 'ব্যক্তিগত তথ্য', 'student profile'], perms: ['view:student-profile', 'view:students', 'view:students-module'] },
+  { label: 'নতুন শিক্ষার্থী ভর্তি', path: '/add-student', keywords: ['ভর্তি', 'নতুন ভর্তি', 'নতুন ছাত্র', 'ছাত্র ভর্তি', 'ভর্তি ফরম', 'add student'], perms: ['view:add-student', 'manage:students'] },
+  { label: 'ভর্তি আবেদন ব্যবস্থাপনা', path: '/admissions-management', keywords: ['ভর্তি আবেদন', 'অনলাইন আবেদন', 'আবেদন তালিকা', 'admissions-management', 'আবেদন'], perms: ['view:admissions', 'manage:admissions'] },
+  { label: 'দৈনিক হাজিরা শাখা', path: '/attendance', keywords: ['হাজিরা', 'উপস্থিতি', 'উপস্থিতি শাখা', 'attendance', 'হাজিরা খাতা', 'দৈনিক হাজিরা'], perms: ['view:attendance', 'manage:attendance', 'manage:digital-attendance', 'view:attendance-module'] },
+  { label: 'ফলাফল ও মার্কশিট শাখা', path: '/results', keywords: ['ফলাফল', 'রেজাল্ট', 'মার্কশিট', 'পরীক্ষার ফলাফল', 'গ্রেড', 'results', 'মেধা তালিকা'], perms: ['view:results-module', 'input:results', 'manage:results'] },
+  { label: 'হিসাব শাখা ও ফি', path: '/accounts', keywords: ['হিসাব', 'হিসাব শাখা', 'ফি', 'বেতন', 'আদায়', 'বকেয়া', 'টাকা', 'খরচ', 'ভাউচার', 'accounts'], perms: ['view:accounts', 'view:accounts-dashboard', 'collect:fees'] },
+  { label: 'নোটিশ বোর্ড', path: '/notices-management', keywords: ['নোটিশ', 'নোটিশ বোর্ড', 'ঘোষণা', 'notices', 'বিজ্ঞপ্তি'], perms: ['view:notices', 'manage:notices'] },
+  { label: 'মেসেজ শাখা (SMS)', path: '/messaging', keywords: ['মেসেজ', 'এসএমএস', 'বার্তা', 'messaging', 'sms', 'অভিভাবক বার্তা'], perms: ['view:messaging', 'send:messaging', 'manage:messaging'] },
+  { label: 'স্টাফ ও শিক্ষক পোর্টাল', path: '/staff', keywords: ['শিক্ষক', 'স্টাফ', 'টিচার', 'কর্মচারী', 'staff', 'teachers', 'শিক্ষক তালিকা'], perms: ['view:staff', 'manage:staff', 'view:staff-module'] },
+  { label: 'নতুন শিক্ষক যোগ', path: '/add-staff', keywords: ['নতুন শিক্ষক', 'নতুন স্টাফ', 'শিক্ষক যোগ', 'add staff'], perms: ['manage:staff', 'manage:staff-add-edit'] },
+  { label: 'ক্লাস রুটিন শাখা', path: '/routines', keywords: ['রুটিন', 'ক্লাস রুটিন', 'সময়সূচী', 'পিরিয়ড', 'routines', 'প্রক্সি'], perms: ['view:routines', 'manage:routines', 'view:academic-module'] },
+  { label: 'ডকুমেন্ট পোর্টাল', path: '/documents', keywords: ['ডকুমেন্ট', 'দলিল', 'কাগজপত্র', 'documents', 'সনদ'], perms: ['view:documents', 'manage:documents'] },
+  { label: 'ডিজিটাল আর্কাইভ (নথিপত্র)', path: '/documents/archive', keywords: ['আর্কাইভ', 'নথিপত্র', 'ফাইল সংরক্ষণ', 'archive'], perms: ['view:archive', 'manage:archive'] },
+  { label: 'আইডি কার্ড তৈরি', path: '/documents/id-card', keywords: ['আইডি কার্ড', 'পরিচয়পত্র', 'id card'], perms: ['view:documents', 'manage:documents', 'view:documents-subpages'] },
+  { label: 'প্রবেশ পত্র (Admit Card)', path: '/documents/admit-card', keywords: ['প্রবেশপত্র', 'প্রবেশ পত্র', 'admit card'], perms: ['view:documents', 'manage:documents', 'view:documents-subpages'] },
+  { label: 'একাডেমিক মার্কশিট প্রিন্ট', path: '/documents/marksheet', keywords: ['মার্কশিট প্রিন্ট', 'নম্বরপত্র', 'marksheet print'], perms: ['view:documents', 'manage:documents', 'view:documents-subpages'] },
+  { label: 'আসন বিন্যাস (Seat Plan)', path: '/documents/seat-plan', keywords: ['আসন বিন্যাস', 'সিট প্ল্যান', 'seat plan'], perms: ['view:documents', 'manage:documents', 'view:documents-subpages'] },
+  { label: 'প্রত্যয়ন পত্র', path: '/documents/testimonial', keywords: ['প্রত্যয়ন', 'প্রত্যয়ন পত্র', 'testimonial'], perms: ['view:documents', 'manage:documents', 'view:documents-subpages'] },
+  { label: 'প্রশংসাপত্র', path: '/documents/appreciation', keywords: ['প্রশংসাপত্র', 'চারিত্রিক সনদ', 'appreciation'], perms: ['view:documents', 'manage:documents', 'view:documents-subpages'] },
+  { label: 'ছাড়পত্র (TC)', path: '/documents/tc', keywords: ['ছাড়পত্র', 'টিসি', 'tc', 'ট্রান্সফার'], perms: ['view:documents', 'manage:documents', 'view:documents-subpages'] },
+  { label: 'প্রতিষ্ঠানের প্যাড', path: '/documents/custom-pad', keywords: ['প্যাড', 'লেটারহেড', 'custom pad'], perms: ['view:documents', 'manage:documents', 'view:documents-subpages'] },
+  { label: 'পাবলিক পরীক্ষার রেকর্ড', path: '/public-exam-records', keywords: ['পাবলিক পরীক্ষা', 'এসএসসি রেকর্ড', 'জেএসসি রেকর্ড', 'বোর্ড পরীক্ষা', 'public exam'], perms: ['view:public-records', 'manage:public-records'] },
   { label: 'পাবলিক রেজাল্ট পোর্টাল', path: '/public-results', keywords: ['পাবলিক রেজাল্ট', 'অনলাইন রেজাল্ট', 'public results'] },
-  { label: 'টিচার্স ডায়েরি', path: '/diary', keywords: ['ডায়েরি', 'টিচার্স ডায়েরি', 'পাঠ পরিকল্পনা', 'diary'] },
-  { label: 'ডিজিটাল হোয়াইটবোর্ড', path: '/whiteboard', keywords: ['হোয়াইটবোর্ড', 'বোর্ড', 'আঁকাআঁকি', 'whiteboard', 'স্মার্ট বোর্ড'] },
-  { label: 'বোর্ড বই সংগ্রহ', path: '/board-books', keywords: ['বোর্ড বই', 'পাঠ্যবই', 'বই', 'board books'] },
-  { label: 'প্রশ্ন ব্যাংক ও প্রশ্ন তৈরি', path: '/create-question', keywords: ['প্রশ্ন', 'প্রশ্ন তৈরি', 'প্রশ্ন ব্যাংক', 'question bank', 'পরীক্ষার প্রশ্ন'] },
-  { label: 'লেকচার শিট তৈরি', path: '/create-lecture-sheet', keywords: ['শিট তৈরি', 'লেকচার শিট', 'হ্যান্ডআউট', 'lecture sheet'] },
-  { label: 'আমার লাইব্রেরি', path: '/my-questions', keywords: ['লাইব্রেরি', 'আমার লাইব্রেরি', 'সংরক্ষিত প্রশ্ন', 'my library'] },
-  { label: 'সিস্টেম সেটিংস', path: '/settings', keywords: ['সেটিংস', 'কনফিগ', 'নিয়ন্ত্রণ', 'settings', 'ব্যবস্থাপনা'] },
-  { label: 'বার্ষিক প্রমোশন ও শ্রেণি উন্নীতি', path: '/student-promotion', keywords: ['প্রমোশন', 'শ্রেণি উন্নীতি', 'পরবর্তী ক্লাস', 'ক্লাস প্রমোশন', 'উন্নীত', 'student promotion'] },
-  { label: 'কেন্দ্রীয় ফি বকেয়া ও আদায় রিপোর্ট', path: '/fee-due-report', keywords: ['বকেয়া রিপোর্ট', 'ফি রিপোর্ট', 'বকেয়া তালিকা', 'কার কত বাকি', 'ফি সারাংশ', 'fee due'] },
+  { label: 'টিচার্স ডায়েরি', path: '/diary', keywords: ['ডায়েরি', 'টিচার্স ডায়েরি', 'পাঠ পরিকল্পনা', 'diary'], perms: ['view:diary', 'manage:diary'] },
+  { label: 'ডিজিটাল হোয়াইটবোর্ড', path: '/whiteboard', keywords: ['হোয়াইটবোর্ড', 'বোর্ড', 'আঁকাআঁকি', 'whiteboard', 'স্মার্ট বোর্ড'], perms: ['view:whiteboard', 'manage:whiteboard'] },
+  { label: 'বোর্ড বই সংগ্রহ', path: '/board-books', keywords: ['বোর্ড বই', 'পাঠ্যবই', 'বই', 'board books'], perms: ['view:board-books', 'manage:board-books'] },
+  { label: 'প্রশ্ন ব্যাংক ও প্রশ্ন তৈরি', path: '/create-question', keywords: ['প্রশ্ন', 'প্রশ্ন তৈরি', 'প্রশ্ন ব্যাংক', 'question bank', 'পরীক্ষার প্রশ্ন'], perms: ['view:create-questions', 'create:questions'] },
+  { label: 'লেকচার শিট তৈরি', path: '/create-lecture-sheet', keywords: ['শিট তৈরি', 'লেকচার শিট', 'হ্যান্ডআউট', 'lecture sheet'], perms: ['view:lecture-sheets', 'create:lecture-sheets', 'manage:lecture-sheets'] },
+  { label: 'আমার লাইব্রেরি', path: '/my-questions', keywords: ['লাইব্রেরি', 'আমার লাইব্রেরি', 'সংরক্ষিত প্রশ্ন', 'my library'], perms: ['view:my-questions', 'manage:my-questions'] },
+  { label: 'সিস্টেম সেটিংস', path: '/settings', keywords: ['সেটিংস', 'কনফিগ', 'নিয়ন্ত্রণ', 'settings', 'ব্যবস্থাপনা'], perms: ['view:settings-module', 'manage:settings', 'view:settings-profile'] },
+  { label: 'বার্ষিক প্রমোশন ও শ্রেণি উন্নীতি', path: '/student-promotion', keywords: ['প্রমোশন', 'শ্রেণি উন্নীতি', 'পরবর্তী ক্লাস', 'ক্লাস প্রমোশন', 'উন্নীত', 'student promotion'], perms: ['view:promotion', 'promote:students', 'manage:results'] },
+  { label: 'কেন্দ্রীয় ফি বকেয়া ও আদায় রিপোর্ট', path: '/fee-due-report', keywords: ['বকেয়া রিপোর্ট', 'ফি রিপোর্ট', 'বকেয়া তালিকা', 'কার কত বাকি', 'ফি সারাংশ', 'fee due'], perms: ['view:fee-due-report', 'view:accounts'] },
 ];
 
 // Detect student search intent from query text
@@ -207,7 +207,7 @@ export function GlobalAiAssistant() {
 
   const { selectedYear } = useAcademicYear();
   const { schoolInfo } = useSchoolInfo();
-  const { user } = useAuth();
+  const { user, hasAnyPermission } = useAuth();
   const db = useFirestore();
   const pathname = usePathname();
   const router = useRouter();
@@ -490,7 +490,7 @@ export function GlobalAiAssistant() {
 
   // Security: Only display AI Assistant to authenticated logged-in users and never on public/login pages
   if (typeof window !== 'undefined') {
-    if (!user || pathname === '/login' || pathname.startsWith('/parents/login')) {
+    if (!user || pathname === '/login' || pathname.startsWith('/parents/login') || !hasAnyPermission(['view:home-ai-portal', 'manage:home-ai-portal'])) {
       return null;
     }
   }

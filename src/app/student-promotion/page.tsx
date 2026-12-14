@@ -1,4 +1,5 @@
 'use client';
+import { PermissionGate } from '@/components/PermissionNotice';
 
 import React, { useState, useEffect, useMemo } from 'react';
 import { useFirestore, useUser } from '@/firebase';
@@ -226,6 +227,7 @@ export default function StudentPromotionPage() {
   }, [students, searchTerm]);
 
   return (
+    <PermissionGate perms={['view:promotion', 'promote:students', 'manage:results']}>
     <div className="p-3 sm:p-5 max-w-7xl mx-auto space-y-4 font-kalpurush">
       {/* Header Banner */}
       <div className="bg-gradient-to-r from-emerald-600 via-teal-700 to-indigo-800 text-white p-5 rounded-2xl shadow-xl flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
@@ -501,5 +503,6 @@ export default function StudentPromotionPage() {
         </div>
       </Card>
     </div>
+    </PermissionGate>
   );
 }

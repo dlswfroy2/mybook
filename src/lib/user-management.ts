@@ -7,6 +7,7 @@ import {
   Firestore,
   doc,
   updateDoc,
+  setDoc,
   deleteDoc,
   getDoc,
 } from 'firebase/firestore';
@@ -40,10 +41,10 @@ export const getUsers = async (db: Firestore): Promise<User[]> => {
 export const updateUserPermissions = async (db: Firestore, uid: string, permissions: string[], marksPermissions?: Record<string, string[]>): Promise<void> => {
     const userRef = doc(db, USERS_COLLECTION_PATH, uid);
     try {
-        await updateDoc(userRef, { 
+        await setDoc(userRef, { 
             permissions,
             marksPermissions: marksPermissions || {}
-        });
+        }, { merge: true });
     } catch (serverError: any) {
         console.error("Update permissions error:", serverError);
         if (serverError.code === 'permission-denied') {

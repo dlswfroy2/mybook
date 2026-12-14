@@ -1,6 +1,7 @@
 
 'use client';
 
+import { PermissionGate } from '@/components/PermissionNotice';
 import { useState, useEffect, useMemo } from 'react';
 
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
@@ -255,6 +256,7 @@ export default function SeatPlanGeneratorPage() {
 
 function SeatLabel({ data, schoolInfo, isPrint = false }: { data: any, schoolInfo: any, isPrint?: boolean }) {
     return (
+      <PermissionGate perms={['view:documents', 'manage:documents', 'view:documents-subpages']}>
         <div className={cn(
             "border-2 border-black p-4 flex flex-col font-kalpurush bg-white box-border overflow-hidden",
             isPrint ? "w-[90mm] h-[65mm]" : "w-[240px] h-[160px] shadow-md rounded-md"
@@ -292,5 +294,6 @@ function SeatLabel({ data, schoolInfo, isPrint = false }: { data: any, schoolInf
                 <span className="text-[8px] font-black text-slate-400 italic">BPHS Management System</span>
             </div>
         </div>
+      </PermissionGate>
     );
 }

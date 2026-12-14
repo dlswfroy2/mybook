@@ -492,6 +492,8 @@ export default function StaffListPage() {
   
   const canViewStaffModule = hasPermission('view:staff-module');
   const canManageStaff = hasPermission('manage:staff');
+  const canAddEditStaff = canManageStaff || hasPermission('manage:staff-add-edit');
+  const canDeleteStaff = canManageStaff || hasPermission('delete:staff');
   const canViewStaff = canManageStaff || hasPermission('view:staff');
   const canManageAttendance = hasPermission('manage:staff-attendance');
   const canViewStaffAttendance = canManageAttendance || hasPermission('view:staff-attendance');
@@ -748,9 +750,11 @@ export default function StaffListPage() {
                     <TableCell className="text-right">
                         <div className="flex justify-end gap-2">
                             <Button variant="outline" size="icon" className="h-8 w-8" onClick={() => setStaffToView(staff)} title="দেখুন"><Eye className="h-4 w-4" /></Button>
-                            {canManageStaff && (
+                            {canAddEditStaff && (
+                                <Link href={`/edit-staff/${staff.id}`}><Button variant="outline" size="icon" className="h-8 w-8 text-blue-600" title="এডিট"><FilePen className="h-4 w-4" /></Button></Link>
+                            )}
+                            {canDeleteStaff && (
                                 <>
-                                    <Link href={`/edit-staff/${staff.id}`}><Button variant="outline" size="icon" className="h-8 w-8 text-blue-600" title="এডিট"><FilePen className="h-4 w-4" /></Button></Link>
                                     <AlertDialog>
                                         <AlertDialogTrigger asChild><Button variant="destructive" size="icon" className="h-8 w-8" title="মুছুন"><Trash2 className="h-4 w-4" /></Button></AlertDialogTrigger>
                                         <AlertDialogContent className="font-kalpurush">
@@ -801,7 +805,7 @@ export default function StaffListPage() {
                     <Button variant="secondary" size="icon" className="h-8 w-8 rounded-full shadow-lg bg-white/90 backdrop-blur-sm hover:bg-white" onClick={() => setStaffToView(staff)}>
                         <Eye className="h-4 w-4" />
                     </Button>
-                    {canManageStaff && (
+                    {canAddEditStaff && (
                         <Link href={`/edit-staff/${staff.id}`}>
                             <Button variant="secondary" size="icon" className="h-8 w-8 rounded-full shadow-lg bg-white/90 backdrop-blur-sm hover:bg-white text-blue-600">
                                 <FilePen className="h-4 w-4" />
@@ -1009,7 +1013,7 @@ export default function StaffListPage() {
                                     </Button>
                                 </div>
                             )}
-                            {activeSection === 'list' && canManageStaff && (
+                            {activeSection === 'list' && canAddEditStaff && (
                                 <Link href="/add-staff">
                                     <Button className="font-black h-10 px-6 shadow-md"><Plus className="mr-2 h-4 w-4" /> নতুন স্টাফ</Button>
                                 </Link>

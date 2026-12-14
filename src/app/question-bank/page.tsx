@@ -62,7 +62,8 @@ import { getSubjectCategory } from '@/lib/subject-utils';
 import { CHAPTERS_DATA } from '@/lib/subject-chapters';
 import { toBengaliNumber, cn } from '@/lib/utils';
 import { useFirestore, useDoc, useUser } from '@/firebase';
-import { doc } from 'firebase/firestore';
+import { doc, addDoc, collection, serverTimestamp } from 'firebase/firestore';
+import { generatePdfDataUriFromElements } from '@/lib/dom-to-pdf';
 import 'katex/dist/katex.min.css';
 import { formatMathToHtml, isMarkdownTableLine, renderMarkdownTableBlock } from '@/lib/math-formatter';
 
@@ -963,7 +964,12 @@ export default function QuestionBankPage() {
   const { user, loading: userLoading } = useUser();
   const { hasPermission } = useAuth();
   const canManageQuestionBank = hasPermission('manage:questions');
-  const canViewQuestionBank = canManageQuestionBank || hasPermission('view:question-bank');
+  const canAddQuestionBank = canManageQuestionBank || hasPermission('add:question-bank') || hasPermission('create:questions');
+  const canUploadQuestionPdf = canManageQuestionBank || hasPermission('upload:question-bank-pdf');
+  const canDeleteQuestionBank = canManageQuestionBank || hasPermission('delete:questions');
+  const canUseAnswerSheetAi = canManageQuestionBank || hasPermission('manage:answer-sheet-ai');
+  const canCreateLectureSheet = hasPermission('create:lecture-sheets') || hasPermission('manage:lecture-sheets');
+  const canViewQuestionBank = canManageQuestionBank || canAddQuestionBank || canUploadQuestionPdf || hasPermission('view:question-bank') || hasPermission('view:questions-module');
 
   const softwareDocRef = useMemo(() => db ? doc(db, 'config', 'software') : null, [db]);
   const { data: softwareConfig } = useDoc(softwareDocRef);
@@ -988,6 +994,11 @@ export default function QuestionBankPage() {
   const [setupModalOpen, setSetupModalOpen] = useState(false);
   const [preparedModalOpen, setPreparedModalOpen] = useState(false);
   const [isPrintView, setIsPrintView] = useState(false);
+  const [savePdfModalOpen, setSavePdfModalOpen] = useState(false);
+  const [savePdfTitle, setSavePdfTitle] = useState('');
+  const [savePdfSubject, setSavePdfSubject] = useState('');
+  const [savePdfClassId, setSavePdfClassId] = useState('10');
+  const [isSavingPdfToLibrary, setIsSavingPdfToLibrary] = useState(false);
 
   // Single-question inline edit inside Prepared Popup (session-only, never saved to server)
   const [preparedOverrides, setPreparedOverrides] = useState<Record<string, Partial<BankQuestion>>>({});
@@ -1620,6 +1631,65 @@ export default function QuestionBankPage() {
     setPreparedModalOpen(true);
   };
 
+  const handleOpenSavePdfModal = () => {
+    setSavePdfTitle(`${examName || 'প্রশ্নপত্র'}`);
+    setSavePdfSubject(selectedSubject || '');
+    setSavePdfClassId(selectedClass || '10');
+    setSavePdfModalOpen(true);
+  };
+
+  const handleSavePdfToLibrary = async () => {
+    if (!savePdfTitle.trim()) {
+      toast({ variant: 'destructive', title: 'শিরোনাম লিখুন' });
+      return;
+    }
+    if (!db) {
+      toast({ variant: 'destructive', title: 'সার্ভার সংযোগ পাওয়া যায়নি' });
+      return;
+    }
+    setIsSavingPdfToLibrary(true);
+    try {
+      const containers = Array.from(document.querySelectorAll('.print-page-container')) as HTMLElement[];
+      if (containers.length === 0) {
+        throw new Error('প্রিন্ট পৃষ্ঠা পাওয়া যায়নি');
+      }
+      const selectedPrintFont = FONT_FAMILY_CONFIG[printFontFamily]?.font || FONT_FAMILY_CONFIG.kalpurush.font;
+      const pdfDataUri = await generatePdfDataUriFromElements(containers, 850_000, selectedPrintFont);
+      const cleanTitle = savePdfTitle.trim();
+      const cleanSubject = savePdfSubject.trim() || selectedSubject || 'সাধারণ';
+      const cleanClass = savePdfClassId || selectedClass || '10';
+
+      await Promise.race([
+        addDoc(collection(db, 'pdf-sheets'), {
+          category: 'question',
+          classId: cleanClass,
+          subject: cleanSubject,
+          chapterName: cleanTitle,
+          fileName: `${cleanTitle}.pdf`,
+          pdfUrl: pdfDataUri,
+          uploadedAt: serverTimestamp(),
+          userId: user?.uid || '',
+        }),
+        new Promise<void>((resolve) => setTimeout(resolve, 6000)),
+      ]);
+
+      setSavePdfModalOpen(false);
+      toast({
+        title: 'লাইব্রেরিতে PDF হিসেবে সেভ হয়েছে ✓',
+        description: `"${cleanTitle}.pdf" আমার লাইব্রেরিতে যুক্ত হয়েছে — সরাসরি দেখা ও প্রিন্ট করা যাবে।`,
+      });
+    } catch (err: any) {
+      console.error('Save PDF to library failed:', err);
+      toast({
+        variant: 'destructive',
+        title: 'PDF সেভ করা যায়নি',
+        description: err?.message || 'আবার চেষ্টা করুন।',
+      });
+    } finally {
+      setIsSavingPdfToLibrary(false);
+    }
+  };
+
   // Confirm setup and go to final 2-column print paper
   const handleConfirmAndProceedToPrint = () => {
     setSetupModalOpen(false);
@@ -1996,6 +2066,14 @@ export default function QuestionBankPage() {
             >
               <Download className="w-3.5 h-3.5" /> PDF ডাউনলোড
             </Button>
+            <Button
+              type="button"
+              onClick={handleOpenSavePdfModal}
+              className="bg-amber-600 hover:bg-amber-700 text-white font-black text-xs gap-1.5 h-8 px-4 shadow-sm"
+              title="সম্পূর্ণ প্রশ্নপত্রটি PDF ফাইল হিসেবে লাইব্রেরিতে সেভ করুন"
+            >
+              <Save className="w-3.5 h-3.5" /> সেভ করুন
+            </Button>
           </div>
         </div>
 
@@ -2233,6 +2311,72 @@ export default function QuestionBankPage() {
           );
         })}
 
+        {/* Save Final PDF to Library Dialog (never opens in editor) */}
+        <Dialog open={savePdfModalOpen} onOpenChange={setSavePdfModalOpen}>
+          <DialogContent className="max-w-md font-kalpurush bg-white border-2 border-amber-200 z-[110]">
+            <DialogHeader>
+              <DialogTitle className="text-base font-black flex items-center gap-2 text-amber-950">
+                <Save className="w-5 h-5 text-amber-600" /> লাইব্রেরিতে PDF ফাইল হিসেবে সেভ করুন
+              </DialogTitle>
+            </DialogHeader>
+            <div className="space-y-3 py-2 text-xs">
+              <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 font-bold">
+                এই প্রশ্নপত্রটি সম্পূর্ণ PDF ফাইল আকারে সরাসরি লাইব্রেরিতে সেভ হবে (কোনো এডিটর বা কাঁচা ফাইল নয়), যা পরবর্তীতে সরাসরি দেখা ও প্রিন্ট করা যাবে।
+              </div>
+              <div className="space-y-1">
+                <label className="font-bold text-slate-700">শিরোনাম (Title)</label>
+                <Input
+                  value={savePdfTitle}
+                  onChange={e => setSavePdfTitle(e.target.value)}
+                  placeholder="যেমন: অর্ধ-বার্ষিক পরীক্ষা ২০২৬"
+                  className="h-9 font-bold"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div className="space-y-1">
+                  <label className="font-bold text-slate-700">বিষয়</label>
+                  <Input
+                    value={savePdfSubject}
+                    onChange={e => setSavePdfSubject(e.target.value)}
+                    placeholder="যেমন: গণিত"
+                    className="h-9 font-bold"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="font-bold text-slate-700">শ্রেণি</label>
+                  <Select value={savePdfClassId} onValueChange={setSavePdfClassId}>
+                    <SelectTrigger className="h-9 font-bold">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent className="font-kalpurush z-[120]">
+                      {CLASSES.map(c => (
+                        <SelectItem key={c.id} value={c.id} className="font-bold text-xs">
+                          {c.label} শ্রেণি
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+            </div>
+            <DialogFooter className="gap-2">
+              <Button type="button" variant="outline" size="sm" onClick={() => setSavePdfModalOpen(false)} disabled={isSavingPdfToLibrary}>
+                বাতিল
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                onClick={handleSavePdfToLibrary}
+                disabled={isSavingPdfToLibrary}
+                className="bg-amber-600 hover:bg-amber-700 text-white font-black gap-1.5"
+              >
+                <Save className="w-3.5 h-3.5" />
+                {isSavingPdfToLibrary ? 'PDF তৈরি ও সেভ হচ্ছে...' : 'সার্ভারে PDF সেভ করুন'}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+
         {/* Global Print Stylesheet: Crisp pure #000000 high-ink print, sharp diagrams & custom font */}
         <style dangerouslySetInnerHTML={{ __html: `
           .print-page-container svg, .print-diagram-img {
@@ -2409,8 +2553,7 @@ export default function QuestionBankPage() {
                   : 'সার্ভার সিঙ্ক'}
               </span>
             </Button>
-            {canManageQuestionBank && (
-            <>
+            {canUploadQuestionPdf && (
             <Button
               variant="outline"
               size="sm"
@@ -2419,6 +2562,8 @@ export default function QuestionBankPage() {
             >
               <FileUp className="w-3.5 h-3.5 text-purple-600" /> বোর্ড প্রশ্ন PDF / ছবি আপলোড
             </Button>
+            )}
+            {canAddQuestionBank && (
             <Button
               variant="outline"
               size="sm"
@@ -2427,8 +2572,8 @@ export default function QuestionBankPage() {
             >
               <Plus className="w-3.5 h-3.5" /> নতুন প্রশ্ন যুক্ত করুন
             </Button>
-            </>
             )}
+            {canCreateLectureSheet && (
             <Button
               onClick={handleOpenLectureSheetDialog}
               disabled={selectedIds.size === 0 && selectedChapter === 'all'}
@@ -2436,6 +2581,8 @@ export default function QuestionBankPage() {
             >
               <BookOpen className="w-3.5 h-3.5" /> লেকচার শিট তৈরি করুন {selectedIds.size > 0 ? `(${toBengaliNumber(selectedIds.size)})` : ''}
             </Button>
+            )}
+            {canUseAnswerSheetAi && (
             <Button
               onClick={() => setAnswerSheetModalOpen(true)}
               className="bg-amber-600 hover:bg-amber-700 text-white font-black text-xs h-8 px-3 gap-1.5 shadow-sm"
@@ -2443,6 +2590,7 @@ export default function QuestionBankPage() {
             >
               <Sparkles className="w-3.5 h-3.5" /> উত্তরপত্র AI {selectedIds.size > 0 ? `(${toBengaliNumber(selectedIds.size)})` : ''}
             </Button>
+            )}
             <Button
               onClick={handleOpenSetupModal}
               disabled={selectedIds.size === 0}
@@ -2744,7 +2892,7 @@ export default function QuestionBankPage() {
                     key={q.id}
                     q={q}
                     isChecked={selectedIds.has(q.id)}
-                    canManage={canManageQuestionBank}
+                    canManage={canDeleteQuestionBank}
                     onToggle={toggleSelect}
                     onDelete={handleDeleteQuestion}
                   />
@@ -2790,7 +2938,7 @@ export default function QuestionBankPage() {
                     q={q}
                     subject={selectedSubject}
                     isChecked={selectedIds.has(q.id)}
-                    canManage={canManageQuestionBank}
+                    canManage={canDeleteQuestionBank}
                     onToggle={toggleSelect}
                     onDelete={handleDeleteQuestion}
                   />
@@ -2835,7 +2983,7 @@ export default function QuestionBankPage() {
                     key={q.id}
                     q={q}
                     isChecked={selectedIds.has(q.id)}
-                    canManage={canManageQuestionBank}
+                    canManage={canDeleteQuestionBank}
                     onToggle={toggleSelect}
                     onDelete={handleDeleteQuestion}
                   />
@@ -2851,7 +2999,7 @@ export default function QuestionBankPage() {
 
       {/* ── POPUP MODAL: BOARD EXAM CONFIGURATION (বোর্ড সেটআপ ও বিভাগ নির্ধারণ) ── */}
       <Dialog open={setupModalOpen} onOpenChange={setSetupModalOpen}>
-        <DialogContent className="max-w-xl font-kalpurush bg-white border-2 border-indigo-200 max-h-[calc(100vh-150px)] top-[calc(50%+12px)] z-[60] overflow-y-auto">
+        <DialogContent className="max-w-xl font-kalpurush bg-white border-2 border-indigo-200 max-h-[calc(100vh-150px)] top-[calc(50%+12px)] z-[110] overflow-y-auto">
           <DialogHeader>
             <DialogTitle className="text-base font-black flex items-center gap-2 text-indigo-950 border-b pb-2">
               <Settings2 className="w-5 h-5 text-indigo-600" /> বোর্ড প্রশ্নপত্র প্রস্তুত ও বিভাগীয় সেটআপ
@@ -3303,7 +3451,7 @@ export default function QuestionBankPage() {
 
       {/* ── POPUP MODAL: PREPARED QUESTIONS PREVIEW, SINGLE-QUESTION EDIT & ADD NEW ── */}
       <Dialog open={preparedModalOpen} onOpenChange={(v) => { setPreparedModalOpen(v); if (!v) setEditingPreparedId(null); }}>
-        <DialogContent className="max-w-5xl font-kalpurush bg-white border-2 border-emerald-200 max-h-[calc(100vh-150px)] top-[calc(50%+12px)] z-[60] flex flex-col p-0 overflow-hidden">
+        <DialogContent className="max-w-5xl font-kalpurush bg-white border-2 border-emerald-200 max-h-[calc(100vh-150px)] top-[calc(50%+12px)] z-[110] flex flex-col p-0 overflow-hidden">
           <DialogHeader className="px-5 py-3.5 bg-gradient-to-r from-emerald-50 to-indigo-50 border-b border-emerald-200 shrink-0">
             <div className="flex flex-wrap items-center justify-between gap-2 pr-6">
               <div>
@@ -3314,6 +3462,7 @@ export default function QuestionBankPage() {
                   {examName} • {selectedSubject} (শ্রেণি: {toBengaliNumber(selectedClass)}) • মোট নির্বাচিত: {toBengaliNumber(selectedQuestions.length)}টি
                 </p>
               </div>
+              {canAddQuestionBank && (
               <Button
                 type="button"
                 size="sm"
@@ -3322,6 +3471,7 @@ export default function QuestionBankPage() {
               >
                 <Plus className="w-3.5 h-3.5" /> {inlineAddOpen ? 'যোগ করা বন্ধ করুন' : 'নতুন প্রশ্ন যোগ করুন'}
               </Button>
+              )}
             </div>
           </DialogHeader>
 
@@ -3434,7 +3584,7 @@ export default function QuestionBankPage() {
                               </span>
                             )}
                           </span>
-                          {!isEditingThis && (
+                          {!isEditingThis && canAddQuestionBank && (
                             <Button
                               type="button"
                               variant="outline"

@@ -1,5 +1,6 @@
 'use client';
 
+import { PermissionGate } from '@/components/PermissionNotice';
 import { useState, useEffect, Suspense } from 'react';
 import { useParams, useSearchParams } from 'next/navigation';
 import { Student, studentFromDoc, isFemale, getStudentPlaceholderImage, sanitizePhotoUrl } from '@/lib/student-data';
@@ -404,8 +405,10 @@ function MarksheetContent() {
 
 export default function MarksheetPage() {
     return (
+      <PermissionGate perms={['view:marksheet', 'view:result-sheet', 'view:results-module']}>
         <Suspense fallback={<div className="flex items-center justify-center min-h-screen">Loading...</div>}>
             <MarksheetContent />
         </Suspense>
+      </PermissionGate>
     );
 }

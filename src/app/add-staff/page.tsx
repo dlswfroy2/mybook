@@ -1,5 +1,6 @@
 
 'use client';
+import { PermissionGate } from '@/components/PermissionNotice';
 
 import { useState, useRef, useEffect } from 'react';
 import Image from 'next/image';
@@ -148,6 +149,7 @@ export default function AddStaffPage() {
     };
 
   return (
+    <PermissionGate perms={['manage:staff', 'manage:staff-add-edit']}>
     <div className="flex min-h-screen w-full flex-col bg-orange-100">
       
       <main className="flex flex-1 flex-col gap-4 p-4 md:gap-8 md:p-8 pb-40">
@@ -295,5 +297,6 @@ export default function AddStaffPage() {
         </Card>
       </main>
     </div>
+    </PermissionGate>
   );
 }

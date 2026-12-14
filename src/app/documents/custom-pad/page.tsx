@@ -1,5 +1,6 @@
 'use client';
 
+import { PermissionGate } from '@/components/PermissionNotice';
 import { useState, useEffect, useCallback } from 'react';
 import Image from 'next/image';
 
@@ -179,6 +180,7 @@ export default function CustomPadPage() {
 
 function LetterheadTemplate({ schoolInfo, settings, smarak, setSmarak, issueDate, setIssueDate, body, setBody, signName, setSignName, signDesignation, setSignDesignation }: any) {
     return (
+      <PermissionGate perms={['view:documents', 'manage:documents', 'view:documents-subpages']}>
         <div className="letterhead-container bg-white mx-auto relative text-black flex flex-col p-12 box-border font-kalpurush overflow-hidden">
             <style jsx global>{`
                 @media print {
@@ -276,5 +278,6 @@ function LetterheadTemplate({ schoolInfo, settings, smarak, setSmarak, issueDate
                 </div>
             </footer>
         </div>
+      </PermissionGate>
     );
 }

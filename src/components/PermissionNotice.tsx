@@ -1,6 +1,8 @@
 'use client';
 
+import React from 'react';
 import Link from 'next/link';
+import { useAuth } from '@/hooks/useAuth';
 import { ShieldAlert, ArrowLeft } from 'lucide-react';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -43,4 +45,21 @@ export function PermissionNotice({
       </Card>
     </div>
   );
+}
+
+
+export function PermissionGate({
+  perms,
+  title,
+  children,
+}: {
+  perms: string[];
+  title?: string;
+  children: React.ReactNode;
+}) {
+  const { hasAnyPermission, loading } = useAuth();
+  if (!loading && !hasAnyPermission(perms)) {
+    return <PermissionNotice title={title} />;
+  }
+  return <>{children}</>;
 }

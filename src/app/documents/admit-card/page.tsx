@@ -1,5 +1,6 @@
 'use client';
 
+import { PermissionGate } from '@/components/PermissionNotice';
 import { useState, useEffect, useMemo, useCallback } from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -109,6 +110,7 @@ const AdmitCardGeneratorPage = () => {
     }
 
     return (
+      <PermissionGate perms={['view:documents', 'manage:documents', 'view:documents-subpages']}>
         <div className="flex min-h-screen w-full flex-col bg-slate-100 font-kalpurush">
             <style jsx global>{`
                 @media print {
@@ -290,6 +292,7 @@ const AdmitCardGeneratorPage = () => {
                 ))}
             </div>
         </div>
+      </PermissionGate>
     );
 };
 

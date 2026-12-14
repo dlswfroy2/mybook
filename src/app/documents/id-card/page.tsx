@@ -1,5 +1,6 @@
 'use client';
 
+import { PermissionGate } from '@/components/PermissionNotice';
 import { useState, useEffect, useMemo } from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -86,6 +87,7 @@ const IDCardGeneratorPage = () => {
     }
 
     return (
+      <PermissionGate perms={['view:documents', 'manage:documents', 'view:documents-subpages']}>
         <div className="flex min-h-screen w-full flex-col bg-slate-100 font-kalpurush">
             
             <main className="flex-1 p-4 md:p-8 no-print pb-40">
@@ -224,6 +226,7 @@ const IDCardGeneratorPage = () => {
                 ))}
             </div>
         </div>
+      </PermissionGate>
     );
 };
 

@@ -1,4 +1,5 @@
 'use client';
+import { PermissionGate } from '@/components/PermissionNotice';
 
 import { useState, useEffect } from 'react';
 import { useParams, useSearchParams } from 'next/navigation';
@@ -76,6 +77,7 @@ export default function TransferCertificatePage() {
   const studentDob = student.dob ? toBengaliNumber(format(new Date(student.dob), "d MMMM, yyyy", { locale: bn })) : 'প্রযোজ্য নয়';
 
   return (
+    <PermissionGate perms={['view:documents', 'manage:documents', 'view:documents-subpages']}>
     <div className="bg-gray-100 p-4 sm:p-8 font-kalpurush print:p-0 print:bg-white min-h-screen flex flex-col items-center">
       {/* Action Bar */}
       <div className="w-full max-w-[210mm] flex justify-between items-center mb-6 no-print bg-white p-4 rounded-lg shadow-sm border">
@@ -203,5 +205,6 @@ export default function TransferCertificatePage() {
 
       </div>
     </div>
+    </PermissionGate>
   );
 }

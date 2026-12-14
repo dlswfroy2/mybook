@@ -1056,6 +1056,7 @@ function MyLibraryContent() {
                         ) : (
                           <div className="flex gap-2">
                              <Button variant="outline" size="icon" className="h-9 w-9 text-primary border-2 border-primary/20" onClick={() => handleOpenPdf(item.pdfUrl)} title="দেখুন"><Eye className="h-4 w-4" /></Button>
+                             <Button variant="outline" size="icon" className="h-9 w-9 text-orange-600 border-2 border-orange-200 hover:bg-orange-50" onClick={() => handleOpenPdf(item.pdfUrl)} title="প্রিন্ট"><Printer className="h-4 w-4" /></Button>
                              <Button variant="outline" size="icon" className="h-9 w-9 text-indigo-600 border-2 border-indigo-200" onClick={() => handleOpenPdf(item.pdfUrl)} title="ডাউনলোড"><Download className="h-4 w-4" /></Button>
                           </div>
                         )}
