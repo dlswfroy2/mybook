@@ -827,17 +827,87 @@ function shuffleMcqsForSet(mcqs: BankQuestion[], setIndex: number): BankQuestion
     };
   };
 
-  const rand = seededRand(`set-${setIndex}-${mcqs.map(m => m.id).join(',')}`);
-  const cloned = [...mcqs];
-  for (let i = cloned.length - 1; i > 0; i--) {
-    const j = Math.floor(rand() * (i + 1));
-    [cloned[i], cloned[j]] = [cloned[j], cloned[i]];
+  // Build pairwise-disjoint positions across all 4 sets (ক, খ, গ, ঘ) so NO question shares the same serial in any set
+  const n = mcqs.length;
+  const seedBase = mcqs.map(m => m.id).join(',');
+  const baseOrder = mcqs.map((_, i) => i);
+  const baseRand = seededRand(`base-${seedBase}`);
+  for (let i = n - 1; i > 0; i--) {
+    const j = Math.floor(baseRand() * (i + 1));
+    [baseOrder[i], baseOrder[j]] = [baseOrder[j], baseOrder[i]];
   }
-  if (cloned.length > 1 && cloned[0]?.id === mcqs[0]?.id) {
-    const shift = setIndex % cloned.length || 1;
-    const rotated = [...cloned.slice(shift), ...cloned.slice(0, shift)];
-    cloned.splice(0, cloned.length, ...rotated);
-  }
+
+  const computeDisjointOrders = (): number[][] => {
+    if (n <= 1) return [baseOrder, baseOrder, baseOrder, baseOrder];
+    const usedPosByItem = Array.from({ length: n }, () => new Set<number>());
+    const orders: number[][] = [];
+    // Distinct cyclic fallback offsets for guaranteed 0 collisions when n >= 4
+    const fallbackOffsets =
+      n >= 4
+        ? [0, Math.max(1, Math.floor(n / 4)), Math.max(2, Math.floor(n / 2)), Math.max(3, Math.floor((3 * n) / 4))]
+        : n === 3
+          ? [0, 1, 2, 1]
+          : [0, 1, 0, 1];
+
+    // Ensure fallbackOffsets are pairwise distinct mod n when n >= 4
+    if (n >= 4) {
+      const seenOff = new Set<number>([0]);
+      for (let sIdx = 1; sIdx < 4; sIdx++) {
+        let off = fallbackOffsets[sIdx] % n;
+        while (seenOff.has(off)) off = (off + 1) % n;
+        seenOff.add(off);
+        fallbackOffsets[sIdx] = off;
+      }
+    }
+
+    for (let sIdx = 0; sIdx < 4; sIdx++) {
+      const perm = [...baseOrder];
+      if (sIdx > 0) {
+        const sRand = seededRand(`set-${sIdx}-${seedBase}`);
+        for (let i = n - 1; i > 0; i--) {
+          const j = Math.floor(sRand() * (i + 1));
+          [perm[i], perm[j]] = [perm[j], perm[i]];
+        }
+        // Repair any serial position collision with earlier sets
+        let repairFailed = false;
+        for (let pos = 0; pos < n; pos++) {
+          const item = perm[pos];
+          if (usedPosByItem[item].has(pos)) {
+            let swapped = false;
+            for (let alt = 0; alt < n; alt++) {
+              if (alt === pos) continue;
+              const altItem = perm[alt];
+              if (!usedPosByItem[item].has(alt) && !usedPosByItem[altItem].has(pos)) {
+                perm[pos] = altItem;
+                perm[alt] = item;
+                swapped = true;
+                break;
+              }
+            }
+            if (!swapped) {
+              repairFailed = true;
+              break;
+            }
+          }
+        }
+        if (repairFailed) {
+          const off = fallbackOffsets[sIdx];
+          for (let pos = 0; pos < n; pos++) {
+            perm[pos] = baseOrder[(pos + off) % n];
+          }
+        }
+      }
+      for (let pos = 0; pos < n; pos++) {
+        usedPosByItem[perm[pos]].add(pos);
+      }
+      orders.push(perm);
+    }
+    return orders;
+  };
+
+  const allOrders = computeDisjointOrders();
+  const targetOrder = allOrders[Math.abs(setIndex) % 4] || baseOrder;
+  const cloned = targetOrder.map(idx => mcqs[idx]);
 
   const cleanOpt = (s: string) => s.replace(/^\(?[ক-ঘa-d]\)?[.)।]?\s*/i, '').trim();
   const letters = ['(ক)', '(খ)', '(গ)', '(ঘ)'];
@@ -919,7 +989,8 @@ export default function QuestionBankPage() {
   const [preparedModalOpen, setPreparedModalOpen] = useState(false);
   const [isPrintView, setIsPrintView] = useState(false);
 
-  // Single-question inline edit inside Prepared Popup
+  // Single-question inline edit inside Prepared Popup (session-only, never saved to server)
+  const [preparedOverrides, setPreparedOverrides] = useState<Record<string, Partial<BankQuestion>>>({});
   const [editingPreparedId, setEditingPreparedId] = useState<string | null>(null);
   const [editContent, setEditContent] = useState('');
   const [editOptions, setEditOptions] = useState<string[]>(['', '', '', '']);
@@ -945,7 +1016,7 @@ export default function QuestionBankPage() {
   const [examTotalMarks, setExamTotalMarks] = useState('১০০');
   const [subjectCode, setSubjectCode] = useState(() => getAutoSubjectCode('9', 'গণিত'));
   const [questionSetOption, setQuestionSetOption] = useState<'auto' | 'ক' | 'খ' | 'গ' | 'ঘ' | 'all4' | 'none'>('auto');
-  const [activeSetPreview, setActiveSetPreview] = useState<'all' | 'ক' | 'খ' | 'গ' | 'ঘ'>('all');
+  const [activeSetPreview, setActiveSetPreview] = useState<'all' | 'ক' | 'খ' | 'গ' | 'ঘ'>('ক');
   const [watermarkEnabled, setWatermarkEnabled] = useState(false);
   const [watermarkText, setWatermarkText] = useState('টপ গ্রেড টিউটোরিয়ালস');
   const [watermarkOpacity, setWatermarkOpacity] = useState<'0.06' | '0.10' | '0.15'>('0.10');
@@ -1254,10 +1325,12 @@ export default function QuestionBankPage() {
       .sort((a, b) => a.serialNo - b.serialNo);
   }, [filteredQuestions]);
 
-  // Selected questions objects
+  // Selected questions objects (with session-only preparedOverrides applied)
   const selectedQuestions = useMemo(() => {
-    return questions.filter(q => selectedIds.has(q.id));
-  }, [questions, selectedIds]);
+    return questions
+      .filter(q => selectedIds.has(q.id))
+      .map(q => (preparedOverrides[q.id] ? { ...q, ...preparedOverrides[q.id] } : q));
+  }, [questions, selectedIds, preparedOverrides]);
 
   const selectedMcqs = useMemo(() => selectedQuestions.filter(q => q.type === 'mcq'), [selectedQuestions]);
   const selectedCreatives = useMemo(() => selectedQuestions.filter(q => q.type === 'creative'), [selectedQuestions]);
@@ -1434,7 +1507,7 @@ export default function QuestionBankPage() {
 
     // Auto-configure Subject Code & Set option
     setSubjectCode(getAutoSubjectCode(selectedClass, selectedSubject));
-    setActiveSetPreview('all');
+    setActiveSetPreview('ক');
     if (hasMcq && !hasCq && !hasShort) {
       setQuestionSetOption(prev => (prev === 'none' || prev === 'খ' || prev === 'গ' || prev === 'ঘ' ? prev : 'all4'));
     }
@@ -1594,20 +1667,16 @@ export default function QuestionBankPage() {
       return;
     }
     const cleanedOpts = q.type === 'mcq' ? editOptions.map(o => o.trim()).filter(Boolean) : undefined;
-    const updated = updateQuestionInBank(
-      q.id,
-      {
+    setPreparedOverrides(prev => ({
+      ...prev,
+      [q.id]: {
         content: editContent.trim(),
         ...(q.type === 'mcq' ? { options: cleanedOpts } : {}),
         board: editBoard.trim() || undefined,
         year: editYear.trim() || undefined,
       },
-      db
-    );
-    if (updated) {
-      setQuestions(prev => prev.map(item => (item.id === q.id ? updated : item)));
-      toast({ title: 'প্রশ্ন সংশোধিত ও সংরক্ষিত হয়েছে ✓' });
-    }
+    }));
+    toast({ title: 'শুধুমাত্র এই প্রশ্নপত্রের জন্য সংশোধিত হয়েছে (সার্ভারে সেভ হয়নি) ✓' });
     setEditingPreparedId(null);
   };
 
@@ -1782,9 +1851,7 @@ export default function QuestionBankPage() {
     const resolvedSingleSet = questionSetOption === 'auto' ? 'ক' : questionSetOption;
     const allSetsList: Array<'ক' | 'খ' | 'গ' | 'ঘ'> = ['ক', 'খ', 'গ', 'ঘ'];
     const setsToRender: Array<{ label: string; setIndex: number }> = all4SetsActive
-      ? (activeSetPreview === 'all'
-          ? allSetsList.map((lbl, idx) => ({ label: lbl, setIndex: idx }))
-          : [{ label: activeSetPreview, setIndex: allSetsList.indexOf(activeSetPreview) }])
+      ? allSetsList.map((lbl, idx) => ({ label: lbl, setIndex: idx }))
       : [{ label: resolvedSingleSet === 'none' ? '' : resolvedSingleSet, setIndex: Math.max(0, allSetsList.indexOf(resolvedSingleSet as any)) }];
 
     return (
@@ -1952,13 +2019,15 @@ export default function QuestionBankPage() {
         {setsToRender.map((activeSet, renderIdx) => {
           const setMcqs = all4SetsActive ? shuffleMcqsForSet(selectedMcqs, activeSet.setIndex) : selectedMcqs;
           const isLastSet = renderIdx === setsToRender.length - 1;
+          const isHiddenOnScreen = all4SetsActive && activeSetPreview !== 'all' && activeSet.label !== activeSetPreview;
           return (
         <div 
           key={`print-set-${activeSet.label || 'single'}`}
           style={{ fontFamily: activeFont, fontSize: activeSize.font }}
           className={cn(
             "print-page-container relative z-[2] max-w-[8.27in] mx-auto bg-white shadow-lg p-6 sm:p-10 border-0 min-h-[11in] text-black leading-normal box-border print:p-0 print:border-none print:shadow-none print:max-w-none print:bg-transparent",
-            !isLastSet && "mb-8 print:mb-0 print:break-after-page [page-break-after:always]"
+            !isLastSet && "mb-8 print:mb-0 print:break-after-page [page-break-after:always]",
+            isHiddenOnScreen && "hidden print:block"
           )}
         >
           {/* Institutional Header (Spans across full width of both columns) */}
@@ -2782,7 +2851,7 @@ export default function QuestionBankPage() {
 
       {/* ── POPUP MODAL: BOARD EXAM CONFIGURATION (বোর্ড সেটআপ ও বিভাগ নির্ধারণ) ── */}
       <Dialog open={setupModalOpen} onOpenChange={setSetupModalOpen}>
-        <DialogContent className="max-w-xl font-kalpurush bg-white border-2 border-indigo-200 max-h-[85vh] overflow-y-auto">
+        <DialogContent className="max-w-xl font-kalpurush bg-white border-2 border-indigo-200 max-h-[calc(100vh-150px)] top-[calc(50%+12px)] z-[60] overflow-y-auto">
           <DialogHeader>
             <DialogTitle className="text-base font-black flex items-center gap-2 text-indigo-950 border-b pb-2">
               <Settings2 className="w-5 h-5 text-indigo-600" /> বোর্ড প্রশ্নপত্র প্রস্তুত ও বিভাগীয় সেটআপ
@@ -3234,7 +3303,7 @@ export default function QuestionBankPage() {
 
       {/* ── POPUP MODAL: PREPARED QUESTIONS PREVIEW, SINGLE-QUESTION EDIT & ADD NEW ── */}
       <Dialog open={preparedModalOpen} onOpenChange={(v) => { setPreparedModalOpen(v); if (!v) setEditingPreparedId(null); }}>
-        <DialogContent className="max-w-5xl font-kalpurush bg-white border-2 border-emerald-200 max-h-[90vh] flex flex-col p-0 overflow-hidden">
+        <DialogContent className="max-w-5xl font-kalpurush bg-white border-2 border-emerald-200 max-h-[calc(100vh-150px)] top-[calc(50%+12px)] z-[60] flex flex-col p-0 overflow-hidden">
           <DialogHeader className="px-5 py-3.5 bg-gradient-to-r from-emerald-50 to-indigo-50 border-b border-emerald-200 shrink-0">
             <div className="flex flex-wrap items-center justify-between gap-2 pr-6">
               <div>
@@ -3354,9 +3423,16 @@ export default function QuestionBankPage() {
                         )}
                       >
                         <div className="flex items-start justify-between gap-2 mb-1.5">
-                          <span className="font-black text-indigo-700 text-xs">
-                            প্রশ্ন {toBengaliNumber(qIdx + 1)}।
-                            {q.board ? ' [' + q.board + (q.year ? ' - ' + q.year : '') + ']' : ''}
+                          <span className="font-black text-indigo-700 text-xs flex flex-wrap items-center gap-1.5">
+                            <span>
+                              প্রশ্ন {toBengaliNumber(qIdx + 1)}।
+                              {q.board ? ' [' + q.board + (q.year ? ' - ' + q.year : '') + ']' : ''}
+                            </span>
+                            {preparedOverrides[q.id] && (
+                              <span className="bg-amber-100 text-amber-900 border border-amber-300 px-1.5 py-0.5 rounded text-[10px] font-black">
+                                সংশোধিত (শুধু এই প্রশ্নপত্রের জন্য)
+                              </span>
+                            )}
                           </span>
                           {!isEditingThis && (
                             <Button
