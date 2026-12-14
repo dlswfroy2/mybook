@@ -254,6 +254,8 @@ function CreateQuestionContent() {
   const [aiAssistantDiagramTypes, setAiAssistantDiagramTypes] = useState<Array<'creative' | 'short' | 'mcq'>>(['creative', 'mcq', 'short']);
   const [aiAssistantBoardSelection, setAiAssistantBoardSelection] = useState<Record<string, number>>({});
   const [isAiExpanding, setIsAiExpanding] = useState(false);
+  const [clearConfirmOpen, setClearConfirmOpen] = useState(false);
+  const [isClearingWithSave, setIsClearingWithSave] = useState(false);
   const [aiQuestionTypes, setAiQuestionTypes] = useState({
     creative: true,
     creativeCount: 3,
@@ -659,34 +661,136 @@ function CreateQuestionContent() {
 
   // Save current questions to the central Question Bank
   // ALWAYS uses structured questions array — never parses DOM/innerText → prevents math breakage & double-save
-  const handleSaveToQuestionBank = async () => {
-    const list = activeSet === 'A' ? questions : questionsB;
+  // Smart chapter auto-routing: if the user accidentally selected the wrong chapter,
+  // match question content against all chapters of the selected class & subject.
+  const detectBestChapterForQuestion = useCallback((
+    content: string,
+    options: any[],
+    chapters: string[],
+    fallbackChapter: string
+  ): { chapter: string; autoCorrected: boolean } => {
+    if (!chapters || chapters.length <= 1) {
+      return { chapter: fallbackChapter, autoCorrected: false };
+    }
+    const text = `${content || ''} ${Array.isArray(options) ? options.join(' ') : ''}`.toLowerCase();
+    const stopWords = new Set(['অধ্যায়', 'অধ্যায়', 'ও', 'এবং', 'এর', 'থেকে', 'নিয়ে', 'সম্পর্কে', 'প্রথম', 'দ্বিতীয়', 'তৃতীয়', 'চতুর্থ', 'পঞ্চম', 'ষষ্ঠ', 'সপ্তম', 'অষ্টম', 'নবম', 'দশম', 'একাদশ', 'দ্বাদশ']);
+
+    const scoreChapter = (ch: string): number => {
+      const cleanTitle = ch
+        .replace(/^[^:ঃ-]+[:ঃ-]\s*/, '')
+        .replace(/[()\[\],।?!]/g, ' ')
+        .trim()
+        .toLowerCase();
+      if (!cleanTitle) return 0;
+      let score = 0;
+      if (cleanTitle.length >= 3 && text.includes(cleanTitle)) {
+        score += 10;
+      }
+      const words = cleanTitle.split(/\s+/).filter(w => w.length >= 2 && !stopWords.has(w));
+      for (const w of words) {
+        if (text.includes(w)) score += 3;
+      }
+      return score;
+    };
+
+    const fallbackScore = fallbackChapter ? scoreChapter(fallbackChapter) : 0;
+    let bestChapter = fallbackChapter;
+    let bestScore = fallbackScore;
+
+    for (const ch of chapters) {
+      const sc = scoreChapter(ch);
+      if (sc > bestScore) {
+        bestScore = sc;
+        bestChapter = ch;
+      }
+    }
+
+    // Only override the selected chapter when another chapter has a clear stronger match
+    if (bestChapter && bestChapter !== fallbackChapter && bestScore >= 3 && bestScore > fallbackScore + 2) {
+      return { chapter: bestChapter, autoCorrected: true };
+    }
+    return { chapter: fallbackChapter, autoCorrected: false };
+  }, []);
+
+  const handleSaveToQuestionBank = async (): Promise<boolean> => {
+    if (!meta.classId || !String(meta.classId).trim() || !meta.subject || !meta.subject.trim()) {
+      toast({
+        variant: 'destructive',
+        title: 'শ্রেণি ও বিষয় নির্বাচন করুন',
+        description: 'প্রশ্ন ব্যাংকে সেভ করার আগে অনুগ্রহ করে বাম পাশ থেকে শ্রেণি এবং বিষয় নির্বাচন করুন।'
+      });
+      return false;
+    }
+
+    const activeList = activeSet === 'A' ? questions : questionsB;
+    let list = activeList && activeList.length > 0 ? activeList : (questions.length > 0 ? questions : questionsB);
+
+    // Fallback: if structured list is empty, check if user typed directly into the Live Editor canvas
+    if ((!list || list.length === 0) && contentEditableRef.current) {
+      const rawText = (contentEditableRef.current.innerText || '').trim();
+      if (rawText && !rawText.includes('এখানে আপনার প্রশ্নপত্রের কন্টেন্ট সরাসরি লিখুন')) {
+        const blocks = rawText
+          .split(/\n(?=\s*[০-৯0-9]+[।.)]\s*)/)
+          .map(b => b.trim())
+          .filter(Boolean);
+        if (blocks.length > 0) {
+          list = blocks.map((b, i) => ({
+            id: `dom_${Date.now()}_${i}`,
+            type: (meta.examType === 'mcq' ? 'mcq' : 'creative') as any,
+            content: b,
+          }));
+        }
+      }
+    }
+
     if (!list || list.length === 0) {
       toast({
         variant: 'destructive',
         title: 'কোনো প্রশ্ন নেই',
         description: 'প্রশ্ন ব্যাংকে সংরক্ষণ করার জন্য প্রথমে প্রশ্ন তৈরি বা যোগ করুন।'
       });
-      return;
+      return false;
     }
-    const itemsToSave = list.map(q => ({
-      classId: String(meta.classId || '10'),
-      subject: meta.subject || 'সাধারণ',
-      chapter: meta.chapter || '১ম অধ্যায়',
-      type: (q.type === 'mcq' ? 'mcq' : q.type === 'short' ? 'short' : 'creative') as 'creative' | 'short' | 'mcq',
-      content: q.content,
-      options: (q as any).options || [],
-      ...(q.imageUrl ? { imageUrl: q.imageUrl } : {}),
-      source: 'create-question'
-    }));
+
+    const subjectChapters = getChaptersForSubject(String(meta.classId).trim(), meta.subject.trim());
+    const baseChapter = meta.chapter || subjectChapters[0] || '১ম অধ্যায়';
+    let autoRoutedCount = 0;
+    const itemsToSave = list.map(q => {
+      const opts = (q as any).options || [];
+      const detected = detectBestChapterForQuestion(q.content, opts, subjectChapters, baseChapter);
+      if (detected.autoCorrected) autoRoutedCount++;
+      return {
+        classId: String(meta.classId).trim(),
+        subject: meta.subject.trim(),
+        chapter: detected.chapter,
+        type: (q.type === 'mcq' ? 'mcq' : q.type === 'short' ? 'short' : 'creative') as 'creative' | 'short' | 'mcq',
+        content: q.content,
+        options: opts,
+        ...(q.imageUrl ? { imageUrl: q.imageUrl } : {}),
+        source: 'create-question'
+      };
+    });
+
     const result = addQuestionsToBank(itemsToSave, db);
     const syncRes = await result.syncPromise;
+
+    if (result.addedCount === 0) {
+      toast({
+        title: 'হুবহু মিল থাকায় কোনো নতুন প্রশ্ন সেভ হয়নি',
+        description: `হুবহু একই থাকার কারণে ${toBengaliNumber(result.skippedCount)}টি প্রশ্ন সেভ হয়নি (আগে থেকেই প্রশ্ন ব্যাংকে রয়েছে)।`,
+      });
+      return true;
+    }
+
+    const routeNote = autoRoutedCount > 0 ? ` (${toBengaliNumber(autoRoutedCount)}টি প্রশ্ন স্বয়ংক্রিয়ভাবে সঠিক অধ্যায়ে পাঠানো হয়েছে)` : '';
+    const extraNote = (result.skippedCount > 0 ? ` (হুবহু মিল থাকায় ${toBengaliNumber(result.skippedCount)}টি প্রশ্ন সেভ হয়নি)` : '') + routeNote;
     toast({
       title: syncRes.synced ? 'প্রশ্ন ব্যাংক ও মূল সার্ভারে সংরক্ষিত! ☁️📥' : 'লোকাল প্রশ্ন ব্যাংকে সংরক্ষিত',
       description: syncRes.synced
-        ? `মোট ${toBengaliNumber(result.addedCount)}টি প্রশ্ন মেইন ক্লাউড সার্ভারে সেভ হয়েছে—মোবাইল ও কম্পিউটার সব জায়গা থেকে দেখা যাবে।`
-        : `মোট ${toBengaliNumber(result.addedCount)}টি প্রশ্ন লোকালে সেভ হয়েছে (সার্ভার সংযোগ পেলে স্বয়ংক্রিয় সিঙ্ক হবে)।`
+        ? `মোট ${toBengaliNumber(result.addedCount)}টি নতুন প্রশ্ন মেইন ক্লাউড সার্ভারে সেভ হয়েছে${extraNote}—মোবাইল ও কম্পিউটার সব জায়গা থেকে দেখা যাবে।`
+        : `মোট ${toBengaliNumber(result.addedCount)}টি নতুন প্রশ্ন লোকালে সেভ হয়েছে${extraNote} (সার্ভার সংযোগ পেলে স্বয়ংক্রিয় সিঙ্ক হবে)।`
     });
+    return true;
   };
 
   const getClassLabel = useCallback((cid?: string | number) => {
@@ -889,6 +993,28 @@ function CreateQuestionContent() {
   };
 
   const isEnglish = meta.subject?.toLowerCase().includes('english') || meta.subject?.toLowerCase().includes('ইংরেজি');
+
+  const performClearCanvas = useCallback(() => {
+    setQuestions([]);
+    setQuestionsB([]);
+    setDocumentContent('');
+    setMeta(prev => ({ ...prev, content: '' }));
+    if (contentEditableRef.current) {
+      contentEditableRef.current.innerHTML = '';
+    }
+    setClearConfirmOpen(false);
+    toast({ title: 'ক্যানভাস পরিষ্কার করা হয়েছে ✓' });
+  }, [toast]);
+
+  const handleSaveAndClearCanvas = async () => {
+    setIsClearingWithSave(true);
+    try {
+      const saved = await handleSaveToQuestionBank();
+      if (saved) performClearCanvas();
+    } finally {
+      setIsClearingWithSave(false);
+    }
+  };
 
   const handleGoToPrint = useCallback(() => {
     let contentToUse = meta.content || documentContent || '';
@@ -1154,9 +1280,9 @@ function CreateQuestionContent() {
         </header>
 
         {/* 2-Column Layout: Left Sidebar + Right Main Editor Area */}
-        <div className="flex flex-col lg:flex-row gap-6 lg:gap-8 items-start">
+        <div className="flex flex-col lg:flex-row gap-6 lg:gap-8 items-start lg:h-[calc(100vh-150px)] lg:overflow-hidden">
           {/* Left Sidebar: Controls & AI Actions */}
-          <aside className="w-full lg:w-80 shrink-0 space-y-6 lg:sticky lg:top-24 lg:max-h-[calc(100vh-140px)] lg:overflow-y-auto no-scrollbar">
+          <aside className="w-full lg:w-80 shrink-0 space-y-6 lg:h-full lg:overflow-y-auto no-scrollbar pb-4">
             <Card className="shadow-md border-indigo-100 border-2">
               <CardHeader className="bg-indigo-50/60 border-b py-3">
                 <CardTitle className="text-base flex items-center gap-2 font-bold text-indigo-900">
@@ -1393,7 +1519,7 @@ function CreateQuestionContent() {
           </aside>
 
           {/* Right Main Editor Area */}
-          <div className="flex-1 min-w-0 space-y-6 w-full max-w-full overflow-hidden">
+          <div className="flex-1 min-w-0 space-y-6 w-full max-w-full lg:h-full lg:overflow-y-auto no-scrollbar pb-10">
             <Tabs value={activeMainTab} onValueChange={(v: any) => setActiveMainTab(v)} className="w-full max-w-full">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4 w-full">
                 <TabsList className="grid grid-cols-2 sm:flex sm:flex-wrap bg-slate-100 p-1 h-auto border border-slate-200 w-full sm:w-auto rounded-xl gap-1">
@@ -1419,7 +1545,17 @@ function CreateQuestionContent() {
                     <span className="text-xs sm:text-sm font-black text-slate-800 flex items-center gap-1.5">
                       📄 লাইভ প্রিন্ট-স্টাইল লেআউট
                     </span>
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-1.5">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => setClearConfirmOpen(true)}
+                        className="text-xs font-bold text-rose-600 border-rose-200 hover:bg-rose-50 h-7 px-2.5 gap-1 shrink-0"
+                        title="ক্যানভাসের লেখা ক্লিয়ার করুন"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" /> ক্লিয়ার
+                      </Button>
                       <Button
                         size="sm"
                         variant="ghost"
@@ -2538,6 +2674,32 @@ function CreateQuestionContent() {
           }
         }
       `}} />
+
+      {/* Canvas Clear Confirmation Dialog (asks whether to save before clearing) */}
+      <Dialog open={clearConfirmOpen} onOpenChange={setClearConfirmOpen}>
+        <DialogContent className="font-kalpurush max-w-md bg-white border-2 border-rose-200 z-[110]">
+          <DialogHeader>
+            <DialogTitle className="text-base font-black text-rose-900 flex items-center gap-2">
+              <Trash2 className="w-5 h-5 text-rose-600" /> ক্যানভাসের লেখা ক্লিয়ার করবেন?
+            </DialogTitle>
+          </DialogHeader>
+          <div className="py-2 text-xs font-bold text-slate-700 leading-relaxed">
+            ক্যানভাস পরিষ্কার করার আগে বর্তমান প্রশ্নগুলো প্রশ্ন ব্যাংকে সেভ করতে চান কি?
+          </div>
+          <DialogFooter className="gap-2 flex-wrap sm:justify-end">
+            <Button type="button" variant="outline" size="sm" onClick={() => setClearConfirmOpen(false)} disabled={isClearingWithSave}>
+              বাতিল
+            </Button>
+            <Button type="button" variant="destructive" size="sm" onClick={performClearCanvas} disabled={isClearingWithSave} className="font-black">
+              সেভ ছাড়াই ক্লিয়ার করুন
+            </Button>
+            <Button type="button" size="sm" onClick={handleSaveAndClearCanvas} disabled={isClearingWithSave} className="bg-indigo-600 hover:bg-indigo-700 text-white font-black">
+              {isClearingWithSave ? 'সেভ হচ্ছে...' : 'আগে সেভ করে ক্লিয়ার করুন'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
     </div>
   );
 }

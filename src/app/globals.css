@@ -66,6 +66,11 @@
   }
 }
 
+body[data-scroll-locked] {
+  overflow-y: clip !important;
+  overflow-x: clip !important;
+}
+
 @media print {
   .no-print {
     display: none !important;

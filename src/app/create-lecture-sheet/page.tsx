@@ -3603,7 +3603,7 @@ function CreateLectureSheetContent() {
         </header>
 
         <div className="flex flex-col lg:flex-row gap-8 items-start">
-          <aside className="w-full lg:w-80 shrink-0 space-y-6 lg:sticky lg:top-24 lg:max-h-[calc(100vh-140px)] lg:overflow-y-auto no-scrollbar">
+          <aside className="w-full lg:w-80 shrink-0 space-y-6 lg:h-full lg:overflow-y-auto no-scrollbar pb-4">
             <Card className="shadow-md border-primary/10">
               <CardHeader className="bg-primary/5 border-b py-3">
                 <CardTitle className="text-base flex items-center gap-2 font-bold text-primary"><FileText className="w-4 h-4" /> শিট সংক্রান্ত তথ্য</CardTitle>
@@ -4470,14 +4470,14 @@ function CreateLectureSheetContent() {
                   router.push(`${window.location.pathname}?${p.toString()}`);
                 }}
                 disabled={activeCreationMode === 'pdf'}
-                className="w-full gap-2 font-black h-11 bg-indigo-600 hover:bg-indigo-700 text-white shadow-md text-sm"
+                className="w-full gap-1.5 font-black min-h-[44px] h-auto py-2 px-3 bg-indigo-600 hover:bg-indigo-700 text-white shadow-md text-xs whitespace-normal text-center leading-tight"
               >
                 <Printer className="w-4 h-4 text-white" /> এডিটর ও প্রিন্ট প্রিভিউতে যান (সেভ ও PDF তৈরি) ↗
               </Button>
             </div>
           </aside>
 
-          <div className="flex-1 w-full min-w-0 space-y-6">
+          <div className="flex-1 w-full min-w-0 space-y-6 lg:h-full lg:overflow-y-auto no-scrollbar pb-10">
             <Tabs value={activeCreationMode} onValueChange={(v: any) => setActiveCreationMode(v)} className="w-full">
               <TabsList className="grid w-full grid-cols-2 mb-4 bg-secondary/50 p-1 h-auto min-h-[48px]">
                 <TabsTrigger value="text" className="gap-1.5 font-bold min-h-[40px] px-2 text-xs sm:text-sm whitespace-normal text-center leading-tight">

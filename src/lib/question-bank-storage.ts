@@ -719,17 +719,18 @@ export function addQuestionsToBank(
     marks?: number;
   }>,
   providedDb?: Firestore | null
-): { addedCount: number; savedItems: BankQuestion[]; syncPromise: Promise<{ synced: boolean; error?: string }> } {
+): { addedCount: number; skippedCount: number; savedItems: BankQuestion[]; syncPromise: Promise<{ synced: boolean; error?: string }> } {
   if (typeof window === 'undefined') {
-    return { addedCount: 0, savedItems: [], syncPromise: Promise.resolve({ synced: false }) };
+    return { addedCount: 0, skippedCount: 0, savedItems: [], syncPromise: Promise.resolve({ synced: false }) };
   }
 
   const { list: existing } = ensureSequentialSerials(getBankQuestions());
   const savedItems: BankQuestion[] = [];
+  let skippedCount = 0;
   const deletedIds = getLocalDeletedIds();
   const baseTimestamp = Date.now();
 
-  // Precompute O(1) lookup structures for 500,000+ scale
+  // Precompute O(1) exact-match lookup structures (content + options)
   const dedupSet = new Set<string>();
   const maxSerialByGroup = new Map<string, number>();
   for (const q of existing) {
@@ -737,7 +738,9 @@ export function addQuestionsToBank(
     const cSubj = normalizeText(q.subject);
     const cChap = normalizeText(q.chapter);
     const cType = q.type || 'creative';
-    dedupSet.add(`${cClass}::${cSubj}::${cChap}::${cType}::${normalizeText(q.content)}`);
+    const exactQ = String(q.content || '').trim().replace(/\s+/g, ' ');
+    const exactOpts = Array.isArray(q.options) ? q.options.map(o => String(o || '').trim().replace(/\s+/g, ' ')).join('||') : '';
+    dedupSet.add(`${cClass}::${cSubj}::${cChap}::${cType}::${exactQ}::${exactOpts}`);
     const gKey = `${cClass}::${cSubj}::${cType}`;
     const prevMax = maxSerialByGroup.get(gKey) || 0;
     const sNo = Number(q.serialNo) || 0;
@@ -754,12 +757,14 @@ export function addQuestionsToBank(
 
     if (!cleanContent) continue;
 
-    // O(1) Dedup check
+    // O(1) Exact-match dedup check
     const normSubj = normalizeText(cleanSubj);
     const normChap = normalizeText(cleanChap);
-    const contentKey = normalizeText(cleanContent);
-    const dedupKey = `${cleanClass}::${normSubj}::${normChap}::${cleanType}::${contentKey}`;
+    const exactContentKey = cleanContent.replace(/\s+/g, ' ');
+    const exactOptsKey = Array.isArray(item.options) ? item.options.map(o => String(o || '').trim().replace(/\s+/g, ' ')).join('||') : '';
+    const dedupKey = `${cleanClass}::${normSubj}::${normChap}::${cleanType}::${exactContentKey}::${exactOptsKey}`;
     if (dedupSet.has(dedupKey)) {
+      skippedCount++;
       continue;
     }
     dedupSet.add(dedupKey);
@@ -827,7 +832,7 @@ export function addQuestionsToBank(
     }
   })();
 
-  return { addedCount: savedItems.length, savedItems, syncPromise };
+  return { addedCount: savedItems.length, skippedCount, savedItems, syncPromise };
 }
 
 /**
@@ -836,11 +841,12 @@ export function addQuestionsToBank(
 export async function addQuestionsToBankAsync(
   newItems: Parameters<typeof addQuestionsToBank>[0],
   providedDb?: Firestore | null
-): Promise<{ addedCount: number; savedItems: BankQuestion[]; synced: boolean; error?: string }> {
+): Promise<{ addedCount: number; skippedCount: number; savedItems: BankQuestion[]; synced: boolean; error?: string }> {
   const res = addQuestionsToBank(newItems, providedDb);
   const syncResult = await res.syncPromise;
   return {
     addedCount: res.addedCount,
+    skippedCount: res.skippedCount,
     savedItems: res.savedItems,
     synced: syncResult.synced,
     error: syncResult.error,

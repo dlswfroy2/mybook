@@ -661,13 +661,20 @@ export function BoardPdfUploadDialog({
       const res = await addQuestionsToBankAsync(payload, db);
       const uniqueSources = Array.from(new Set(payload.map(p => `${p.board}${p.year ? ` - ${p.year}` : ''}`)));
       const sourceSummary = uniqueSources.slice(0, 2).join(', ') + (uniqueSources.length > 2 ? ` (+আরও ${toBengaliNumber(uniqueSources.length - 2)}টি)` : '');
+      const skipNote = res.skippedCount > 0
+        ? ` হুবহু মিল থাকায় ${toBengaliNumber(res.skippedCount)}টি প্রশ্ন সেভ হয়নি।`
+        : '';
       toast({
-        title: res.synced
-          ? `মূল সার্ভারে ${toBengaliNumber(res.addedCount)}টি বোর্ড/প্রতিষ্ঠানের প্রশ্ন সংরক্ষিত! ☁️`
-          : `লোকালে ${toBengaliNumber(res.addedCount)}টি প্রশ্ন সেভ হয়েছে`,
-        description: selectedChapter !== 'auto'
-          ? `${sourceSummary} (${subject}) → "${selectedChapter}" অধ্যায়ে যুক্ত হয়েছে।`
-          : `${sourceSummary} (${subject}) স্বয়ংক্রিয়ভাবে নিজ নিজ অধ্যায়ে ও সালে যুক্ত হয়েছে।`,
+        title: res.addedCount === 0 && res.skippedCount > 0
+          ? 'হুবহু মিল থাকায় কোনো নতুন প্রশ্ন সেভ হয়নি'
+          : res.synced
+            ? `মূল সার্ভারে ${toBengaliNumber(res.addedCount)}টি বোর্ড/প্রতিষ্ঠানের প্রশ্ন সংরক্ষিত! ☁️`
+            : `লোকালে ${toBengaliNumber(res.addedCount)}টি প্রশ্ন সেভ হয়েছে`,
+        description: res.addedCount === 0 && res.skippedCount > 0
+          ? `হুবহু একই থাকার কারণে ${toBengaliNumber(res.skippedCount)}টি প্রশ্ন সেভ হয়নি (আগে থেকেই প্রশ্ন ব্যাংকে রয়েছে)।`
+          : (selectedChapter !== 'auto'
+              ? `${sourceSummary} (${subject}) → "${selectedChapter}" অধ্যায়ে যুক্ত হয়েছে।`
+              : `${sourceSummary} (${subject}) স্বয়ংক্রিয়ভাবে নিজ নিজ অধ্যায়ে ও সালে যুক্ত হয়েছে।`) + skipNote,
       });
       onSaved({ classId, subject, addedCount: res.addedCount });
       resetDialog();
