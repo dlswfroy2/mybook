@@ -249,6 +249,7 @@ function CreateQuestionContent() {
   const [aiAssistantSubject, setAiAssistantSubject] = useState<string>('পদার্থবিজ্ঞান');
   const [aiAssistantChapter, setAiAssistantChapter] = useState<string>('');
   const [aiAssistantDifficulty, setAiAssistantDifficulty] = useState<'easy' | 'medium' | 'hard' | 'mixed'>('mixed');
+  const [aiAssistantShortStyle, setAiAssistantShortStyle] = useState<'both' | 'definition' | 'explanatory'>('both');
   const [aiAssistantIncludeDiagrams, setAiAssistantIncludeDiagrams] = useState<boolean>(false);
   const [aiAssistantDiagramTypes, setAiAssistantDiagramTypes] = useState<Array<'creative' | 'short' | 'mcq'>>(['creative', 'mcq', 'short']);
   const [aiAssistantBoardSelection, setAiAssistantBoardSelection] = useState<Record<string, number>>({});
@@ -321,7 +322,16 @@ function CreateQuestionContent() {
         : undefined;
 
       const result = await generateAssistantQuestionsStructured({
-        topicPrompt: aiAssistantPrompt.trim(),
+        topicPrompt: [
+          aiAssistantPrompt.trim(),
+          aiQuestionTypes.short
+            ? aiAssistantShortStyle === 'definition'
+              ? 'সংক্ষিপ্ত প্রশ্নগুলো অবশ্যই শুধুমাত্র সংজ্ঞামূলক (কাকে বলে / কী) হতে হবে; কোনো ব্যাখ্যামূলক প্রশ্ন দেবে না।'
+              : aiAssistantShortStyle === 'explanatory'
+                ? 'সংক্ষিপ্ত প্রশ্নগুলো অবশ্যই শুধুমাত্র ব্যাখ্যামূলক ও অনুধাবনমূলক (কেন / কীভাবে / ব্যাখ্যা কর) হতে হবে; শুধু সংজ্ঞা দেবে না।'
+                : 'সংক্ষিপ্ত প্রশ্নগুলোতে সংজ্ঞামূলক এবং ব্যাখ্যামূলক উভয় ধরনের প্রশ্ন মিশ্রভাবে রাখবে।'
+            : '',
+        ].filter(Boolean).join(' '),
         className: aiAssistantClassId,
         subject: aiAssistantSubject,
         chapter: aiAssistantChapter,
@@ -1983,6 +1993,22 @@ function CreateQuestionContent() {
                       <SelectItem value="mixed" className="font-bold text-xs">🟣 বোর্ড স্ট্যান্ডার্ড মিশ্র (সহজ ২০%, মধ্যম ৩০%, কঠিন ৫০% + ৪০% চিত্রভিত্তিক)</SelectItem>
                     </SelectContent>
                   </Select>
+                  {aiQuestionTypes.short && (
+                    <div className="pt-1.5 space-y-1">
+                      <label className="text-[11px] font-black text-purple-800">✍️ সংক্ষিপ্ত প্রশ্নের ধরণ</label>
+                      <Select
+                        value={aiAssistantShortStyle}
+                        onValueChange={(val: any) => setAiAssistantShortStyle(val)}
+                      >
+                        <SelectTrigger className="h-8 font-bold text-xs bg-purple-50 border-purple-300"><SelectValue /></SelectTrigger>
+                        <SelectContent className="z-[120]">
+                          <SelectItem value="definition" className="font-bold text-xs">📘 শুধু সংজ্ঞামূলক (সংজ্ঞা / কী / কাকে বলে)</SelectItem>
+                          <SelectItem value="explanatory" className="font-bold text-xs">📙 শুধু ব্যাখ্যামূলক (কেন / কীভাবে / ব্যাখ্যা কর)</SelectItem>
+                          <SelectItem value="both" className="font-bold text-xs">📗 উভয় (সংজ্ঞামূলক ও ব্যাখ্যামূলক মিশ্র)</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  )}
                 </div>
               </div>
 

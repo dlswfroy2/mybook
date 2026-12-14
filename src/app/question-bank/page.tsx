@@ -2581,19 +2581,19 @@ export default function QuestionBankPage() {
             </div>
           </div>
 
-          <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 w-full sm:w-auto">
+          <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-1.5 sm:gap-2 w-full sm:w-auto">
             <Button
               variant="outline"
               size="sm"
               onClick={() => reloadQuestions(true)}
               disabled={isSyncingCloud}
-              className="font-bold text-xs text-emerald-800 bg-emerald-50 border-emerald-300 hover:bg-emerald-100 h-8 gap-1.5 shadow-2xs"
+              className="font-bold text-[10.5px] sm:text-xs text-emerald-800 bg-emerald-50 border-emerald-300 hover:bg-emerald-100 h-8 px-2 sm:px-3 gap-1 sm:gap-1.5 shadow-2xs w-full sm:w-auto justify-center overflow-hidden"
               title="কেন্দ্রীয় ক্লাউড সার্ভারের সাথে রিয়েলটাইম সিঙ্ক করুন"
             >
-              <Cloud className={cn("w-3.5 h-3.5 text-emerald-600", isSyncingCloud && "animate-spin")} />
-              <span>
+              <Cloud className={cn("w-3.5 h-3.5 text-emerald-600 shrink-0", isSyncingCloud && "animate-spin")} />
+              <span className="truncate">
                 {isSyncingCloud
-                  ? (syncProgressText ? `আপলোড হচ্ছে (${syncProgressText})...` : 'সার্ভার সিঙ্ক হচ্ছে...')
+                  ? (syncProgressText ? `আপলোড (${syncProgressText})...` : 'সিঙ্ক হচ্ছে...')
                   : 'সার্ভার সিঙ্ক'}
               </span>
             </Button>
@@ -2602,9 +2602,12 @@ export default function QuestionBankPage() {
               variant="outline"
               size="sm"
               onClick={() => setBoardPdfModalOpen(true)}
-              className="font-black text-xs text-purple-800 bg-purple-50 border-purple-300 hover:bg-purple-100 h-8 gap-1.5 shadow-2xs"
+              className="font-black text-[10.5px] sm:text-xs text-purple-800 bg-purple-50 border-purple-300 hover:bg-purple-100 h-8 px-2 sm:px-3 gap-1 sm:gap-1.5 shadow-2xs w-full sm:w-auto justify-center overflow-hidden"
+              title="বোর্ড প্রশ্ন PDF / ছবি আপলোড"
             >
-              <FileUp className="w-3.5 h-3.5 text-purple-600" /> বোর্ড প্রশ্ন PDF / ছবি আপলোড
+              <FileUp className="w-3.5 h-3.5 text-purple-600 shrink-0" />
+              <span className="truncate sm:hidden">বোর্ড PDF / ছবি</span>
+              <span className="hidden sm:inline">বোর্ড প্রশ্ন PDF / ছবি আপলোড</span>
             </Button>
             )}
             {canAddQuestionBank && (
@@ -2612,35 +2615,41 @@ export default function QuestionBankPage() {
               variant="outline"
               size="sm"
               onClick={() => setAddModalOpen(true)}
-              className="font-black text-xs bg-white text-indigo-700 border-indigo-300 hover:bg-indigo-50 h-8 gap-1.5"
+              className="font-black text-[10.5px] sm:text-xs bg-white text-indigo-700 border-indigo-300 hover:bg-indigo-50 h-8 px-2 sm:px-3 gap-1 sm:gap-1.5 w-full sm:w-auto justify-center overflow-hidden"
             >
-              <Plus className="w-3.5 h-3.5" /> নতুন প্রশ্ন যুক্ত করুন
+              <Plus className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">নতুন প্রশ্ন যুক্ত করুন</span>
             </Button>
             )}
             {canCreateLectureSheet && (
             <Button
               onClick={handleOpenLectureSheetDialog}
               disabled={selectedIds.size === 0 && selectedChapter === 'all'}
-              className="bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs h-8 px-3 gap-1.5 shadow-sm"
+              className="bg-emerald-600 hover:bg-emerald-700 text-white font-black text-[10.5px] sm:text-xs h-8 px-2 sm:px-3 gap-1 sm:gap-1.5 shadow-sm w-full sm:w-auto justify-center overflow-hidden"
             >
-              <BookOpen className="w-3.5 h-3.5" /> লেকচার শিট তৈরি করুন {selectedIds.size > 0 ? `(${toBengaliNumber(selectedIds.size)})` : ''}
+              <BookOpen className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">লেকচার শিট তৈরি {selectedIds.size > 0 ? `(${toBengaliNumber(selectedIds.size)})` : ''}</span>
             </Button>
             )}
             {canUseAnswerSheetAi && (
             <Button
               onClick={() => setAnswerSheetModalOpen(true)}
-              className="bg-amber-600 hover:bg-amber-700 text-white font-black text-xs h-8 px-3 gap-1.5 shadow-sm"
+              className="bg-amber-600 hover:bg-amber-700 text-white font-black text-[10.5px] sm:text-xs h-8 px-2 sm:px-3 gap-1 sm:gap-1.5 shadow-sm w-full sm:w-auto justify-center overflow-hidden"
               title="সিলেক্ট করা প্রশ্ন, অধ্যায়, প্রজেক্টের ফাইল বা স্ক্যান করা PDF/ছবির উত্তরপত্র তৈরি করুন"
             >
-              <Sparkles className="w-3.5 h-3.5" /> উত্তরপত্র AI {selectedIds.size > 0 ? `(${toBengaliNumber(selectedIds.size)})` : ''}
+              <Sparkles className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">উত্তরপত্র AI {selectedIds.size > 0 ? `(${toBengaliNumber(selectedIds.size)})` : ''}</span>
             </Button>
             )}
             <Button
               onClick={handleOpenSetupModal}
               disabled={selectedIds.size === 0}
-              className="col-span-2 sm:col-span-1 w-full sm:w-auto justify-center bg-indigo-600 hover:bg-indigo-700 text-white font-black text-xs h-8 px-4 gap-1.5 shadow-sm"
+              className="w-full sm:w-auto justify-center bg-indigo-600 hover:bg-indigo-700 text-white font-black text-[10.5px] sm:text-xs h-8 px-2 sm:px-4 gap-1 sm:gap-1.5 shadow-sm overflow-hidden"
+              title="প্রশ্নপত্র তৈরি ও সরাসরি প্রিন্ট করুন"
             >
-              <Printer className="w-3.5 h-3.5" /> প্রশ্নপত্র তৈরি ও সরাসরি প্রিন্ট করুন ({toBengaliNumber(selectedIds.size)})
+              <Printer className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate sm:hidden">প্রশ্নপত্র ও প্রিন্ট ({toBengaliNumber(selectedIds.size)})</span>
+              <span className="hidden sm:inline">প্রশ্নপত্র তৈরি ও সরাসরি প্রিন্ট করুন ({toBengaliNumber(selectedIds.size)})</span>
             </Button>
           </div>
         </div>
