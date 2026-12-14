@@ -505,6 +505,19 @@ function formatMath(text: string): string {
   // Strip any remaining unwanted stray * and # characters (ensuring no * or # remains in text)
   text = text.replace(/[*#]/g, '');
 
+  // Clean stray LaTeX backslashes/spacing outside HTML tags (e.g. \, \; \: \! \\ \ )
+  text = text
+    .split(/(<[^>]+>)/g)
+    .map((part) => {
+      if (part.startsWith('<')) return part;
+      return part
+        .replace(/\\text\{([^}]*)\}/g, '$1')
+        .replace(/\\(?:,|;|:|!|\s)/g, ' ')
+        .replace(/\\\\+/g, ', ')
+        .replace(/(^|\s)\\(?=\s|$)/g, '$1 ');
+    })
+    .join('');
+
   return text;
 }
 
@@ -1227,27 +1240,56 @@ function EditableContentArea({
       else if (allowUnderflow) {
         const nextEl = document.querySelector(`.paper-idx-${pageIndex + 1} .content-area`) as HTMLDivElement | null;
         if (nextEl && nextEl.childNodes.length > 0) {
-          // If nextEl content is wrapped in a single container element, unwrap it first
-          if (nextEl.childNodes.length === 1 && nextEl.firstChild && nextEl.firstChild.nodeType === Node.ELEMENT_NODE) {
+          const canUnwrapContainer = (node: Node | null): node is HTMLElement => {
+            if (!node || node.nodeType !== Node.ELEMENT_NODE) return false;
+            const elem = node as HTMLElement;
+            if (!/^(DIV|SECTION|ARTICLE)$/.test(elem.tagName)) return false;
+            if (elem.classList.contains('lecture-diagram-card') || elem.classList.contains('lecture-example-box') || elem.classList.contains('custom-table-container')) return false;
+            if (elem.querySelectorAll('table, svg, img').length > 0 && elem.childElementCount <= 2 && !elem.classList.contains('lecture-topic-section') && !elem.classList.contains('lecture-summary-section')) return false;
+            return elem.childNodes.length > 1;
+          };
+
+          if (canUnwrapContainer(nextEl.firstChild)) {
             const wrapper = nextEl.firstChild as HTMLElement;
-            if (wrapper.tagName === 'DIV' || wrapper.tagName === 'SECTION' || wrapper.tagName === 'ARTICLE') {
-              if (wrapper.childNodes.length > 1) {
-                while (wrapper.firstChild) {
-                  nextEl.insertBefore(wrapper.firstChild, wrapper);
-                }
-                nextEl.removeChild(wrapper);
-              }
+            while (wrapper.firstChild) {
+              nextEl.insertBefore(wrapper.firstChild, wrapper);
             }
+            nextEl.removeChild(wrapper);
           }
 
           let movedCount = 0;
           let underflowGuard = 0;
-          while (nextEl.childNodes.length > 0 && underflowGuard++ < 150) {
+          while (nextEl.childNodes.length > 0 && underflowGuard++ < 200) {
             const firstNode = nextEl.firstChild!;
+            if (canUnwrapContainer(firstNode)) {
+              while (firstNode.firstChild) {
+                nextEl.insertBefore(firstNode.firstChild, firstNode);
+              }
+              nextEl.removeChild(firstNode);
+              continue;
+            }
             el.appendChild(firstNode);
             if (isElOverflowing()) {
               // Exceeded page capacity, put back to nextEl
               nextEl.insertBefore(firstNode, nextEl.firstChild);
+              // If firstNode is a <p> with <br/> (e.g. question + solution), split into lines so upper part can fill the page
+              if (firstNode.nodeType === Node.ELEMENT_NODE) {
+                const fEl = firstNode as HTMLElement;
+                if (fEl.tagName === 'P' && fEl.querySelector('br') && !fEl.querySelector('table, svg, img')) {
+                  const parts = fEl.innerHTML.split(/<br\s*\/?>/i).map(x => x.trim()).filter(Boolean);
+                  if (parts.length > 1) {
+                    const frag = document.createDocumentFragment();
+                    parts.forEach(pt => {
+                      const pLine = document.createElement('p');
+                      pLine.style.margin = '0 0 4px 0';
+                      pLine.innerHTML = pt;
+                      frag.appendChild(pLine);
+                    });
+                    nextEl.replaceChild(frag, fEl);
+                    continue;
+                  }
+                }
+              }
               break;
             }
             movedCount++;
@@ -2048,25 +2090,25 @@ function CreateLectureSheetContent() {
     };
     let generatedDoc = `<h3 style="text-align: center; margin-bottom: 10px; border-bottom: 2px solid #1e293b; padding-bottom: 6px;"><strong>${result.title || fallbackTitle}</strong></h3>\n\n`;
     if (result.summary) {
-      generatedDoc += `<div style="margin-bottom: 14px; padding: 10px 12px; background-color: #f8fafc; border-left: 4px solid #4f46e5; border-radius: 4px;">`;
+      generatedDoc += `<div class="lecture-summary-section" style="margin-bottom: 12px; padding: 8px 12px; background-color: #f8fafc; border-left: 4px solid #4f46e5; border-radius: 4px;">`;
       generatedDoc += `<p style="margin: 0 0 4px 0;"><strong>পাঠের মূল প্রতিপাদ্য ও সারসংক্ষেপ:</strong></p>`;
       generatedDoc += toParagraphsHtml(result.summary, 'margin: 0 0 6px 0; line-height: 1.75; text-align: justify;');
       generatedDoc += `</div>\n\n`;
     }
     if (result.topics && result.topics.length > 0) {
-      generatedDoc += `<h4 style="margin: 12px 0 10px 0; color: #1e3a8a;"><strong>পাঠ্যবইয়ের অধ্যায়ভিত্তিক পূর্ণাঙ্গ আলোচনা, চিত্র ও বাস্তব উদাহরণ:</strong></h4>\n`;
+      generatedDoc += `<h4 style="margin: 10px 0 8px 0; color: #1e3a8a;"><strong>পাঠ্যবইয়ের অধ্যায়ভিত্তিক পূর্ণাঙ্গ আলোচনা, চিত্র ও বাস্তব উদাহরণ:</strong></h4>\n`;
       result.topics.forEach((t) => {
-        generatedDoc += `<div style="margin-bottom: 18px; padding-bottom: 12px; border-bottom: 1px dashed #cbd5e1;">\n`;
-        generatedDoc += `<p style="margin: 0 0 6px 0; font-size: 1.05em; color: #0f172a;"><strong>${t.topicNumber ? `${t.topicNumber} ` : ''}${t.topicTitle}</strong></p>\n`;
+        generatedDoc += `<div class="lecture-topic-section" style="margin-bottom: 14px;">\n`;
+        generatedDoc += `<p style="margin: 6px 0 4px 0; font-size: 1.05em; color: #0f172a;"><strong>${t.topicNumber ? `${t.topicNumber} ` : ''}${t.topicTitle}</strong></p>\n`;
         generatedDoc += toParagraphsHtml(t.detailedExplanation || '');
         if ((t as any).imageUrl) {
-          generatedDoc += `<div style="margin: 10px auto; text-align: center;">
-            <img src="${(t as any).imageUrl}" alt="${t.topicTitle || 'পাঠ্যবইয়ের চিত্র'}" style="max-width: 320px; width: 100%; height: auto; display: inline-block; border: 1px solid #cbd5e1; border-radius: 6px; padding: 4px; background: #ffffff;" />
+          generatedDoc += `<div class="lecture-diagram-card" style="margin: 8px auto; text-align: center;">
+            <img src="${(t as any).imageUrl}" alt="${t.topicTitle || 'পাঠ্যবইয়ের চিত্র'}" style="max-width: 300px; width: 100%; height: auto; display: inline-block; border: 1px solid #cbd5e1; border-radius: 6px; padding: 4px; background: #ffffff;" />
             <div style="font-size: 11px; color: #475569; margin-top: 3px;"><strong>চিত্র:</strong> ${t.topicTitle}</div>
           </div>\n`;
         }
         if ((t as any).realLifeExample) {
-          generatedDoc += `<div style="padding: 8px 10px; margin: 6px 0; border-left: 3px solid #059669; background-color: #ecfdf5; border-radius: 4px;">
+          generatedDoc += `<div class="lecture-example-box" style="padding: 6px 10px; margin: 6px 0; border-left: 3px solid #059669; background-color: #ecfdf5; border-radius: 4px;">
             <p style="margin: 0;"><strong>বাস্তব ও বিজ্ঞানসম্মত উদাহরণ:</strong> ${(t as any).realLifeExample}</p>
           </div>\n`;
         }
@@ -2896,7 +2938,9 @@ function CreateLectureSheetContent() {
         if (node.nodeType === Node.ELEMENT_NODE) {
           const el = node as HTMLElement;
           const tag = el.tagName.toUpperCase();
-          if (el.classList.contains('ai-generated-block') || el.classList.contains('template-section') || el.classList.contains('answer-qa-card') || el.classList.contains('answer-sheet-header')) {
+          const isAtomicCard = el.classList.contains('lecture-diagram-card') || el.classList.contains('lecture-example-box') || el.classList.contains('custom-table-container') || el.tagName.toUpperCase() === 'TABLE';
+          const isSplittableSection = el.classList.contains('ai-generated-block') || el.classList.contains('template-section') || el.classList.contains('answer-qa-card') || el.classList.contains('answer-sheet-header') || el.classList.contains('lecture-topic-section') || el.classList.contains('lecture-summary-section');
+          if (isSplittableSection || (tag === 'DIV' && !isAtomicCard && el.childElementCount > 1 && el.querySelectorAll('table, svg, img').length === 0)) {
             extractBlocks(el);
           } else if (/^(P|H[1-6]|TABLE|BLOCKQUOTE|UL|OL|LI|DIV|HR|SECTION|ARTICLE)$/.test(tag)) {
             if (el.querySelector('br') && !el.closest('table') && !el.classList.contains('custom-table-container') && el.querySelectorAll('table, svg, img').length === 0) {
@@ -2924,13 +2968,22 @@ function CreateLectureSheetContent() {
     // Measure each block's height at the current column width and font size
     container.innerHTML = finalBlocks.map((b, i) => `<div class="measure-block" data-idx="${i}" style="margin: 0 0 4px 0;">${b}</div>`).join('');
 
-    const headerSpacePx = 155;
-    const footerSpacePx = 75;
-    const topicSpacePx = 65;
+    const headerSpacePx = 105;
+    const footerSpacePx = 38;
+    const topicSpacePx = 30;
     const totalPageHeightPx = baseHeight * 96;
     const colHeightPx = Math.max(200, totalPageHeightPx - (marginT * 96) - (marginB * 96) - headerSpacePx - footerSpacePx);
 
+    const liveCa0 = typeof document !== 'undefined' ? (document.querySelector('.paper-idx-0 .content-area') as HTMLElement | null) : null;
+    const liveCaN = typeof document !== 'undefined' ? (document.querySelector('.paper-idx-1 .content-area') as HTMLElement | null) : null;
+
     const getPageCapacity = (pageIdx: number) => {
+      if (pageIdx === 0 && liveCa0 && liveCa0.clientHeight > 200) {
+        return Math.max(150, (liveCa0.clientHeight - 4) * currentCols);
+      }
+      if (pageIdx > 0 && liveCaN && liveCaN.clientHeight > 200) {
+        return Math.max(150, (liveCaN.clientHeight - 4) * currentCols);
+      }
       const baseColH = (pageIdx === 0) ? (colHeightPx - topicSpacePx) : colHeightPx;
       return Math.max(150, baseColH * currentCols);
     };
@@ -2984,6 +3037,9 @@ function CreateLectureSheetContent() {
     setPageStyles(initialStyles);
     setManualPages(initialManual);
     setRepaginateVersion(v => v + 1);
+    setTimeout(() => {
+      window.dispatchEvent(new CustomEvent('reflow-page', { detail: { pageIndex: 0, allowUnderflow: true } }));
+    }, 90);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [globalFontSize, globalFontFamily, globalLineHeight, pageStyles, activeEditIdx, mT, mB, mL, mR, manualPages]);
 
@@ -5186,6 +5242,7 @@ function CreateLectureSheetContent() {
                           }
                         });
                       }
+                      repaginateDocument({ newFontFamily: fontFamily });
                     }}
                     onIndentChange={(_dir, delta) => handleLineIndentChange(Math.max(0, activeLineIndent + delta))}
                   />
