@@ -1023,6 +1023,9 @@ export default function QuestionBankPage() {
 
   // Board Setup Config values
   const [institutionName, setInstitutionName] = useState('টপ গ্রেড টিউটোরিয়ালস');
+  const [printClassId, setPrintClassId] = useState('10');
+  const [printSubject, setPrintSubject] = useState('');
+  const [printChapter, setPrintChapter] = useState('none');
   const [examName, setExamName] = useState('মূল্যায়ন পরীক্ষা');
   const [examTime, setExamTime] = useState('২ ঘণ্টা ৩০ মিনিট');
   const [examTotalMarks, setExamTotalMarks] = useState('১০০');
@@ -1561,6 +1564,9 @@ export default function QuestionBankPage() {
     const shortCount = selectedShorts.length || 10;
     setShortInstruction(`সকল প্রশ্নের উত্তর দাও: ${toBengaliNumber(shortCount)} × ২ = ${toBengaliNumber(shortCount * 2)}`);
 
+    setPrintClassId(selectedClass || '10');
+    setPrintSubject(selectedSubject || '');
+    setPrintChapter(selectedChapter && selectedChapter !== 'all' ? selectedChapter : 'none');
     // Auto-configure Subject Code & Set option
     setSubjectCode(getAutoSubjectCode(selectedClass, selectedSubject));
     setActiveSetPreview('ক');
@@ -1678,8 +1684,8 @@ export default function QuestionBankPage() {
 
   const handleOpenSavePdfModal = () => {
     setSavePdfTitle(`${examName || 'প্রশ্নপত্র'}`);
-    setSavePdfSubject(selectedSubject || '');
-    setSavePdfClassId(selectedClass || '10');
+    setSavePdfSubject(printSubject || selectedSubject || '');
+    setSavePdfClassId(printClassId || selectedClass || '10');
     setSavePdfModalOpen(true);
   };
 
@@ -2167,10 +2173,10 @@ export default function QuestionBankPage() {
               {examName}
             </h2>
             <div className="flex justify-center items-center gap-4 sm:gap-8 text-xs font-bold mt-1 px-2 flex-wrap text-black">
-              <span>শ্রেণি: {CLASSES.find(c => c.id === selectedClass)?.label || selectedClass} শ্রেণি</span>
-              <span>বিষয়: {selectedSubject}</span>
+              <span>শ্রেণি: {CLASSES.find(c => c.id === printClassId)?.label || printClassId} শ্রেণি</span>
+              <span>বিষয়: {printSubject || selectedSubject}</span>
               {subjectCode.trim() && <span>বিষয় কোড: {toBengaliNumber(subjectCode.trim())}</span>}
-              {selectedChapter !== 'all' && <span>অধ্যায়: {selectedChapter}</span>}
+              {printChapter && printChapter !== 'none' && <span>অধ্যায়: {printChapter}</span>}
             </div>
             <div className="flex justify-between items-center text-xs font-bold mt-1 px-2 italic text-black">
               <span>সময়: {examTime}</span>
@@ -3064,7 +3070,7 @@ export default function QuestionBankPage() {
             {/* Top Exam Header Settings */}
             <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 space-y-2.5">
               <span className="font-black text-slate-800 text-xs">১. পরীক্ষার মূল তথ্য (স্বয়ংক্রিয় প্রস্তুত)</span>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <div className="space-y-1">
                   <label className="font-bold text-slate-700">প্রতিষ্ঠানের নাম</label>
                   <Input value={institutionName} onChange={e => setInstitutionName(e.target.value)} className="h-8 font-bold" />
@@ -3072,6 +3078,56 @@ export default function QuestionBankPage() {
                 <div className="space-y-1">
                   <label className="font-bold text-slate-700">পরীক্ষার নাম</label>
                   <Input value={examName} onChange={e => setExamName(e.target.value)} className="h-8 font-bold" />
+                </div>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <div className="space-y-1">
+                  <label className="font-bold text-slate-700">শ্রেণি</label>
+                  <Select value={printClassId} onValueChange={setPrintClassId}>
+                    <SelectTrigger className="h-8 font-bold text-xs bg-white"><SelectValue /></SelectTrigger>
+                    <SelectContent className="font-kalpurush z-[120]">
+                      {CLASSES.map(c => (
+                        <SelectItem key={c.id} value={c.id} className="text-xs font-bold">
+                          {c.label} শ্রেণি
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-1">
+                  <label className="font-bold text-slate-700">বিষয়</label>
+                  <Select
+                    value={printSubject || selectedSubject}
+                    onValueChange={(val) => {
+                      setPrintSubject(val);
+                      setSubjectCode(getAutoSubjectCode(printClassId, val));
+                    }}
+                  >
+                    <SelectTrigger className="h-8 font-bold text-xs bg-white"><SelectValue /></SelectTrigger>
+                    <SelectContent className="font-kalpurush z-[120]">
+                      {Array.from(new Set([...availableSubjects, selectedSubject, printSubject].filter(Boolean))).map(sub => (
+                        <SelectItem key={sub} value={sub} className="text-xs font-bold">
+                          {sub}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-1">
+                  <label className="font-bold text-slate-700">অধ্যায় (ঐচ্ছিক)</label>
+                  <Select value={printChapter} onValueChange={setPrintChapter}>
+                    <SelectTrigger className="h-8 font-bold text-xs bg-white"><SelectValue /></SelectTrigger>
+                    <SelectContent className="font-kalpurush z-[120]">
+                      <SelectItem value="none" className="text-xs font-bold text-slate-500">
+                        প্রিন্টে দেখাবে না (সেট নেই)
+                      </SelectItem>
+                      {availableChapters.map(ch => (
+                        <SelectItem key={ch} value={ch} className="text-xs font-bold">
+                          {ch}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
                 </div>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
@@ -3513,7 +3569,7 @@ export default function QuestionBankPage() {
                   <Eye className="w-5 h-5 text-emerald-600" /> প্রস্তুতকৃত প্রশ্নপত্র প্রিভিউ ও সম্পাদনা
                 </DialogTitle>
                 <p className="text-[11px] font-bold text-slate-600 mt-0.5">
-                  {examName} • {selectedSubject} (শ্রেণি: {toBengaliNumber(selectedClass)}) • মোট নির্বাচিত: {toBengaliNumber(selectedQuestions.length)}টি
+                  {examName} • {selectedSubject} (শ্রেণি: {CLASSES.find(c => c.id === printClassId)?.label || toBengaliNumber(printClassId)}) • মোট নির্বাচিত: {toBengaliNumber(selectedQuestions.length)}টি
                 </p>
               </div>
               {canAddQuestionBank && (
