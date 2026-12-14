@@ -1780,9 +1780,9 @@ function CreateQuestionContent() {
             </Tabs>
 
             {/* Bottom Actions */}
-            <div className="flex items-center gap-4 pt-4 border-t">
-              <Button onClick={handleGoToPrint} className="gap-2 px-8 font-black bg-indigo-600 hover:bg-indigo-700 text-white shadow-md text-sm">
-                <Printer className="w-4 h-4 text-white" /> এডিটর ও প্রিন্ট প্রিভিউতে যান (সেভ ও PDF তৈরি) ↗
+            <div className="flex flex-wrap items-center gap-4 pt-4 border-t">
+              <Button onClick={handleGoToPrint} className="w-full sm:w-auto max-w-full gap-2 px-4 sm:px-8 py-2.5 h-auto min-h-[42px] font-black bg-indigo-600 hover:bg-indigo-700 text-white shadow-md text-xs sm:text-sm whitespace-normal text-center leading-tight">
+                <Printer className="w-4 h-4 text-white shrink-0" /> <span>এডিটর ও প্রিন্ট প্রিভিউতে যান (সেভ ও PDF তৈরি) ↗</span>
               </Button>
             </div>
           </div>

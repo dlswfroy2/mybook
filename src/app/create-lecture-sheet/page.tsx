@@ -2042,29 +2042,48 @@ function CreateLectureSheetContent() {
 
   const formatGeneratedSheetHtml = useCallback((result: Awaited<ReturnType<typeof generateLectureSheet>>, fallbackTitle: string) => {
     const stripDupExPrefix = (s: string) => s.replace(/^\s*(?:উদাহরণ|Example)\s*[০-৯0-9]*\s*[:।-]\s*/i, '').trim();
-    let generatedDoc = `<h3><strong>${result.title || fallbackTitle}</strong></h3>\n\n`;
+    const toParagraphsHtml = (txt: string, style = 'margin: 0 0 8px 0; line-height: 1.75; text-align: justify;') => {
+      const paras = String(txt || '').split(/\n\s*\n|\n/).map(p => p.trim()).filter(Boolean);
+      return paras.map(p => `<p style="${style}">${p}</p>`).join('\n');
+    };
+    let generatedDoc = `<h3 style="text-align: center; margin-bottom: 10px; border-bottom: 2px solid #1e293b; padding-bottom: 6px;"><strong>${result.title || fallbackTitle}</strong></h3>\n\n`;
     if (result.summary) {
-      generatedDoc += `<p><strong>পাঠের মূল প্রতিপাদ্য ও সারসংক্ষেপ:</strong> ${result.summary}</p>\n\n`;
+      generatedDoc += `<div style="margin-bottom: 14px; padding: 10px 12px; background-color: #f8fafc; border-left: 4px solid #4f46e5; border-radius: 4px;">`;
+      generatedDoc += `<p style="margin: 0 0 4px 0;"><strong>পাঠের মূল প্রতিপাদ্য ও সারসংক্ষেপ:</strong></p>`;
+      generatedDoc += toParagraphsHtml(result.summary, 'margin: 0 0 6px 0; line-height: 1.75; text-align: justify;');
+      generatedDoc += `</div>\n\n`;
     }
     if (result.topics && result.topics.length > 0) {
-      generatedDoc += `<h4><strong>পাঠ্যবইয়ের অধ্যায়ভিত্তিক পূর্ণাঙ্গ আলোচনা ও উদাহরণ:</strong></h4>\n`;
+      generatedDoc += `<h4 style="margin: 12px 0 10px 0; color: #1e3a8a;"><strong>পাঠ্যবইয়ের অধ্যায়ভিত্তিক পূর্ণাঙ্গ আলোচনা, চিত্র ও বাস্তব উদাহরণ:</strong></h4>\n`;
       result.topics.forEach((t) => {
-        generatedDoc += `<div style="margin-bottom: 14px;">\n`;
-        generatedDoc += `<p><strong>${t.topicNumber ? `${t.topicNumber} ` : ''}${t.topicTitle}:</strong> ${t.detailedExplanation}</p>\n`;
+        generatedDoc += `<div style="margin-bottom: 18px; padding-bottom: 12px; border-bottom: 1px dashed #cbd5e1;">\n`;
+        generatedDoc += `<p style="margin: 0 0 6px 0; font-size: 1.05em; color: #0f172a;"><strong>${t.topicNumber ? `${t.topicNumber} ` : ''}${t.topicTitle}</strong></p>\n`;
+        generatedDoc += toParagraphsHtml(t.detailedExplanation || '');
+        if ((t as any).imageUrl) {
+          generatedDoc += `<div style="margin: 10px auto; text-align: center;">
+            <img src="${(t as any).imageUrl}" alt="${t.topicTitle || 'পাঠ্যবইয়ের চিত্র'}" style="max-width: 320px; width: 100%; height: auto; display: inline-block; border: 1px solid #cbd5e1; border-radius: 6px; padding: 4px; background: #ffffff;" />
+            <div style="font-size: 11px; color: #475569; margin-top: 3px;"><strong>চিত্র:</strong> ${t.topicTitle}</div>
+          </div>\n`;
+        }
+        if ((t as any).realLifeExample) {
+          generatedDoc += `<div style="padding: 8px 10px; margin: 6px 0; border-left: 3px solid #059669; background-color: #ecfdf5; border-radius: 4px;">
+            <p style="margin: 0;"><strong>বাস্তব ও বিজ্ঞানসম্মত উদাহরণ:</strong> ${(t as any).realLifeExample}</p>
+          </div>\n`;
+        }
         if (t.keyFormulaOrStructure) {
-          generatedDoc += `<p style="padding-left: 10px; margin: 4px 0; border-left: 3px solid #2563eb; background-color: #f8fafc;"><strong>মূল সূত্র / কাঠামো ও চেনার উপায়:</strong> ${t.keyFormulaOrStructure}</p>\n`;
+          generatedDoc += `<p style="padding: 6px 10px; margin: 6px 0; border-left: 3px solid #2563eb; background-color: #eff6ff;"><strong>মূল সূত্র / কাঠামো ও চেনার উপায়:</strong> ${t.keyFormulaOrStructure}</p>\n`;
         }
         if (t.examples && t.examples.length > 0) {
           t.examples.forEach((ex, exIdx) => {
             if (typeof ex === 'string') {
-              generatedDoc += `<p style="padding-left: 12px; margin: 3px 0; color: #1e293b;"><em>উদাহরণ ${toBengaliNumber(exIdx + 1)}:</em> ${stripDupExPrefix(ex)}</p>\n`;
+              generatedDoc += `<p style="padding-left: 12px; margin: 4px 0; color: #1e293b;"><em>উদাহরণ ${toBengaliNumber(exIdx + 1)}:</em> ${stripDupExPrefix(ex)}</p>\n`;
             } else if (ex && ex.question) {
-              generatedDoc += `<p style="padding-left: 12px; margin: 3px 0; color: #1e293b;"><em>উদাহরণ ${toBengaliNumber(exIdx + 1)}:</em> ${stripDupExPrefix(ex.question)}<br/><strong>সমাধান:</strong> ${ex.solution}</p>\n`;
+              generatedDoc += `<p style="padding-left: 12px; margin: 4px 0; color: #1e293b;"><em>উদাহরণ ${toBengaliNumber(exIdx + 1)}:</em> ${stripDupExPrefix(ex.question)}<br/><strong>সমাধান:</strong> ${ex.solution}</p>\n`;
             }
           });
         }
         if (t.boardTipsOrExceptions) {
-          generatedDoc += `<p style="padding-left: 10px; margin: 4px 0; color: #92400e;"><strong>বোর্ড টিপস ও ব্যতিক্রম:</strong> ${t.boardTipsOrExceptions}</p>\n`;
+          generatedDoc += `<p style="padding: 6px 10px; margin: 6px 0; border-left: 3px solid #d97706; background-color: #fffbeb; color: #92400e;"><strong>বোর্ড টিপস ও ব্যতিক্রম:</strong> ${t.boardTipsOrExceptions}</p>\n`;
         }
         generatedDoc += `</div>\n`;
       });
@@ -4472,7 +4491,7 @@ function CreateLectureSheetContent() {
                 disabled={activeCreationMode === 'pdf'}
                 className="w-full gap-1.5 font-black min-h-[44px] h-auto py-2 px-3 bg-indigo-600 hover:bg-indigo-700 text-white shadow-md text-xs whitespace-normal text-center leading-tight"
               >
-                <Printer className="w-4 h-4 text-white" /> এডিটর ও প্রিন্ট প্রিভিউতে যান (সেভ ও PDF তৈরি) ↗
+                <Printer className="w-4 h-4 text-white shrink-0" /> <span>এডিটর ও প্রিন্ট প্রিভিউতে যান (সেভ ও PDF তৈরি) ↗</span>
               </Button>
             </div>
           </aside>

@@ -91,7 +91,11 @@ async function generateWithTimeout(client: any, options: any, timeoutMs = 12000)
 export interface LectureTopicItem {
   topicNumber: string; // যেমন: "১.১", "১.২" ... "১.২০"
   topicTitle: string; // যেমন: "বাস্তব সংখ্যার ধারণা ও শ্রেণিবিন্যাস" বা "Present Continuous Tense"
-  detailedExplanation: string; // পাঠ্যবই ও বোর্ডমান অনুযায়ী বিস্তারিত, সহজবোধ্য ও স্বয়ংসম্পূর্ণ ব্যাখ্যা
+  detailedExplanation: string; // পাঠ্যবই ও বোর্ডমান অনুযায়ী বিস্তারিত, সহজবোধ্য ও স্বয়ংসম্পূর্ণ ব্যাখ্যা (প্যারা আকারে)
+  realLifeExample?: string; // বাস্তব জীবনের সহজ ও বিজ্ঞানসম্মত উদাহরণ
+  diagramDescription?: string; // পাঠ্যবইয়ের অরিজিনাল চিত্রের বর্ণনা
+  diagramSvg?: string; // ইনলাইন SVG চিত্র
+  imageUrl?: string; // রেন্ডারযোগ্য চিত্র Data URI
   keyFormulaOrStructure?: string; // সূত্র, একক ও মাত্রা অথবা Grammar Structure (Aff/Neg/Int) ও চেনার উপায়
   examples?: Array<{ question: string; solution: string } | string>; // প্রতিটি টপিকের পর্যাপ্ত উদাহরণ ও ধাপে ধাপে সমাধান
   boardTipsOrExceptions?: string; // ব্যতিক্রম, সাধারণ ভুল ও বোর্ড পরীক্ষার কৌশল
@@ -153,6 +157,10 @@ function sanitizeGeneratedSheetOutput(parsed: GenerateLectureSheetOutput): Gener
           topicNumber: String(t.topicNumber || '').trim(),
           topicTitle: sanitizeRichLectureText(t.topicTitle || ''),
           detailedExplanation: sanitizeRichLectureText(t.detailedExplanation || ''),
+          ...(t.realLifeExample ? { realLifeExample: sanitizeRichLectureText(t.realLifeExample) } : {}),
+          ...(t.diagramDescription ? { diagramDescription: String(t.diagramDescription).trim() } : {}),
+          ...(t.diagramSvg ? { diagramSvg: String(t.diagramSvg).trim() } : {}),
+          ...(t.imageUrl ? { imageUrl: String(t.imageUrl).trim() } : {}),
           ...(t.keyFormulaOrStructure ? { keyFormulaOrStructure: sanitizeRichLectureText(t.keyFormulaOrStructure) } : {}),
           ...(t.boardTipsOrExceptions ? { boardTipsOrExceptions: sanitizeRichLectureText(t.boardTipsOrExceptions) } : {}),
           examples: Array.isArray(t.examples)
@@ -312,7 +320,10 @@ Output strictly in valid JSON only (no markdown code fences around the JSON, and
     {
       "topicNumber": "৪.১ / ১",
       "topicTitle": "টপিকের সুনির্দিষ্ট শিরোনাম",
-      "detailedExplanation": "পাঠ্যবই অনুযায়ী পুঙ্খানুপুঙ্খ সংজ্ঞা, মূলনীতি, প্রতিপাদন/নিয়ম ও বিস্তারিত ব্যাখ্যা (একাধিক প্যারাগ্রাফে গভীর ও সহজবোধ্য)",
+      "detailedExplanation": "শিক্ষার্থী যেন শিক্ষকের সাহায্য ছাড়াই বুঝতে পারে এমন অত্যন্ত সহজ ও তথ্যবহুল ভাষায় একাধিক আলাদা প্যারাগ্রাফে (\\n\\n দিয়ে ভাগ করে) পূর্ণাঙ্গ ব্যাখ্যা",
+      "realLifeExample": "আমাদের দৈনন্দিন জীবনের একটি বাস্তব ও বিজ্ঞানসম্মত উদাহরণ (কেন ও কীভাবে ঘটে তা সহজ ভাষায় ব্যাখ্যা)",
+      "diagramDescription": "এই টপিকের জন্য NCTB পাঠ্যবইয়ের অরিজিনাল চিত্রের স্পষ্ট বর্ণনা (যেমন: বলের ক্রিয়ার তীর-চিত্র / মুক্তবস্তু চিত্র / গ্রাফ / কোষ / বর্তনী / জ্যামিতিক চিত্র)",
+      "diagramSvg": "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 360 210' width='360' height='210'>...পাঠ্যবইয়ের অরিজিনাল মানসম্মত পরিষ্কার সাদা-কালো ও রঙিন ডায়াগ্রাম এবং বাংলা/গাণিতিক লেবেল...</svg>",
       "keyFormulaOrStructure": "মূল সূত্র, একক ও মাত্রা (অথবা Grammar Structure, চেনার উপায় ও Clue Words)",
       "examples": [
         { "question": "সমস্যা বা বাক্যের প্রশ্ন ১", "solution": "ধাপে ধাপে পূর্ণাঙ্গ সমাধান ও যুক্তিসহ ব্যাখ্যা" },
@@ -374,19 +385,91 @@ Output strictly in valid JSON only (no markdown code fences around the JSON, and
     throw new Error('কন্টেন্ট তৈরি করা সম্ভব হয়নি। অনুগ্রহ করে পুনরায় চেষ্টা করুন।');
   }
 
-  try {
-    const clean = rawText.replace(/```json|```/g, '').trim();
-    const parsed = JSON.parse(clean) as GenerateLectureSheetOutput;
-    return sanitizeGeneratedSheetOutput(parsed);
-  } catch {
+  const parseRepairedSheetJson = (raw: string): GenerateLectureSheetOutput | null => {
+    let clean = raw.replace(/```json|```/gi, '').trim();
+    const firstBrace = clean.indexOf('{');
+    if (firstBrace !== -1) clean = clean.slice(firstBrace);
+
+    try {
+      return JSON.parse(clean) as GenerateLectureSheetOutput;
+    } catch {}
+
+    // Attempt to close truncated JSON cleanly
+    let candidate = clean.replace(/,\s*$/, '');
+    const stack: string[] = [];
+    let inString = false;
+    let escaped = false;
+    for (let i = 0; i < candidate.length; i++) {
+      const ch = candidate[i];
+      if (escaped) { escaped = false; continue; }
+      if (ch === '\\') { escaped = true; continue; }
+      if (ch === '"') { inString = !inString; continue; }
+      if (!inString) {
+        if (ch === '{') stack.push('}');
+        else if (ch === '[') stack.push(']');
+        else if ((ch === '}' || ch === ']') && stack.length > 0) stack.pop();
+      }
+    }
+    if (inString) candidate += '"';
+    while (stack.length > 0) candidate += stack.pop();
+    try {
+      return JSON.parse(candidate) as GenerateLectureSheetOutput;
+    } catch {}
+
+    // Last-resort regex field extraction so raw JSON NEVER leaks into summary
+    const titleMatch = clean.match(/"title"\s*:\s*"((?:[^"\\]|\\.)*)"/);
+    const summaryMatch = clean.match(/"summary"\s*:\s*"((?:[^"\\]|\\.)*)"/);
+    if (titleMatch || summaryMatch) {
+      return {
+        title: titleMatch ? titleMatch[1].replace(/\\n/g, ' ') : `${input.subject} - ${input.chapter}`,
+        summary: summaryMatch ? summaryMatch[1].replace(/\\n/g, '\n') : '',
+        topics: [],
+        keyConcepts: [],
+        practiceTasks: [],
+        fullFormattedContent: '',
+      };
+    }
+    return null;
+  };
+
+  const parsedRaw = parseRepairedSheetJson(rawText);
+  if (!parsedRaw) {
+    const looksLikeJson = rawText.trim().startsWith('{') || rawText.includes('"topics"');
     return {
       title: `${input.subject} - ${input.chapter}`,
-      summary: sanitizeRichLectureText(rawText),
+      summary: looksLikeJson ? `${input.subject} (${input.chapter}) অধ্যায়ের মূল ধারণা ও আলোচনা:` : sanitizeRichLectureText(rawText),
       keyConcepts: [],
       practiceTasks: [],
-      fullFormattedContent: cleanMarkdownSymbols(rawText),
+      fullFormattedContent: looksLikeJson ? '' : cleanMarkdownSymbols(rawText),
     };
   }
+
+  const sanitized = sanitizeGeneratedSheetOutput(parsedRaw);
+
+  // Ensure every topic has a textbook diagram (either inline SVG or auto-generated SVG)
+  if (Array.isArray(sanitized.topics) && sanitized.topics.length > 0) {
+    await Promise.all(
+      sanitized.topics.map(async (t) => {
+        if (t.imageUrl) return;
+        const rawInlineSvg = typeof t.diagramSvg === 'string' ? (t.diagramSvg.match(/<svg[\s\S]*?<\/svg>/i)?.[0] || '') : '';
+        if (rawInlineSvg && isDetailedDiagramSvg(rawInlineSvg)) {
+          t.imageUrl = svgToDataUri(rawInlineSvg);
+          return;
+        }
+        const desc = (t.diagramDescription || t.topicTitle || '').trim();
+        if (desc) {
+          try {
+            const genSvg = await generateAuthenticExamDiagramSvg(desc, input.subject || '');
+            if (genSvg) {
+              t.imageUrl = svgToDataUri(genSvg);
+            }
+          } catch {}
+        }
+      })
+    );
+  }
+
+  return sanitized;
 }
 
 export interface QuestionTypeCounts {
