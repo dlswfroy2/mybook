@@ -35,27 +35,21 @@ export function PwaRegister() {
       });
     }
 
-    // 3. Idle prefetch of all main sections so every option opens instantly on low-end devices
-    const routesToPrefetch = [
-      '/', '/question-bank', '/create-question', '/create-lecture-sheet',
-      '/my-questions', '/board-books', '/whiteboard', '/student-list',
-      '/add-student', '/student-profile', '/attendance', '/attendance-report',
-      '/results', '/results-upload', '/view-results', '/accounts',
-      '/staff', '/routines', '/documents', '/diary', '/messaging',
-      '/notices-management', '/settings', '/omr-sheet', '/omr-results',
-      '/online-exam', '/lesson-planner', '/calendar'
-    ];
+    // 3. Gentle idle prefetch of core routes only (avoids saturating slow mobile networks / low-end CPUs)
+    const routesToPrefetch = ['/', '/question-bank', '/create-question', '/my-questions', '/settings'];
     let prefetchTimer: any = null;
     const schedulePrefetch = () => {
+      const conn = (navigator as any)?.connection;
+      if (conn?.saveData || conn?.effectiveType === '2g' || conn?.effectiveType === 'slow-2g') return;
       let idx = 0;
       const step = () => {
         if (idx >= routesToPrefetch.length) return;
         try {
           router.prefetch(routesToPrefetch[idx++]);
         } catch {}
-        prefetchTimer = setTimeout(step, 80);
+        prefetchTimer = setTimeout(step, 450);
       };
-      prefetchTimer = setTimeout(step, 500);
+      prefetchTimer = setTimeout(step, 1500);
     };
     if (typeof window !== 'undefined') {
       if ('requestIdleCallback' in window) {

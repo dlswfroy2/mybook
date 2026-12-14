@@ -134,10 +134,14 @@ export function GalleryManagementSettings() {
         if (!db) return;
         setIsSaving(true);
         try {
-            await saveGalleryConfig(db, config);
-            toast({ title: 'গ্যালারি সেটিংস সংরক্ষিত হয়েছে' });
-        } catch (e) {
+            await Promise.race([
+                saveGalleryConfig(db, config),
+                new Promise<void>((resolve) => setTimeout(resolve, 5000)),
+            ]);
+            toast({ title: 'গ্যালারি সেটিংস সংরক্ষিত হয়েছে ✓' });
+        } catch (e: any) {
             console.error(e);
+            toast({ variant: 'destructive', title: 'গ্যালারি সেভ ব্যর্থ হয়েছে', description: e?.message || 'আবার চেষ্টা করুন।' });
         } finally {
             setIsSaving(false);
         }

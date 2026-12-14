@@ -545,7 +545,7 @@ export default function AcademicCalendarPage() {
 
       {/* Main Tabs */}
       <Tabs defaultValue="grid" className="space-y-4 sm:space-y-6">
-        <TabsList className="bg-white dark:bg-card border-2 border-slate-200 dark:border-border p-1.5 rounded-2xl shadow-sm gap-1.5 sm:gap-2 flex w-full max-w-full overflow-x-auto scrollbar-none justify-start">
+        <TabsList className="bg-white dark:bg-card border-2 border-slate-200 dark:border-border p-1.5 rounded-2xl shadow-sm gap-1.5 sm:gap-2 flex w-full max-w-full overflow-x-auto no-scrollbar justify-start">
           <TabsTrigger value="grid" className="font-black text-xs sm:text-sm data-[state=active]:bg-primary data-[state=active]:text-white rounded-xl shrink-0 whitespace-nowrap">
             <CalendarIcon className="w-4 h-4 mr-1.5" />
             ১২ মাসের ক্যালেন্ডার
@@ -567,7 +567,7 @@ export default function AcademicCalendarPage() {
         {/* 12-Month Grid View */}
         <TabsContent value="grid" className="space-y-6">
           {/* Month Quick Tabs */}
-          <div className="flex items-center gap-1 sm:gap-1.5 overflow-x-auto pb-2 scrollbar-none max-w-full">
+          <div className="flex items-center gap-1 sm:gap-1.5 overflow-x-auto pb-2 no-scrollbar max-w-full">
             {BANGLA_MONTHS.map((monthName, idx) => (
               <Button
                 key={monthName}

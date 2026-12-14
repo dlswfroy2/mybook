@@ -296,16 +296,18 @@ export function getBankQuestions(): BankQuestion[] {
 /**
  * Save questions into memory cache, async IndexedDB full-store cache, and compact localStorage fallback.
  */
-function saveLocalBankQuestions(list: BankQuestion[]) {
+function saveLocalBankQuestions(list: BankQuestion[], silent = false) {
   if (typeof window === 'undefined') return;
   const activeOnly = list.filter(q => q && q.id && q.content && !q.deleted);
   memoryCache = [...activeOnly];
 
   // Always persist full list (all 500,000+ questions + diagrams) asynchronously to IndexedDB without blocking UI
   writeBankToIndexedDbAsync(activeOnly);
-  try {
-    window.dispatchEvent(new CustomEvent('topgrade-qb-updated'));
-  } catch {}
+  if (!silent) {
+    try {
+      window.dispatchEvent(new CustomEvent('topgrade-qb-updated'));
+    } catch {}
+  }
 
   if (!localStorageQuotaExceeded && activeOnly.length <= 800) {
     try {
@@ -432,7 +434,7 @@ function reconcileCloudSnapshot(
 
   const { list: unifiedList } = ensureSequentialSerials(Array.from(cloudMap.values()));
   saveLocalDeletedIds(nextDeletedIds);
-  saveLocalBankQuestions(unifiedList);
+  saveLocalBankQuestions(unifiedList, true);
 
   return { unifiedList, localOnlyToUpload, cloudCount };
 }
@@ -653,7 +655,7 @@ export function subscribeToBankQuestions(
         })
         .catch(() => {});
     }
-  }, 4000);
+  }, 12000);
 
   const unsubscribe = onSnapshot(
     qbQuery,

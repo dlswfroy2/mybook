@@ -2087,7 +2087,7 @@ export default function QuestionBankPage() {
             </span>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="grid grid-cols-3 sm:flex sm:flex-wrap items-center gap-1.5 sm:gap-2 w-full sm:w-auto">
             <Button
               onClick={() => {
                 if (typeof document !== 'undefined') {
@@ -2095,9 +2095,9 @@ export default function QuestionBankPage() {
                 }
                 window.print();
               }}
-              className="bg-indigo-600 hover:bg-indigo-700 text-white font-black text-xs gap-1.5 h-8 px-4 shadow-sm"
+              className="bg-indigo-600 hover:bg-indigo-700 text-white font-black text-[11px] sm:text-xs gap-1 sm:gap-1.5 h-8 px-2 sm:px-4 shadow-sm w-full sm:w-auto justify-center"
             >
-              <Printer className="w-3.5 h-3.5" /> এখনই প্রিন্ট করুন
+              <Printer className="w-3.5 h-3.5 shrink-0" /> <span className="truncate">এখনই প্রিন্ট</span>
             </Button>
             <Button
               onClick={() => {
@@ -2106,17 +2106,17 @@ export default function QuestionBankPage() {
                 }
                 window.print();
               }}
-              className="bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs gap-1.5 h-8 px-4 shadow-sm"
+              className="bg-emerald-600 hover:bg-emerald-700 text-white font-black text-[11px] sm:text-xs gap-1 sm:gap-1.5 h-8 px-2 sm:px-4 shadow-sm w-full sm:w-auto justify-center"
             >
-              <Download className="w-3.5 h-3.5" /> PDF ডাউনলোড
+              <Download className="w-3.5 h-3.5 shrink-0" /> <span className="truncate">PDF ডাউনলোড</span>
             </Button>
             <Button
               type="button"
               onClick={handleOpenSavePdfModal}
-              className="bg-amber-600 hover:bg-amber-700 text-white font-black text-xs gap-1.5 h-8 px-4 shadow-sm"
+              className="bg-amber-600 hover:bg-amber-700 text-white font-black text-[11px] sm:text-xs gap-1 sm:gap-1.5 h-8 px-2 sm:px-4 shadow-sm w-full sm:w-auto justify-center"
               title="সম্পূর্ণ প্রশ্নপত্রটি PDF ফাইল হিসেবে লাইব্রেরিতে সেভ করুন"
             >
-              <Save className="w-3.5 h-3.5" /> সেভ করুন
+              <Save className="w-3.5 h-3.5 shrink-0" /> <span className="truncate">সেভ করুন</span>
             </Button>
           </div>
         </div>
@@ -2581,7 +2581,7 @@ export default function QuestionBankPage() {
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 w-full sm:w-auto">
             <Button
               variant="outline"
               size="sm"
@@ -2638,7 +2638,7 @@ export default function QuestionBankPage() {
             <Button
               onClick={handleOpenSetupModal}
               disabled={selectedIds.size === 0}
-              className="bg-indigo-600 hover:bg-indigo-700 text-white font-black text-xs h-8 px-4 gap-1.5 shadow-sm"
+              className="col-span-2 sm:col-span-1 w-full sm:w-auto justify-center bg-indigo-600 hover:bg-indigo-700 text-white font-black text-xs h-8 px-4 gap-1.5 shadow-sm"
             >
               <Printer className="w-3.5 h-3.5" /> প্রশ্নপত্র তৈরি ও সরাসরি প্রিন্ট করুন ({toBengaliNumber(selectedIds.size)})
             </Button>
@@ -2837,7 +2837,7 @@ export default function QuestionBankPage() {
             </button>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 w-full sm:w-auto">
             <Button
               size="sm"
               variant="outline"
@@ -2847,7 +2847,7 @@ export default function QuestionBankPage() {
                 else if (activeTab === 'short') handleSelectAllType(shortQuestions);
                 else handleSelectAllVisible();
               }}
-              className="text-xs font-bold h-8 text-black bg-white hover:bg-slate-100 border-none"
+              className="text-[11px] sm:text-xs font-bold h-8 text-black bg-white hover:bg-slate-100 border-none w-full sm:w-auto justify-center"
             >
               {activeTab === 'creative' ? 'সব সৃজনশীল নির্বাচন' : activeTab === 'mcq' ? 'সব বহুনির্বাচনী নির্বাচন' : activeTab === 'short' ? 'সব সংক্ষিপ্ত নির্বাচন' : 'সব নির্বাচন করুন'}
             </Button>

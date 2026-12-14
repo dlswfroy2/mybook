@@ -4496,9 +4496,9 @@ function CreateLectureSheetContent() {
                       <span className="text-sm font-black text-slate-800 truncate">কন্টেন্ট এডিটর (প্রিন্ট লেআউট ভিউ)</span>
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-2">
+                    <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 w-full sm:w-auto">
                       {/* View Mode Toggle: Visual vs Code */}
-                      <div className="flex bg-slate-200 p-0.5 rounded-lg text-xs font-bold shrink-0">
+                      <div className="col-span-2 sm:col-span-1 flex justify-center bg-slate-200 p-0.5 rounded-lg text-xs font-bold shrink-0">
                         <button
                           type="button"
                           onClick={() => setEditorViewMode('visual')}
