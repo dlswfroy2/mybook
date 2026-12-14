@@ -848,6 +848,53 @@ export async function addQuestionsToBankAsync(
 /**
  * Delete a question by its unique ID across ALL devices using a Firestore tombstone (`deleted: true`).
  */
+
+/**
+ * Update a single question in place across local cache, IndexedDB, /api/question-bank, and Firestore.
+ */
+export function updateQuestionInBank(
+  id: string,
+  patch: Partial<Pick<BankQuestion, 'content' | 'options' | 'chapter' | 'type' | 'board' | 'year' | 'marks'>>,
+  providedDb?: Firestore | null
+): BankQuestion | null {
+  if (typeof window === 'undefined') return null;
+  const existing = getBankQuestions();
+  let updatedItem: BankQuestion | null = null;
+  const nowIso = new Date().toISOString();
+
+  const nextList = existing.map((q) => {
+    if (q.id !== id) return q;
+    updatedItem = {
+      ...q,
+      ...patch,
+      updatedAt: nowIso,
+    };
+    return updatedItem;
+  });
+
+  if (!updatedItem) return null;
+  saveLocalBankQuestions(nextList);
+
+  fetch('/api/question-bank', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ questions: [updatedItem] }),
+  }).catch(() => {});
+
+  const db = getQuestionBankDb(providedDb);
+  if (db && isFirebaseUserSignedIn()) {
+    setDoc(
+      doc(db, CLOUD_COLLECTION, toCloudDocId(id)),
+      toCloudDocPayload(updatedItem),
+      { merge: true }
+    ).catch((err) => {
+      console.warn('[QuestionBank] Cloud update failed:', err);
+    });
+  }
+
+  return updatedItem;
+}
+
 export function deleteQuestionFromBank(
   id: string,
   providedDb?: Firestore | null

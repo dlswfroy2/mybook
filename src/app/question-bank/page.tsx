@@ -28,7 +28,11 @@ import {
   RefreshCw,
   FileUp,
   Hash,
-  Droplets
+  Droplets,
+  Pencil,
+  X,
+  Eye,
+  Save
 } from 'lucide-react';
 import { BoardPdfUploadDialog } from '@/components/question-bank/BoardPdfUploadDialog';
 import { AnswerSheetAiDialog } from '@/components/question-bank/AnswerSheetAiDialog';
@@ -48,6 +52,7 @@ import {
   loadLocalApiBankSeedAsync,
   addQuestionsToBank, 
   addQuestionsToBankAsync,
+  updateQuestionInBank,
   deleteQuestionFromBank, 
   syncBankWithServerDetailed,
   subscribeToBankQuestions,
@@ -86,6 +91,57 @@ const LINE_SPACING_CONFIG = {
   normal: { label: 'স্বাভাবিক (বোর্ড মান)', line: '1.45' },
   relaxed: { label: 'আরামদায়ক (বেশি ফাঁকা)', line: '1.65' }
 };
+
+const MATH_SCIENCE_SYMBOLS: Array<{ label: string; insert: string; title: string }> = [
+  { label: '+', insert: '+', title: 'যোগ' },
+  { label: '−', insert: '-', title: 'বিয়োগ' },
+  { label: '×', insert: '×', title: 'গুণ' },
+  { label: '÷', insert: '÷', title: 'ভাগ' },
+  { label: '=', insert: '=', title: 'সমান' },
+  { label: '≠', insert: '≠', title: 'অসমান' },
+  { label: '≤', insert: '≤', title: 'ক্ষুদ্রতর বা সমান' },
+  { label: '≥', insert: '≥', title: 'বৃহত্তর বা সমান' },
+  { label: '±', insert: '±', title: 'প্লাস-মাইনাস' },
+  { label: '√', insert: '√', title: 'বর্গমূল' },
+  { label: '∛', insert: '∛', title: 'ঘনমূল' },
+  { label: 'π', insert: 'π', title: 'পাই' },
+  { label: 'θ', insert: 'θ', title: 'থিটা' },
+  { label: 'α', insert: 'α', title: 'আলফা' },
+  { label: 'β', insert: 'β', title: 'বিটা' },
+  { label: 'γ', insert: 'γ', title: 'গামা' },
+  { label: 'Δ', insert: 'Δ', title: 'ডেল্টা' },
+  { label: 'Σ', insert: 'Σ', title: 'সামেশন' },
+  { label: 'Ω', insert: 'Ω', title: 'ওহম' },
+  { label: '∞', insert: '∞', title: 'অসীম' },
+  { label: '∫', insert: '∫', title: 'ইন্টিগ্রাল' },
+  { label: '∠', insert: '∠', title: 'কোণ' },
+  { label: '°', insert: '°', title: 'ডিগ্রি' },
+  { label: '⊥', insert: '⊥', title: 'লম্ব' },
+  { label: '∥', insert: '∥', title: 'সমান্তরাল' },
+  { label: '△', insert: '△', title: 'ত্রিভুজ' },
+  { label: '≈', insert: '≈', title: 'প্রায় সমান' },
+  { label: '≡', insert: '≡', title: 'সর্বসম' },
+  { label: '∈', insert: '∈', title: 'উপাদান' },
+  { label: '∪', insert: '∪', title: 'সংযোগ' },
+  { label: '∩', insert: '∩', title: 'ছেদ' },
+  { label: '→', insert: '→', title: 'তীর চিহ্ন' },
+  { label: '⇒', insert: '⇒', title: 'ইমপ্লাইজ' },
+  { label: '⇔', insert: '⇔', title: 'উভমুখী' },
+  { label: '²', insert: '²', title: 'বর্গ (Square)' },
+  { label: '³', insert: '³', title: 'ঘন (Cube)' },
+  { label: '₀', insert: '₀', title: 'সাবস্ক্রিপ্ট ০' },
+  { label: '₁', insert: '₁', title: 'সাবস্ক্রিপ্ট ১' },
+  { label: '₂', insert: '₂', title: 'সাবস্ক্রিপ্ট ২' },
+  { label: '₃', insert: '₃', title: 'সাবস্ক্রিপ্ট ৩' },
+  { label: '₄', insert: '₄', title: 'সাবস্ক্রিপ্ট ৪' },
+  { label: 'H₂O', insert: 'H₂O', title: 'পানি' },
+  { label: 'CO₂', insert: 'CO₂', title: 'কার্বন ডাই অক্সাইড' },
+  { label: 'H₂SO₄', insert: 'H₂SO₄', title: 'সালফিউরিক এসিড' },
+  { label: 'ভগ্নাংশ', insert: '$\\frac{a}{b}$', title: 'LaTeX ভগ্নাংশ' },
+  { label: 'রুট', insert: '$\\sqrt{x}$', title: 'LaTeX বর্গমূল' },
+  { label: 'পাওয়ার', insert: '$x^{n}$', title: 'LaTeX পাওয়ার' },
+  { label: '$...$', insert: '$  $', title: 'LaTeX সূত্র ব্লক' },
+];
 
 const CLASSES = [
   { id: '6', label: '৬ষ্ঠ' },
@@ -860,7 +916,26 @@ export default function QuestionBankPage() {
 
   // Setup Popup Modal state (before direct print)
   const [setupModalOpen, setSetupModalOpen] = useState(false);
+  const [preparedModalOpen, setPreparedModalOpen] = useState(false);
   const [isPrintView, setIsPrintView] = useState(false);
+
+  // Single-question inline edit inside Prepared Popup
+  const [editingPreparedId, setEditingPreparedId] = useState<string | null>(null);
+  const [editContent, setEditContent] = useState('');
+  const [editOptions, setEditOptions] = useState<string[]>(['', '', '', '']);
+  const [editBoard, setEditBoard] = useState('');
+  const [editYear, setEditYear] = useState('');
+  const editTextareaRef = React.useRef<HTMLTextAreaElement | null>(null);
+
+  // Inline Add New Question inside Prepared Popup
+  const [inlineAddOpen, setInlineAddOpen] = useState(false);
+  const [inlineAddType, setInlineAddType] = useState<'creative' | 'mcq' | 'short'>('creative');
+  const [inlineAddContent, setInlineAddContent] = useState('');
+  const [inlineAddOptA, setInlineAddOptA] = useState('');
+  const [inlineAddOptB, setInlineAddOptB] = useState('');
+  const [inlineAddOptC, setInlineAddOptC] = useState('');
+  const [inlineAddOptD, setInlineAddOptD] = useState('');
+  const inlineAddTextareaRef = React.useRef<HTMLTextAreaElement | null>(null);
   const [columnLayout, setColumnLayout] = useState<'1' | '2'>('2');
 
   // Board Setup Config values
@@ -1464,11 +1539,117 @@ export default function QuestionBankPage() {
     ]);
   };
 
+  // Confirm setup and open Prepared Questions Popup first (separated from Print View)
+  const handleOpenPreparedModal = () => {
+    setSetupModalOpen(false);
+    setEditingPreparedId(null);
+    setInlineAddOpen(false);
+    setPreparedModalOpen(true);
+  };
+
   // Confirm setup and go to final 2-column print paper
   const handleConfirmAndProceedToPrint = () => {
     setSetupModalOpen(false);
+    setPreparedModalOpen(false);
     setIsPrintView(true);
     window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const insertSymbolAtCursor = (
+    ref: React.RefObject<HTMLTextAreaElement | null>,
+    currentVal: string,
+    setVal: (v: string) => void,
+    symbol: string
+  ) => {
+    const el = ref.current;
+    if (!el) {
+      setVal(currentVal + symbol);
+      return;
+    }
+    const start = el.selectionStart ?? currentVal.length;
+    const end = el.selectionEnd ?? currentVal.length;
+    const next = currentVal.slice(0, start) + symbol + currentVal.slice(end);
+    setVal(next);
+    requestAnimationFrame(() => {
+      try {
+        el.focus();
+        const pos = start + symbol.length;
+        el.setSelectionRange(pos, pos);
+      } catch {}
+    });
+  };
+
+  const startEditingPrepared = (q: BankQuestion) => {
+    setEditingPreparedId(q.id);
+    setEditContent(q.content || '');
+    const opts = Array.isArray(q.options) ? q.options : [];
+    setEditOptions([opts[0] || '', opts[1] || '', opts[2] || '', opts[3] || '']);
+    setEditBoard(q.board || '');
+    setEditYear(q.year || '');
+  };
+
+  const handleSavePreparedEdit = (q: BankQuestion) => {
+    if (!editContent.trim()) {
+      toast({ variant: 'destructive', title: 'প্রশ্নের লেখা খালি রাখা যাবে না' });
+      return;
+    }
+    const cleanedOpts = q.type === 'mcq' ? editOptions.map(o => o.trim()).filter(Boolean) : undefined;
+    const updated = updateQuestionInBank(
+      q.id,
+      {
+        content: editContent.trim(),
+        ...(q.type === 'mcq' ? { options: cleanedOpts } : {}),
+        board: editBoard.trim() || undefined,
+        year: editYear.trim() || undefined,
+      },
+      db
+    );
+    if (updated) {
+      setQuestions(prev => prev.map(item => (item.id === q.id ? updated : item)));
+      toast({ title: 'প্রশ্ন সংশোধিত ও সংরক্ষিত হয়েছে ✓' });
+    }
+    setEditingPreparedId(null);
+  };
+
+  const handleInlineAddPreparedQuestion = async () => {
+    if (!inlineAddContent.trim()) {
+      toast({ variant: 'destructive', title: 'নতুন প্রশ্নের বিবরণ লিখুন' });
+      return;
+    }
+    const opts =
+      inlineAddType === 'mcq'
+        ? [inlineAddOptA, inlineAddOptB, inlineAddOptC, inlineAddOptD].map(o => o.trim()).filter(Boolean)
+        : undefined;
+    const res = await addQuestionsToBankAsync(
+      [
+        {
+          classId: selectedClass || '10',
+          subject: selectedSubject || 'সাধারণ',
+          chapter: selectedChapter !== 'all' ? selectedChapter : availableChapters[0] || 'সাধারণ অধ্যায়',
+          type: inlineAddType,
+          content: inlineAddContent.trim(),
+          options: opts,
+          source: 'manual',
+        },
+      ],
+      db
+    );
+    if (res.savedItems.length > 0) {
+      const added = res.savedItems[0];
+      setQuestions(getBankQuestions());
+      setSelectedIds(prev => {
+        const next = new Set(prev);
+        next.add(added.id);
+        return next;
+      });
+      setInlineAddContent('');
+      setInlineAddOptA('');
+      setInlineAddOptB('');
+      setInlineAddOptC('');
+      setInlineAddOptD('');
+      setInlineAddOpen(false);
+      toast({ title: 'নতুন প্রশ্ন প্রস্তুতকৃত প্রশ্নপত্রে যুক্ত হয়েছে ✓' });
+    }
   };
 
   // Add Question handler (immediately awaits cloud save so Mobile & PC sync instantaneously)
@@ -3004,10 +3185,277 @@ export default function QuestionBankPage() {
             </div>
           </div>
 
-          <DialogFooter className="gap-2 border-t pt-3">
+          <DialogFooter className="gap-2 border-t pt-3 flex-wrap">
             <Button variant="outline" size="sm" onClick={() => setSetupModalOpen(false)}>বাতিল</Button>
-            <Button size="sm" onClick={handleConfirmAndProceedToPrint} className="bg-indigo-600 hover:bg-indigo-700 text-white font-black px-5 gap-1.5 shadow-sm">
-              <Printer className="w-4 h-4" /> প্রশ্নপত্র প্রস্তুত ও প্রিন্ট ভিউ দেখুন ↗
+            <Button size="sm" onClick={handleOpenPreparedModal} className="bg-emerald-600 hover:bg-emerald-700 text-white font-black px-4 gap-1.5 shadow-sm">
+              <Eye className="w-4 h-4" /> প্রশ্নপত্র প্রস্তুত করুন
+            </Button>
+            <Button size="sm" onClick={handleConfirmAndProceedToPrint} className="bg-indigo-600 hover:bg-indigo-700 text-white font-black px-4 gap-1.5 shadow-sm">
+              <Printer className="w-4 h-4" /> প্রিন্ট ভিউ দেখুন ↗
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+
+      {/* Floating Selection Counter Popup (~1 inch compact pill, always visible above BottomNav) */}
+      {selectedIds.size > 0 && !isPrintView && (
+        <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-50 bg-indigo-950 text-white px-2.5 py-1.5 rounded-full shadow-2xl border-2 border-emerald-400 flex items-center gap-1.5 text-[11px] font-black whitespace-nowrap">
+          <button
+            type="button"
+            onClick={handleOpenSetupModal}
+            className="inline-flex items-center gap-1 bg-emerald-500 hover:bg-emerald-400 text-white px-2 py-0.5 rounded-full transition"
+            title="প্রশ্নপত্র প্রস্তুত ও প্রিন্ট করতে ক্লিক করুন"
+          >
+            <CheckCircle2 className="w-3 h-3 shrink-0" />
+            <span>
+              সৃজ-{toBengaliNumber(String(selectedCreatives.length).padStart(2, '0'))}টি, বহু-{toBengaliNumber(String(selectedMcqs.length).padStart(2, '0'))}টি, সং-{toBengaliNumber(String(selectedShorts.length).padStart(2, '0'))}টি
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={handleConfirmAndProceedToPrint}
+            className="inline-flex items-center gap-1 bg-white hover:bg-indigo-100 text-indigo-950 px-2 py-0.5 rounded-full font-black transition"
+            title="সরাসরি প্রিন্ট ভিউ দেখুন"
+          >
+            <Printer className="w-3 h-3 shrink-0" />
+            <span>প্রিন্ট করুন</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setSelectedIds(new Set())}
+            title="নির্বাচন বাতিল করুন"
+            className="text-indigo-200 hover:text-white p-0.5 rounded-full"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
+      {/* ── POPUP MODAL: PREPARED QUESTIONS PREVIEW, SINGLE-QUESTION EDIT & ADD NEW ── */}
+      <Dialog open={preparedModalOpen} onOpenChange={(v) => { setPreparedModalOpen(v); if (!v) setEditingPreparedId(null); }}>
+        <DialogContent className="max-w-5xl font-kalpurush bg-white border-2 border-emerald-200 max-h-[90vh] flex flex-col p-0 overflow-hidden">
+          <DialogHeader className="px-5 py-3.5 bg-gradient-to-r from-emerald-50 to-indigo-50 border-b border-emerald-200 shrink-0">
+            <div className="flex flex-wrap items-center justify-between gap-2 pr-6">
+              <div>
+                <DialogTitle className="text-base font-black flex items-center gap-2 text-emerald-950">
+                  <Eye className="w-5 h-5 text-emerald-600" /> প্রস্তুতকৃত প্রশ্নপত্র প্রিভিউ ও সম্পাদনা
+                </DialogTitle>
+                <p className="text-[11px] font-bold text-slate-600 mt-0.5">
+                  {examName} • {selectedSubject} (শ্রেণি: {toBengaliNumber(selectedClass)}) • মোট নির্বাচিত: {toBengaliNumber(selectedQuestions.length)}টি
+                </p>
+              </div>
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => setInlineAddOpen(prev => !prev)}
+                className="bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs h-8 gap-1.5"
+              >
+                <Plus className="w-3.5 h-3.5" /> {inlineAddOpen ? 'যোগ করা বন্ধ করুন' : 'নতুন প্রশ্ন যোগ করুন'}
+              </Button>
+            </div>
+          </DialogHeader>
+
+          <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4 text-xs bg-slate-50/50">
+            {/* Inline Add New Question inside Prepared Popup */}
+            {inlineAddOpen && (
+              <div className="p-3.5 rounded-xl border-2 border-emerald-300 bg-white shadow-xs space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-black text-emerald-900 text-xs">প্রস্তুতকৃত প্রশ্নপত্রে নতুন প্রশ্ন যোগ করুন</span>
+                  <div className="flex items-center gap-1.5">
+                    {(['creative', 'mcq', 'short'] as const).map(t => (
+                      <button
+                        key={t}
+                        type="button"
+                        onClick={() => setInlineAddType(t)}
+                        className={cn(
+                          'px-2.5 py-1 rounded-md font-black text-[11px] border',
+                          inlineAddType === t ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-slate-50 text-slate-700 border-slate-200'
+                        )}
+                      >
+                        {t === 'creative' ? 'সৃজনশীল' : t === 'mcq' ? 'বহুনির্বাচনী' : 'সংক্ষিপ্ত'}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Math & Science Symbol Toolbar */}
+                <div className="p-2 rounded-lg bg-slate-100 border border-slate-200">
+                  <div className="text-[10px] font-black text-slate-600 mb-1">গণিত ও বিজ্ঞানের চিহ্ন / সংকেত / সূত্র (ক্লিক করে বসান):</div>
+                  <div className="flex flex-wrap gap-1">
+                    {MATH_SCIENCE_SYMBOLS.map((sym, i) => (
+                      <button
+                        key={i}
+                        type="button"
+                        title={sym.title}
+                        onClick={() => insertSymbolAtCursor(inlineAddTextareaRef, inlineAddContent, setInlineAddContent, sym.insert)}
+                        className="px-1.5 py-0.5 bg-white hover:bg-indigo-50 border border-slate-300 rounded text-[11px] font-bold text-slate-800"
+                      >
+                        {sym.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <Textarea
+                  ref={inlineAddTextareaRef}
+                  rows={4}
+                  value={inlineAddContent}
+                  onChange={e => setInlineAddContent(e.target.value)}
+                  placeholder="প্রশ্ন, গাণিতিক সূত্র ($...$) বা রাসায়নিক সংকেত লিখুন..."
+                  className="text-xs font-medium bg-white"
+                />
+
+                {inlineAddType === 'mcq' && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <Input value={inlineAddOptA} onChange={e => setInlineAddOptA(e.target.value)} placeholder="অপশন (ক)" className="h-8 text-xs" />
+                    <Input value={inlineAddOptB} onChange={e => setInlineAddOptB(e.target.value)} placeholder="অপশন (খ)" className="h-8 text-xs" />
+                    <Input value={inlineAddOptC} onChange={e => setInlineAddOptC(e.target.value)} placeholder="অপশন (গ)" className="h-8 text-xs" />
+                    <Input value={inlineAddOptD} onChange={e => setInlineAddOptD(e.target.value)} placeholder="অপশন (ঘ)" className="h-8 text-xs" />
+                  </div>
+                )}
+
+                {inlineAddContent.trim() && (
+                  <div className="p-2.5 rounded-lg bg-indigo-50/50 border border-indigo-200">
+                    <div className="text-[10px] font-black text-indigo-700 mb-1">লাইভ প্রিভিউ:</div>
+                    <div className="text-xs leading-relaxed math-rendered" dangerouslySetInnerHTML={{ __html: formatMathToHtml(inlineAddContent) }} />
+                  </div>
+                )}
+
+                <div className="flex justify-end gap-2">
+                  <Button type="button" variant="outline" size="sm" onClick={() => setInlineAddOpen(false)}>বাতিল</Button>
+                  <Button type="button" size="sm" onClick={handleInlineAddPreparedQuestion} className="bg-emerald-600 hover:bg-emerald-700 text-white font-black gap-1">
+                    <Save className="w-3.5 h-3.5" /> প্রশ্ন যোগ করুন
+                  </Button>
+                </div>
+              </div>
+            )}
+
+            {/* Prepared Questions List grouped by type */}
+            {[
+              { title: 'সৃজনশীল প্রশ্ন', items: selectedCreatives },
+              { title: 'বহুনির্বাচনী প্রশ্ন', items: selectedMcqs },
+              { title: 'সংক্ষিপ্ত প্রশ্ন', items: selectedShorts },
+            ]
+              .filter(group => group.items.length > 0)
+              .map((group) => (
+                <div key={group.title} className="space-y-2.5">
+                  <div className="font-black text-sm text-indigo-950 border-b border-indigo-200 pb-1 flex items-center justify-between">
+                    <span>{group.title} ({toBengaliNumber(group.items.length)}টি)</span>
+                  </div>
+                  {group.items.map((q, qIdx) => {
+                    const isEditingThis = editingPreparedId === q.id;
+                    return (
+                      <div
+                        key={q.id}
+                        className={cn(
+                          'p-3.5 rounded-xl border bg-white shadow-2xs transition',
+                          isEditingThis ? 'border-indigo-500 ring-2 ring-indigo-200' : 'border-slate-200'
+                        )}
+                      >
+                        <div className="flex items-start justify-between gap-2 mb-1.5">
+                          <span className="font-black text-indigo-700 text-xs">
+                            প্রশ্ন {toBengaliNumber(qIdx + 1)}।
+                            {q.board ? ' [' + q.board + (q.year ? ' - ' + q.year : '') + ']' : ''}
+                          </span>
+                          {!isEditingThis && (
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              onClick={() => startEditingPrepared(q)}
+                              className="h-7 px-2.5 text-[11px] font-black text-indigo-700 border-indigo-200 hover:bg-indigo-50 gap-1 shrink-0"
+                            >
+                              <Pencil className="w-3 h-3" /> এডিট করুন
+                            </Button>
+                          )}
+                        </div>
+
+                        {isEditingThis ? (
+                          <div className="space-y-2.5 pt-1">
+                            {/* Math & Science Symbol Toolbar for THIS question only */}
+                            <div className="p-2 rounded-lg bg-slate-100 border border-slate-200">
+                              <div className="text-[10px] font-black text-slate-600 mb-1">গণিত ও বিজ্ঞানের চিহ্ন / সংকেত / সূত্র (ক্লিক করে বসান):</div>
+                              <div className="flex flex-wrap gap-1">
+                                {MATH_SCIENCE_SYMBOLS.map((sym, i) => (
+                                  <button
+                                    key={i}
+                                    type="button"
+                                    title={sym.title}
+                                    onClick={() => insertSymbolAtCursor(editTextareaRef, editContent, setEditContent, sym.insert)}
+                                    className="px-1.5 py-0.5 bg-white hover:bg-indigo-50 border border-slate-300 rounded text-[11px] font-bold text-slate-800"
+                                  >
+                                    {sym.label}
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+
+                            <Textarea
+                              ref={editTextareaRef}
+                              rows={5}
+                              value={editContent}
+                              onChange={e => setEditContent(e.target.value)}
+                              className="text-xs font-medium bg-white"
+                            />
+
+                            {q.type === 'mcq' && (
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                {['ক', 'খ', 'গ', 'ঘ'].map((lbl, oi) => (
+                                  <Input
+                                    key={lbl}
+                                    value={editOptions[oi] || ''}
+                                    onChange={e => {
+                                      const next = [...editOptions];
+                                      next[oi] = e.target.value;
+                                      setEditOptions(next);
+                                    }}
+                                    placeholder={`অপশন (${lbl})`}
+                                    className="h-8 text-xs"
+                                  />
+                                ))}
+                              </div>
+                            )}
+
+                            <div className="grid grid-cols-2 gap-2">
+                              <Input value={editBoard} onChange={e => setEditBoard(e.target.value)} placeholder="বোর্ড/প্রতিষ্ঠান (ঐচ্ছিক)" className="h-8 text-xs" />
+                              <Input value={editYear} onChange={e => setEditYear(e.target.value)} placeholder="সাল (ঐচ্ছিক)" className="h-8 text-xs" />
+                            </div>
+
+                            <div className="p-2.5 rounded-lg bg-indigo-50/50 border border-indigo-200">
+                              <div className="text-[10px] font-black text-indigo-700 mb-1">লাইভ প্রিভিউ:</div>
+                              <div className="text-xs leading-relaxed math-rendered" dangerouslySetInnerHTML={{ __html: formatMathToHtml(editContent) }} />
+                            </div>
+
+                            <div className="flex justify-end gap-2">
+                              <Button type="button" variant="outline" size="sm" onClick={() => setEditingPreparedId(null)}>বাতিল</Button>
+                              <Button type="button" size="sm" onClick={() => handleSavePreparedEdit(q)} className="bg-indigo-600 hover:bg-indigo-700 text-white font-black gap-1">
+                                <Save className="w-3.5 h-3.5" /> সংশোধন সেভ করুন
+                              </Button>
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="text-slate-900 text-xs leading-relaxed">
+                            {q.type === 'mcq'
+                              ? renderMcqFormatted(q.content, q.options, q.imageUrl, { isPreviewTable: true })
+                              : q.type === 'creative'
+                                ? renderCreativeWithDiagram(q.content, selectedSubject, q.imageUrl)
+                                : <div className="math-rendered" dangerouslySetInnerHTML={{ __html: formatContentWithBoardMarks(q.content, { isShortQuestion: true }) }} />}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              ))}
+          </div>
+
+          <DialogFooter className="px-5 py-3 bg-slate-50 border-t border-slate-200 gap-2 shrink-0 flex-wrap">
+            <Button type="button" variant="outline" size="sm" onClick={() => { setPreparedModalOpen(false); setSetupModalOpen(true); }}>
+              ← সেটআপে ফিরে যান
+            </Button>
+            <Button type="button" size="sm" onClick={handleConfirmAndProceedToPrint} className="bg-indigo-600 hover:bg-indigo-700 text-white font-black px-5 gap-1.5 shadow-sm">
+              <Printer className="w-4 h-4" /> প্রিন্ট ভিউ দেখুন ও প্রিন্ট করুন ↗
             </Button>
           </DialogFooter>
         </DialogContent>
