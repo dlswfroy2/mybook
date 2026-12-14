@@ -2268,6 +2268,7 @@ function CreateLectureSheetContent() {
   // Repaginate version to force-refresh all pages instantaneously on font/col changes
   const [repaginateVersion, setRepaginateVersion] = useState(0);
   const [sidebarTab, setSidebarTab] = useState<'home' | 'layout' | 'insert' | 'watermark'>('layout');
+  const [sidebarMetaOpen, setSidebarMetaOpen] = useState(true);
   const [sidebarOpen, setSidebarOpen] = useState(true);
 
   // New multi-type question assistant states
@@ -2276,6 +2277,17 @@ function CreateLectureSheetContent() {
   const [aiAssistantSubject, setAiAssistantSubject] = useState<string>('সাধারণ গণিত');
   const [aiAssistantChapter, setAiAssistantChapter] = useState<string>('');
   const [aiAssistantDifficulty, setAiAssistantDifficulty] = useState<'easy' | 'medium' | 'hard' | 'mixed'>('mixed');
+  const [aiNoteOptions, setAiNoteOptions] = useState({
+    focusTopic: '',
+    length: 'standard' as 'short' | 'standard' | 'detailed',
+    tone: 'simple' as 'simple' | 'academic',
+    includeDiagrams: true,
+    includeRealLifeExamples: true,
+    includeFormulasBox: true,
+    includeComparisonTable: true,
+    includeSolvedProblems: true,
+    includeBoardMistakes: true,
+  });
   const [aiQuestionTypes, setAiQuestionTypes] = useState({
     creative: true,
     creativeCount: 2,
@@ -2445,13 +2457,33 @@ function CreateLectureSheetContent() {
           fillInBlanks: aiQuestionTypes.fillInBlanks ? aiQuestionTypes.fillInBlanksCount : 0,
         } : undefined,
         totalQuestions: totalAiQuestionsCount,
-        type: aiAssistantType
+        type: aiAssistantType,
+        noteOptions: aiAssistantMode === 'notes' ? aiNoteOptions : undefined,
       });
       if (generated) {
         const hasBlockHtml = /<(?:p|h[1-6]|table|div|ul|ol)\b/i.test(generated);
-        const formattedHtml = hasBlockHtml
-          ? generated.replace(/>\s*\n+\s*</g, '><').replace(/\n/g, '<br/>')
-          : generated.replace(/\n/g, '<br/>');
+        let formattedHtml = '';
+        if (aiAssistantMode === 'notes') {
+          if (hasBlockHtml) {
+            formattedHtml = generated
+              .replace(/>\s*\n+\s*</g, '><')
+              .replace(/(?:<br\s*\/?>\s*){2,}/gi, '</p><p style="margin: 0 0 8px 0; line-height: 1.75;">')
+              .replace(/\r?\n+/g, '</p><p style="margin: 0 0 8px 0; line-height: 1.75;">');
+          } else {
+            const lines = generated.split(/\r?\n+/).map(l => l.trim()).filter(Boolean);
+            formattedHtml = lines.map((line) => {
+              const isTopicHeading = /^(?:[০-৯0-9]+\.[০-৯0-9]+\s+|টপিক\s*[০-৯0-9]+|অধ্যায়|[০-৯0-9]+\s*[।.)]\s+[^।?]{3,60}$)/.test(line) && line.length < 110;
+              if (isTopicHeading) {
+                return `<p style="margin: 12px 0 5px 0; font-size: 1.05em; font-weight: bold; color: #0f172a;">${line}</p>`;
+              }
+              return `<p style="margin: 0 0 8px 0; line-height: 1.75; text-align: justify;">${line}</p>`;
+            }).join('');
+          }
+        } else {
+          formattedHtml = hasBlockHtml
+            ? generated.replace(/>\s*\n+\s*</g, '><').replace(/\n/g, '<br/>')
+            : generated.replace(/\n/g, '<br/>');
+        }
         insertLectureSnippet(`<div class="ai-generated-block" style="margin: 8px 0;">${formattedHtml}</div>`);
         toast({ title: 'AI কন্টেন্ট তৈরি সম্পন্ন! ✨', description: 'প্রশ্নমালা এডিটরে সফলভাবে যুক্ত হয়েছে।' });
         setAiAssistantOpen(false);
@@ -2472,6 +2504,7 @@ function CreateLectureSheetContent() {
     aiQuestionTypes,
     totalAiQuestionsCount,
     aiAssistantType,
+    aiNoteOptions,
     insertLectureSnippet,
     toast
   ]);
@@ -3781,7 +3814,7 @@ function CreateLectureSheetContent() {
 
                 {/* AI Assistant Content Expander Dialog */}
                 <Dialog open={aiAssistantOpen} onOpenChange={setAiAssistantOpen}>
-                  <DialogContent className="font-kalpurush max-w-2xl max-h-[92vh] overflow-y-auto bg-white border-2 border-purple-200 p-5 sm:p-6 custom-scrollbar">
+                  <DialogContent className="font-kalpurush max-w-2xl max-h-[calc(100vh-155px)] overflow-y-auto bg-white border-2 border-purple-200 p-4 sm:p-5 custom-scrollbar z-[120]">
                     <DialogHeader className="border-b pb-3">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <DialogTitle className="text-xl font-black flex items-center gap-2 text-purple-950">
@@ -3848,7 +3881,7 @@ function CreateLectureSheetContent() {
                             <SelectTrigger className="h-9 font-bold text-xs bg-slate-50 border-purple-200">
                               <SelectValue placeholder="শ্রেণি নির্বাচন করুন" />
                             </SelectTrigger>
-                            <SelectContent>
+                            <SelectContent className="z-[160]">
                               {CLASSES.map((c) => (
                                 <SelectItem key={c.id} value={c.id} className="font-bold text-xs">
                                   {c.label} শ্রেণি
@@ -3875,7 +3908,7 @@ function CreateLectureSheetContent() {
                             <SelectTrigger className="h-9 font-bold text-xs bg-slate-50 border-purple-200">
                               <SelectValue placeholder="বিষয় নির্বাচন করুন" />
                             </SelectTrigger>
-                            <SelectContent>
+                            <SelectContent className="z-[160]">
                               {getSubjectsForClass(aiAssistantClassId).map((s) => (
                                 <SelectItem key={s} value={s} className="font-bold text-xs">
                                   {s}
@@ -3898,7 +3931,7 @@ function CreateLectureSheetContent() {
                               <SelectTrigger className="h-9 font-bold text-xs bg-slate-50 border-purple-200">
                                 <SelectValue placeholder="অধ্যায় বেছে নিন" />
                               </SelectTrigger>
-                              <SelectContent className="max-h-56">
+                              <SelectContent className="max-h-56 z-[160]">
                                 {getChaptersForSubject(aiAssistantClassId, aiAssistantSubject).map((ch) => (
                                   <SelectItem key={ch} value={ch} className="font-bold text-xs">
                                     {ch}
@@ -3928,7 +3961,7 @@ function CreateLectureSheetContent() {
                             <SelectTrigger className="h-9 font-bold text-xs bg-slate-50 border-purple-200">
                               <SelectValue />
                             </SelectTrigger>
-                            <SelectContent>
+                            <SelectContent className="z-[160]">
                               <SelectItem value="easy" className="font-bold text-xs">🟢 সহজ মান (Easy - প্রাথমিক ধারণা ও মূল বই)</SelectItem>
                               <SelectItem value="medium" className="font-bold text-xs">🟡 মধ্যম মান (Medium - বোর্ড পরীক্ষার আদর্শ মান)</SelectItem>
                               <SelectItem value="hard" className="font-bold text-xs">🔴 কঠিন মান (Hard - উচ্চতর চিন্তন ও বিশ্লেষণ)</SelectItem>
@@ -4239,7 +4272,7 @@ function CreateLectureSheetContent() {
                             <SelectTrigger className="h-9 font-bold text-xs bg-slate-50 border-purple-200">
                               <SelectValue />
                             </SelectTrigger>
-                            <SelectContent>
+                            <SelectContent className="z-[160]">
                               <SelectItem value="bullet_points" className="font-bold text-xs">
                                 {(() => {
                                   const cat = getSubjectCategory(aiAssistantSubject || '');
@@ -4274,6 +4307,94 @@ function CreateLectureSheetContent() {
                               </SelectItem>
                             </SelectContent>
                           </Select>
+
+                          {/* নির্দিষ্ট টপিক (ঐচ্ছিক) */}
+                          <div className="space-y-1 pt-1">
+                            <label className="text-[11px] font-black text-slate-700">🎯 নির্দিষ্ট টপিক / অংশ (ঐচ্ছিক):</label>
+                            <Input
+                              value={aiNoteOptions.focusTopic}
+                              onChange={(e) => setAiNoteOptions(prev => ({ ...prev, focusTopic: e.target.value }))}
+                              placeholder="যেমন: সেটের প্রকারভেদ বা নিউটনের ২য় সূত্র (খালি রাখলে পুরো অধ্যায়)"
+                              className="h-8 text-xs font-bold bg-slate-50 border-purple-200"
+                            />
+                          </div>
+
+                          {/* নোটের ব্যাপ্তি ও ভাষার ধরন */}
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+                            <div className="space-y-1">
+                              <label className="text-[11px] font-black text-slate-700">📏 নোটের ব্যাপ্তি / গভীরতা:</label>
+                              <Select
+                                value={aiNoteOptions.length}
+                                onValueChange={(v: 'short' | 'standard' | 'detailed') => setAiNoteOptions(prev => ({ ...prev, length: v }))}
+                              >
+                                <SelectTrigger className="h-8 text-xs font-bold bg-slate-50 border-purple-200">
+                                  <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent className="z-[160]">
+                                  <SelectItem value="short" className="text-xs font-bold">⚡ সংক্ষিপ্ত রিভিশন (১–২ পাতা)</SelectItem>
+                                  <SelectItem value="standard" className="text-xs font-bold">📘 আদর্শ লেকচার শিট (৩–৫ পাতা)</SelectItem>
+                                  <SelectItem value="detailed" className="text-xs font-bold">📚 বিস্তারিত সেলফ-স্টাডি (৬+ পাতা)</SelectItem>
+                                </SelectContent>
+                              </Select>
+                            </div>
+                            <div className="space-y-1">
+                              <label className="text-[11px] font-black text-slate-700">🗣️ ভাষার ধরন:</label>
+                              <Select
+                                value={aiNoteOptions.tone}
+                                onValueChange={(v: 'simple' | 'academic') => setAiNoteOptions(prev => ({ ...prev, tone: v }))}
+                              >
+                                <SelectTrigger className="h-8 text-xs font-bold bg-slate-50 border-purple-200">
+                                  <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent className="z-[160]">
+                                  <SelectItem value="simple" className="text-xs font-bold">💡 সহজ ও প্রাঞ্জল (নিজে বোঝার মতো)</SelectItem>
+                                  <SelectItem value="academic" className="text-xs font-bold">🎓 একাডেমিক ও বোর্ড স্ট্যান্ডার্ড</SelectItem>
+                                </SelectContent>
+                              </Select>
+                            </div>
+                          </div>
+
+                          {/* নোটের উপাদান চেকলিস্ট */}
+                          <div className="p-2.5 rounded-lg border border-purple-200 bg-purple-50/40 space-y-2">
+                            <label className="text-[11px] font-black text-purple-900 block">✅ নোটে যা যা যুক্ত থাকবে:</label>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-xs font-bold text-slate-700">
+                              <label className="flex items-center gap-2 cursor-pointer">
+                                <Checkbox checked={aiNoteOptions.includeDiagrams} onCheckedChange={(c) => setAiNoteOptions(prev => ({ ...prev, includeDiagrams: !!c }))} />
+                                <span>পাঠ্যবইয়ের অরিজিনাল চিত্র / ডায়াগ্রাম</span>
+                              </label>
+                              <label className="flex items-center gap-2 cursor-pointer">
+                                <Checkbox checked={aiNoteOptions.includeRealLifeExamples} onCheckedChange={(c) => setAiNoteOptions(prev => ({ ...prev, includeRealLifeExamples: !!c }))} />
+                                <span>বাস্তব ও বিজ্ঞানসম্মত উদাহরণ</span>
+                              </label>
+                              <label className="flex items-center gap-2 cursor-pointer">
+                                <Checkbox checked={aiNoteOptions.includeFormulasBox} onCheckedChange={(c) => setAiNoteOptions(prev => ({ ...prev, includeFormulasBox: !!c }))} />
+                                <span>মূল সূত্র ও শর্টকাট টিপস বক্স</span>
+                              </label>
+                              <label className="flex items-center gap-2 cursor-pointer">
+                                <Checkbox checked={aiNoteOptions.includeComparisonTable} onCheckedChange={(c) => setAiNoteOptions(prev => ({ ...prev, includeComparisonTable: !!c }))} />
+                                <span>তুলনামূলক ছক / পার্থক্য টেবিল</span>
+                              </label>
+                              <label className="flex items-center gap-2 cursor-pointer">
+                                <Checkbox checked={aiNoteOptions.includeSolvedProblems} onCheckedChange={(c) => setAiNoteOptions(prev => ({ ...prev, includeSolvedProblems: !!c }))} />
+                                <span>সমাধানকৃত সমস্যা ও বাড়ির কাজ</span>
+                              </label>
+                              <label className="flex items-center gap-2 cursor-pointer">
+                                <Checkbox checked={aiNoteOptions.includeBoardMistakes} onCheckedChange={(c) => setAiNoteOptions(prev => ({ ...prev, includeBoardMistakes: !!c }))} />
+                                <span>বোর্ডের সাধারণ ভুল ও সতর্কতা</span>
+                              </label>
+                            </div>
+                          </div>
+
+                          {/* বিশেষ নির্দেশনা */}
+                          <div className="space-y-1">
+                            <label className="text-[11px] font-black text-slate-700">✍️ বিশেষ নির্দেশনা (ঐচ্ছিক):</label>
+                            <Input
+                              value={aiAssistantPrompt}
+                              onChange={(e) => setAiAssistantPrompt(e.target.value)}
+                              placeholder="যেমন: সংজ্ঞাগুলো বক্স করে দিবে এবং প্রতিটি সূত্রে একক-মাত্রা উল্লেখ করবে"
+                              className="h-8 text-xs font-bold bg-slate-50 border-purple-200"
+                            />
+                          </div>
                         </div>
                       )}
 
@@ -5080,6 +5201,91 @@ function CreateLectureSheetContent() {
 
               {/* ট্যাব কন্টেন্ট কনটেইনার */}
               <div className="flex-1 overflow-hidden flex flex-col">
+                {/* শ্রেণি, বিষয় ও অধ্যায় সেট করার প্যানেল */}
+                <div className="border-b border-slate-200 bg-slate-50/80 px-3 py-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setSidebarMetaOpen(v => !v)}
+                    className="w-full flex items-center justify-between text-[11px] font-black text-indigo-900"
+                  >
+                    <span>শ্রেণি, বিষয় ও অধ্যায়</span>
+                    <span className="text-[10px] text-indigo-600">{sidebarMetaOpen ? 'লুকান ▲' : 'দেখান ▼'}</span>
+                  </button>
+                  {sidebarMetaOpen && (
+                    <div className="mt-2 space-y-1.5">
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <div>
+                          <label className="text-[10px] font-bold text-slate-500 block mb-0.5">শ্রেণি</label>
+                          <Select
+                            value={data.classId || ''}
+                            onValueChange={(v) => {
+                              const availSubs = getSubjectsForClass(v);
+                              const nextSub = availSubs.includes(data.subject) ? data.subject : (availSubs[0] || '');
+                              const availChaps = nextSub ? getChaptersForSubject(v, nextSub) : [];
+                              const nextTop = availChaps.includes(data.topic) ? data.topic : '';
+                              setData(prev => ({ ...prev, classId: v, subject: nextSub, topic: nextTop }));
+                            }}
+                          >
+                            <SelectTrigger className="h-7 text-[11px] font-bold bg-white border-slate-300 px-2">
+                              <SelectValue placeholder="শ্রেণি" />
+                            </SelectTrigger>
+                            <SelectContent>
+                              {CLASSES.map(c => (
+                                <SelectItem key={c.id} value={c.id} className="text-xs font-bold">{c.label} শ্রেণি</SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                        </div>
+                        <div>
+                          <label className="text-[10px] font-bold text-slate-500 block mb-0.5">বিষয়</label>
+                          <Select
+                            value={data.subject || ''}
+                            disabled={!data.classId}
+                            onValueChange={(v) => {
+                              const availChaps = data.classId ? getChaptersForSubject(data.classId, v) : [];
+                              const nextTop = availChaps.includes(data.topic) ? data.topic : '';
+                              setData(prev => ({ ...prev, subject: v, topic: nextTop }));
+                            }}
+                          >
+                            <SelectTrigger className="h-7 text-[11px] font-bold bg-white border-slate-300 px-2">
+                              <SelectValue placeholder="বিষয়" />
+                            </SelectTrigger>
+                            <SelectContent className="max-h-56">
+                              {subjects.map(sub => (
+                                <SelectItem key={sub} value={sub} className="text-xs font-bold">{sub}</SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                        </div>
+                      </div>
+                      <div>
+                        <label className="text-[10px] font-bold text-slate-500 block mb-0.5">অধ্যায় / টপিক</label>
+                        {chapters.length > 0 ? (
+                          <Select
+                            value={data.topic || ''}
+                            onValueChange={(v) => setData(prev => ({ ...prev, topic: v }))}
+                          >
+                            <SelectTrigger className="h-7 text-[11px] font-bold bg-white border-slate-300 px-2">
+                              <SelectValue placeholder="অধ্যায় নির্বাচন করুন" />
+                            </SelectTrigger>
+                            <SelectContent className="max-h-56">
+                              {chapters.map(ch => (
+                                <SelectItem key={ch} value={ch} className="text-xs font-bold">{ch}</SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                        ) : (
+                          <Input
+                            value={data.topic || ''}
+                            onChange={(e) => setData(prev => ({ ...prev, topic: e.target.value }))}
+                            placeholder="অধ্যায় / শিরোনাম লিখুন"
+                            className="h-7 text-[11px] font-bold bg-white border-slate-300 px-2"
+                          />
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
                 {sidebarTab === 'watermark' ? (
                   <div className="flex-1 overflow-y-auto p-4 space-y-4 custom-scrollbar text-xs">
                     <div className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/50 space-y-4">
@@ -5322,7 +5528,7 @@ function CreateLectureSheetContent() {
                     <div className="relative z-10 flex flex-col h-full text-black">
                       <header className="text-center border-b-2 border-black pb-1 mb-2">
                         <h1 className="font-black text-[23px] text-black leading-tight">{data.institution || softwareConfig?.appName || 'টপ গ্রেড টিউটোরিয়ালস'}</h1>
-                        <div className="flex justify-center gap-8 text-[10pt] font-bold mt-1"><span>শ্রেণি: {CLASSES.find(c => c.id === data.classId)?.label || ''} শ্রেণি</span><span>বিষয়: {data.subject}</span></div>
+                        <div className="flex justify-center gap-8 text-[10pt] font-bold mt-1">{data.classId ? <span>শ্রেণি: {CLASSES.find(c => c.id === data.classId)?.label || ''} শ্রেণি</span> : null}{data.subject ? <span>বিষয়: {data.subject}</span> : null}</div>
                       </header>
                       {idx === 0 && <h2 className="text-[13pt] font-bold text-center underline uppercase mb-4">{data.topic || 'লেকচার শিট'}</h2>}
                       <EditableContentArea

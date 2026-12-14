@@ -490,6 +490,17 @@ export interface ExpandLectureContentInput {
   questionCounts?: QuestionTypeCounts;
   totalQuestions?: number;
   type?: 'bullet_points' | 'detailed' | 'qa' | 'formula_examples';
+  noteOptions?: {
+    focusTopic?: string;
+    length?: 'short' | 'standard' | 'detailed';
+    tone?: 'simple' | 'academic';
+    includeDiagrams?: boolean;
+    includeRealLifeExamples?: boolean;
+    includeFormulasBox?: boolean;
+    includeComparisonTable?: boolean;
+    includeSolvedProblems?: boolean;
+    includeBoardMistakes?: boolean;
+  };
   includeDiagrams?: boolean;
   diagramQuestionTypes?: Array<'creative' | 'short' | 'mcq'>;
   selectedBoardItems?: Array<{
@@ -1154,20 +1165,58 @@ ${questionsRequirement}
      * প্রতিটি টপিকের সাথে পর্যাপ্ত বাস্তব বা গাণিতিক উদাহরণ ও ধাপে ধাপে পূর্ণাঙ্গ সমাধান (দেওয়া আছে → সূত্র → হিসাব → এককসহ উত্তর)
      * বোর্ড পরীক্ষায় আসা অনুধাবন প্রশ্ন, ব্যতিক্রম ও সাধারণ ভুল এড়ানোর পরামর্শ।`;
 
+    const nOpts = input.noteOptions;
+    const focusLine = nOpts?.focusTopic?.trim() ? `নির্দিষ্ট ফোকাস টপিক (শুধু এই অংশের ওপর গভীর নোট তৈরি করো): "${nOpts.focusTopic.trim()}"` : '';
+    const lengthMap: Record<string, string> = {
+      short: 'সংক্ষিপ্ত রিভিশন নোট (১–২ পাতার উপযোগী, শুধু মূল পয়েন্ট, সংজ্ঞা ও সূত্র)।',
+      standard: 'আদর্শ পূর্ণাঙ্গ লেকচার শিট (৩–৫ পাতার উপযোগী, পরিপাটি প্যারা ও উদাহরণসহ)।',
+      detailed: 'বিস্তারিত সেলফ-স্টাডি গাইড (৬+ পাতার উপযোগী, অধ্যায়ের শুরু থেকে শেষ পর্যন্ত প্রতিটি উপ-টপিকের গভীর ব্যাখ্যা)।',
+    };
+    const lengthLine = lengthMap[nOpts?.length || 'standard'];
+    const toneLine = nOpts?.tone === 'academic'
+      ? 'ভাষার ধরন: প্রমিত একাডেমিক ও বোর্ড পরীক্ষার সৃজনশীল/অনুধাবনমূলক উত্তরের উপযোগী মানসম্মত ভাষা।'
+      : 'ভাষার ধরন: একদম সহজ, প্রাঞ্জল ও শিক্ষার্থী-বান্ধব ভাষা, যেন দুর্বল শিক্ষার্থীও শিক্ষকের সাহায্য ছাড়াই সহজে বুঝতে পারে।';
+
+    const includedSections: string[] = [];
+    if (!nOpts || nOpts.includeDiagrams !== false) {
+      includedSections.push('• প্রতিটি উপযুক্ত টপিকে পাঠ্যবইয়ের অরিজিনাল পরিচ্ছন্ন সাদা-কালো SVG চিত্র (<svg viewBox="0 0 360 220" width="280" ...>...</svg>) ও নিচে চিত্রের ক্যাপশন যুক্ত করবে।');
+    }
+    if (!nOpts || nOpts.includeRealLifeExamples !== false) {
+      includedSections.push('• প্রতিটি মূল ধারণার সাথে বাস্তব জীবনের ও বিজ্ঞানসম্মত উদাহরণ পরিষ্কার অনুচ্ছেদ বা সবুজ বর্ডার বক্সে যুক্ত করবে।');
+    }
+    if (!nOpts || nOpts.includeFormulasBox !== false) {
+      includedSections.push('• মূল সূত্র, এস.আই একক, মাত্রা ও মনে রাখার শর্টকাট টিপস আলাদা হাইলাইটেড বক্সে দেবে।');
+    }
+    if (!nOpts || nOpts.includeComparisonTable !== false) {
+      includedSections.push('• গুরুত্বপূর্ণ পার্থক্য বা শ্রেণিবিভাগ পরিচ্ছন্ন HTML <table> ছক আকারে উপস্থাপন করবে।');
+    }
+    if (!nOpts || nOpts.includeSolvedProblems !== false) {
+      includedSections.push('• বোর্ড মানের সমাধানকৃত গাণিতিক/প্রয়োগমূলক সমস্যা (দেওয়া আছে → সূত্র → হিসাব → উত্তর) এবং শেষে অনুশীলনের জন্য ২–৩টি বাড়ির কাজ যুক্ত করবে।');
+    }
+    if (!nOpts || nOpts.includeBoardMistakes !== false) {
+      includedSections.push('• বোর্ড পরীক্ষায় শিক্ষার্থীরা যে সাধারণ ভুলগুলো করে ও তা এড়ানোর সতর্কতা আলাদা অনুচ্ছেদে উল্লেখ করবে।');
+    }
+
     prompt = `তুমি বাংলাদেশের জাতীয় শিক্ষাক্রম ও পাঠ্যপুস্তক বোর্ড (NCTB)-এর একজন শীর্ষস্থানীয় অভিজ্ঞ শ্রেণিশিক্ষক ও খ্যাতনামা পাঠ্যবই সম্পাদক।
 শিক্ষার্থীরা যেন এই লেকচার শিট পড়েই সম্পূর্ণ বিষয়টি স্পষ্টভাবে বুঝে যায় এবং আর কোনো বই বা শিক্ষকের দ্বারস্থ হতে না হয়—সেভাবে একটি মানব-লিখিত মানসম্পন্ন, স্বয়ংসম্পূর্ণ ও প্রিন্ট-উপযোগী লেকচার শিট রচনা করো।
 প্রতিষ্ঠান: "টপ গ্রেড টিউটোরিয়ালস"
 শ্রেণি: ${input.className || 'সাধারণ'} শ্রেণি
 বিষয়: ${input.subject || 'সাধারণ'}
 ${input.chapter ? `অধ্যায়/পরিচ্ছেদ: ${input.chapter}` : ''}
-টপিক/নির্দেশনা: "${input.topicPrompt || ''}"
+${focusLine}
+${input.topicPrompt ? `শিক্ষকের বিশেষ নির্দেশনা: "${input.topicPrompt}"` : ''}
 কন্টেন্টের ধরণ: ${styleDesc}
+নোটের ব্যাপ্তি: ${lengthLine}
+${toneLine}
+
+অবশ্যই অন্তর্ভুক্ত করতে হবে:
+${includedSections.join('\n')}
 
 কঠোর ও অলঙ্ঘনীয় নিয়মাবলী (১০০% বাধ্যতামূলক):
 ${notesRuleBySubject}
 ২. AI-এর মতো কোনো কৃত্রিম ভূমিকা বা সম্ভাষণ ("অবশ্যই", "নিচে দেওয়া হলো", "আশা করি...") বা দায়সারা সংক্ষেপণ ("ইত্যাদি অনেক কিছু", "...") রাখবে না—সরাসরি প্রিন্ট-যোগ্য পরিচ্ছন্ন পাঠ্য শুরু করো।
-৩. কাঁচা মার্কডাউন শিরোনাম (#, ##) ব্যবহার করবে না; গুরুত্বপূর্ণ শিরোনাম বা শব্দ হাইলাইট করতে <strong>...</strong> অথবা সরাসরি পরিষ্কার অনুচ্ছেদ ও টেবিল ব্যবহার করবে।
-৪. প্রমিত বাংলা এবং বৈজ্ঞানিক/গাণিতিক চিহ্নের সঠিক রূপ ($...$ এবং $$...$$ KaTeX সহ) ব্যবহার করো।`;
+৩. প্রতিটি টপিক অবশ্যই আলাদা আলাদা পরিচ্ছন্ন প্যারাগ্রাফে (<p>...</p>) সাজাবে (টপিক শিরোনাম আলাদা <p>, সংজ্ঞা ও ব্যাখ্যা আলাদা <p>, উদাহরণ ও সমাধান আলাদা <p>, টিপস আলাদা <p>)—কখনোই একাধিক টপিক বা সব তথ্য একসাথে এক প্যারায় গাদাগাদি করবে না। কাঁচা মার্কডাউন শিরোনাম (#, ##) বা * ব্যবহার করবে না; গুরুত্বপূর্ণ শিরোনাম হাইলাইট করতে <strong>...</strong> ও পরিষ্কার HTML <p>, <table> ব্যবহার করবে।
+৪. প্রমিত বাংলা এবং বৈজ্ঞানিক/গাণিতিক চিহ্নের সঠিক রূপ ($...$ এবং $...$ KaTeX সহ) ব্যবহার করো।`;
   }
 
   const isEngMode = category === 'english_1st' || category === 'english_2nd';
