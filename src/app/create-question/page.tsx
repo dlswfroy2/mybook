@@ -1075,8 +1075,8 @@ function CreateQuestionContent() {
   }
 
   return (
-    <div className="max-w-[1400px] mx-auto space-y-6 sm:space-y-8 px-2.5 sm:px-4 md:px-6 pb-36 sm:pb-16 font-kalpurush w-full max-w-full overflow-x-hidden box-border">
-      <div className={cn("no-print space-y-6 sm:space-y-8 w-full max-w-full overflow-x-hidden", isPrintMode && "hidden")}>
+    <div className="max-w-[1400px] mx-auto space-y-6 sm:space-y-8 px-2.5 sm:px-4 md:px-6 pb-36 sm:pb-16 font-kalpurush w-full max-w-full overflow-x-clip box-border">
+      <div className={cn("no-print space-y-6 sm:space-y-8 w-full max-w-full overflow-x-clip", isPrintMode && "hidden")}>
         {/* Header */}
         <header className="flex flex-col xl:flex-row xl:items-center justify-between gap-4 border-b pb-4 w-full max-w-full">
           <div className="flex items-center gap-3 sm:gap-4">
@@ -1146,7 +1146,7 @@ function CreateQuestionContent() {
         {/* 2-Column Layout: Left Sidebar + Right Main Editor Area */}
         <div className="flex flex-col lg:flex-row gap-6 lg:gap-8 items-start">
           {/* Left Sidebar: Controls & AI Actions */}
-          <aside className="w-full lg:w-80 shrink-0 space-y-6 lg:sticky lg:top-24">
+          <aside className="w-full lg:w-80 shrink-0 space-y-6 lg:sticky lg:top-24 lg:max-h-[calc(100vh-140px)] lg:overflow-y-auto no-scrollbar">
             <Card className="shadow-md border-indigo-100 border-2">
               <CardHeader className="bg-indigo-50/60 border-b py-3">
                 <CardTitle className="text-base flex items-center gap-2 font-bold text-indigo-900">

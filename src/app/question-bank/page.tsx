@@ -2764,7 +2764,7 @@ export default function QuestionBankPage() {
 
         {/* Floating Category Filter Tabs Banner */}
         <div className="bg-indigo-950 text-white rounded-xl p-3 sm:p-4 shadow-md flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 text-xs font-bold">
+          <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-1.5 sm:gap-2 text-xs font-bold w-full sm:w-auto">
             {/* Tab 1: All */}
             <button
               type="button"
@@ -2855,7 +2855,7 @@ export default function QuestionBankPage() {
               size="sm"
               variant="ghost"
               onClick={handleClearSelection}
-              className="text-xs font-bold h-8 text-indigo-200 hover:text-white hover:bg-indigo-800"
+              className="text-[11px] sm:text-xs font-bold h-8 text-indigo-100 bg-white/10 border border-white/20 hover:text-white hover:bg-indigo-800 w-full sm:w-auto justify-center"
             >
               নির্বাচন মুছুন
             </Button>
@@ -2863,14 +2863,14 @@ export default function QuestionBankPage() {
               size="sm"
               onClick={handleOpenLectureSheetDialog}
               disabled={selectedIds.size === 0 && selectedChapter === 'all'}
-              className="bg-teal-600 hover:bg-teal-700 text-white font-black text-xs h-8 px-3 gap-1.5 shadow"
+              className="bg-teal-600 hover:bg-teal-700 text-white font-black text-[11px] sm:text-xs h-8 px-2.5 sm:px-3 gap-1.5 shadow w-full sm:w-auto justify-center"
             >
               <BookOpen className="w-3.5 h-3.5" /> লেকচার শিট তৈরি করুন
             </Button>
             <Button
               size="sm"
               onClick={() => setAnswerSheetModalOpen(true)}
-              className="bg-amber-600 hover:bg-amber-700 text-white font-black text-xs h-8 px-3 gap-1.5 shadow"
+              className="bg-amber-600 hover:bg-amber-700 text-white font-black text-[11px] sm:text-xs h-8 px-2.5 sm:px-3 gap-1.5 shadow w-full sm:w-auto justify-center"
             >
               <Sparkles className="w-3.5 h-3.5" /> উত্তরপত্র AI
             </Button>
@@ -2878,7 +2878,7 @@ export default function QuestionBankPage() {
               size="sm"
               onClick={handleOpenSetupModal}
               disabled={selectedIds.size === 0}
-              className="bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs h-8 px-4 gap-1.5 shadow"
+              className="col-span-2 sm:col-span-1 bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs h-8 px-4 gap-1.5 shadow w-full sm:w-auto justify-center"
             >
               <Printer className="w-3.5 h-3.5" /> সরাসরি প্রিন্ট করুন ({toBengaliNumber(selectedIds.size)})
             </Button>

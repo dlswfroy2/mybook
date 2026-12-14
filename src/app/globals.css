@@ -56,11 +56,11 @@
     @apply border-border;
   }
   html {
-    overflow-x: hidden;
+    overflow-x: clip;
     max-width: 100vw;
   }
   body {
-    @apply bg-background text-foreground overflow-x-hidden;
+    @apply bg-background text-foreground overflow-x-clip;
     max-width: 100vw;
     font-family: 'Kalpurush', 'Inter', sans-serif;
   }
