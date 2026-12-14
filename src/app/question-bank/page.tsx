@@ -1224,12 +1224,56 @@ export default function QuestionBankPage() {
       .map(q => q.chapter)
       .filter(Boolean);
 
-    // Merge and deduplicate using isSameChapter
+    // Merge canonical textbook chapters first, then any custom stored chapters
     const list: string[] = [];
-    [...storedChapters, ...rawChapters].forEach(ch => {
+    [...rawChapters, ...storedChapters].forEach(ch => {
       if (!list.some(existing => isSameChapter(existing, ch))) {
         list.push(ch);
       }
+    });
+
+    // Sort chapters sequentially (১ম/প্রথম -> 1, ২য়/দ্বিতীয় -> 2, ..., সপ্তদশ -> 17, etc.)
+    const getChapterOrder = (ch: string): number => {
+      const ordMap: Array<[RegExp, number]> = [
+        [/(?:^|\s)(?:প্রথম|১ম|1st)(?=\s|$|:)/i, 1],
+        [/(?:^|\s)(?:দ্বিতীয়|২য়|2nd)(?=\s|$|:)/i, 2],
+        [/(?:^|\s)(?:তৃতীয়|৩য়|3rd)(?=\s|$|:)/i, 3],
+        [/(?:^|\s)(?:চতুর্থ|৪র্থ|4th)(?=\s|$|:)/i, 4],
+        [/(?:^|\s)(?:পঞ্চম|৫ম|5th)(?=\s|$|:)/i, 5],
+        [/(?:^|\s)(?:ষষ্ঠ|৬ষ্ঠ|6th)(?=\s|$|:)/i, 6],
+        [/(?:^|\s)(?:সপ্তম|৭ম|7th)(?=\s|$|:)/i, 7],
+        [/(?:^|\s)(?:অষ্টম|৮ম|8th)(?=\s|$|:)/i, 8],
+        [/(?:^|\s)(?:নবম|৯ম|9th)(?=\s|$|:)/i, 9],
+        [/(?:^|\s)(?:দশম|১০ম|10th)(?=\s|$|:)/i, 10],
+        [/(?:^|\s)(?:একাদশ|১১শ|11th)(?=\s|$|:)/i, 11],
+        [/(?:^|\s)(?:দ্বাদশ|১২শ|12th)(?=\s|$|:)/i, 12],
+        [/(?:^|\s)(?:ত্রয়োদশ|১৩শ|13th)(?=\s|$|:)/i, 13],
+        [/(?:^|\s)(?:চতুর্দশ|১৪শ|14th)(?=\s|$|:)/i, 14],
+        [/(?:^|\s)(?:পঞ্চদশ|১৫শ|15th)(?=\s|$|:)/i, 15],
+        [/(?:^|\s)(?:ষোড়শ|১৬শ|16th)(?=\s|$|:)/i, 16],
+        [/(?:^|\s)(?:সপ্তদশ|১৭শ|17th)(?=\s|$|:)/i, 17],
+        [/(?:^|\s)(?:অষ্টাদশ|১৮শ|18th)(?=\s|$|:)/i, 18],
+        [/(?:^|\s)(?:ঊনবিংশ|১৯শ|19th)(?=\s|$|:)/i, 19],
+        [/(?:^|\s)(?:বিংশ|২০শ|20th)(?=\s|$|:)/i, 20],
+      ];
+      for (const [re, num] of ordMap) {
+        if (re.test(ch)) return num;
+      }
+      const bnDigits = ['০', '১', '২', '৩', '৪', '৫', '৬', '৭', '৮', '৯'];
+      const m = ch.match(/([০-৯0-9]+)/);
+      if (m) {
+        const eng = m[1].replace(/[০-৯]/g, d => String(bnDigits.indexOf(d)));
+        const n = parseInt(eng, 10);
+        if (!isNaN(n)) return n;
+      }
+      return 9999;
+    };
+
+    list.sort((a, b) => {
+      const oa = getChapterOrder(a);
+      const ob = getChapterOrder(b);
+      if (oa !== ob) return oa - ob;
+      return a.localeCompare(b, 'bn');
     });
 
     return list;
