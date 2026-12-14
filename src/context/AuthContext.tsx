@@ -43,11 +43,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
   const [loading, setLoading] = useState(true);
 
-  // Safety fallback timeout to prevent infinite auth hanging on cold/stalled network
+  // Hydrate cached user immediately on mount for instant offline/online section opening
   useEffect(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        const cached = localStorage.getItem('topgrade_cached_auth_user_v1');
+        if (cached) {
+          const parsed = JSON.parse(cached);
+          if (parsed && parsed.uid) {
+            setUser(parsed);
+            setLoading(false);
+          }
+        }
+      } catch {}
+    }
     const timer = setTimeout(() => {
       setLoading(false);
-    }, 1500); // Reduced from 3500ms to 1500ms for faster page load
+    }, 1500);
     return () => clearTimeout(timer);
   }, []);
 
@@ -114,6 +126,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
               userData.permissions = availablePermissions.map(p => p.id);
             }
             
+            if (typeof window !== 'undefined') {
+              try {
+                localStorage.setItem('topgrade_cached_auth_user_v1', JSON.stringify(userData));
+              } catch {}
+            }
             setUser(prev => {
                 // Prevent unnecessary global re-renders if core permission data hasn't changed
                 // This stops the "flicker/reload" caused by heartbeat timestamp updates
@@ -156,6 +173,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           }
         };
       } else {
+        if (typeof window !== 'undefined') {
+          try {
+            localStorage.removeItem('topgrade_cached_auth_user_v1');
+          } catch {}
+        }
         setUser(null);
         setLoading(false);
       }

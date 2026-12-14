@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState, useMemo } from 'react';
 import { initializeApp, getApps, getApp, FirebaseApp } from 'firebase/app';
-import { initializeFirestore, getFirestore, Firestore, memoryLocalCache, setLogLevel } from 'firebase/firestore';
+import { initializeFirestore, getFirestore, Firestore, memoryLocalCache, persistentLocalCache, persistentMultipleTabManager, setLogLevel } from 'firebase/firestore';
 import { getAuth, Auth } from 'firebase/auth';
 import { getStorage, FirebaseStorage } from 'firebase/storage';
 import { Loader2 } from 'lucide-react';
@@ -39,15 +39,22 @@ function getFirebaseInstances() {
        */
       try {
         window.__FIREBASE_FIRESTORE__ = initializeFirestore(app, {
-          localCache: memoryLocalCache(),
-          experimentalForceLongPolling: true,
+          localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }),
+          experimentalAutoDetectLongPolling: true,
         });
       } catch (e) {
-        console.warn("Firestore re-initialization fallback to getFirestore:", e);
         try {
-          window.__FIREBASE_FIRESTORE__ = getFirestore(app);
-        } catch (err) {
-          console.warn("Firestore fallback error:", err);
+          window.__FIREBASE_FIRESTORE__ = initializeFirestore(app, {
+            localCache: memoryLocalCache(),
+            experimentalAutoDetectLongPolling: true,
+          });
+        } catch (e2) {
+          console.warn("Firestore re-initialization fallback to getFirestore:", e2);
+          try {
+            window.__FIREBASE_FIRESTORE__ = getFirestore(app);
+          } catch (err) {
+            console.warn("Firestore fallback error:", err);
+          }
         }
       }
 
@@ -92,18 +99,7 @@ export const FirebaseClientProvider: React.FC<{ children: React.ReactNode }> = (
   const instances = useMemo(() => getFirebaseInstances(), []);
 
   useEffect(() => {
-    // Clean up any stale/corrupted leftover Firestore IndexedDB stores silently
-    if (typeof window !== 'undefined' && typeof window.indexedDB?.databases === 'function') {
-      window.indexedDB.databases().then((dbs) => {
-        dbs.forEach((dbInfo) => {
-          if (dbInfo.name && dbInfo.name.startsWith('firestore/')) {
-            try {
-              window.indexedDB.deleteDatabase(dbInfo.name);
-            } catch {}
-          }
-        });
-      }).catch(() => {});
-    }
+    // Persistent Firestore IndexedDB cache is preserved for instant offline/online access
     // getFirebaseInstances() is synchronous - set initialized immediately on mount
     setIsInitialized(true);
   }, []);

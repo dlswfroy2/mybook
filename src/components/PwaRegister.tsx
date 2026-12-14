@@ -1,9 +1,12 @@
 "use client";
 
 import { useEffect, useState } from 'react';
+import { useRouter } from 'next/navigation';
+import { syncPendingBankQuestionsInBackground } from '@/lib/question-bank-storage';
 import { WifiOff, Wifi } from 'lucide-react';
 
 export function PwaRegister() {
+  const router = useRouter();
   const [isOffline, setIsOffline] = useState(false);
   const [showReconnected, setShowReconnected] = useState(false);
 
@@ -32,11 +35,46 @@ export function PwaRegister() {
       });
     }
 
-    // 3. Online/Offline Listeners
+    // 3. Idle prefetch of all main sections so every option opens instantly on low-end devices
+    const routesToPrefetch = [
+      '/', '/question-bank', '/create-question', '/create-lecture-sheet',
+      '/my-questions', '/board-books', '/whiteboard', '/student-list',
+      '/add-student', '/student-profile', '/attendance', '/attendance-report',
+      '/results', '/results-upload', '/view-results', '/accounts',
+      '/staff', '/routines', '/documents', '/diary', '/messaging',
+      '/notices-management', '/settings', '/omr-sheet', '/omr-results',
+      '/online-exam', '/lesson-planner', '/calendar'
+    ];
+    let prefetchTimer: any = null;
+    const schedulePrefetch = () => {
+      let idx = 0;
+      const step = () => {
+        if (idx >= routesToPrefetch.length) return;
+        try {
+          router.prefetch(routesToPrefetch[idx++]);
+        } catch {}
+        prefetchTimer = setTimeout(step, 80);
+      };
+      prefetchTimer = setTimeout(step, 500);
+    };
+    if (typeof window !== 'undefined') {
+      if ('requestIdleCallback' in window) {
+        (window as any).requestIdleCallback(schedulePrefetch, { timeout: 2000 });
+      } else {
+        schedulePrefetch();
+      }
+      // Auto-sync any pending offline questions in background
+      if (navigator.onLine) {
+        setTimeout(() => { syncPendingBankQuestionsInBackground().catch(() => {}); }, 1500);
+      }
+    }
+
+    // 4. Online/Offline Listeners
     const handleOnline = () => {
       setIsOffline(false);
       setShowReconnected(true);
       setTimeout(() => setShowReconnected(false), 3000);
+      syncPendingBankQuestionsInBackground().catch(() => {});
     };
 
     const handleOffline = () => {
@@ -52,6 +90,7 @@ export function PwaRegister() {
     }
 
     return () => {
+      if (prefetchTimer) clearTimeout(prefetchTimer);
       if (typeof window !== 'undefined') {
         window.removeEventListener('online', handleOnline);
         window.removeEventListener('offline', handleOffline);

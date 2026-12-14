@@ -526,6 +526,33 @@ const QuestionRowMeta = React.memo(function QuestionRowMeta({
   );
 });
 
+const ProgressiveTableSentinel = React.memo(function ProgressiveTableSentinel({
+  onLoadMore,
+}: {
+  onLoadMore: () => void;
+}) {
+  const sentinelRef = React.useRef<HTMLTableRowElement | null>(null);
+  React.useEffect(() => {
+    const el = sentinelRef.current;
+    if (!el || typeof IntersectionObserver === 'undefined') return;
+    const obs = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          onLoadMore();
+        }
+      },
+      { rootMargin: '600px 0px' }
+    );
+    obs.observe(el);
+    return () => obs.disconnect();
+  }, [onLoadMore]);
+  return (
+    <tr ref={sentinelRef} aria-hidden="true">
+      <td colSpan={3} className="h-1 p-0 border-0" />
+    </tr>
+  );
+});
+
 const McqBankTableRow = React.memo(function McqBankTableRow({
   q,
   isChecked,
@@ -547,6 +574,7 @@ const McqBankTableRow = React.memo(function McqBankTableRow({
   return (
     <tr
       onClick={() => onToggle(q.id)}
+      style={{ contentVisibility: 'auto', containIntrinsicSize: 'auto 120px' }}
       className={cn(
         "border-b border-black hover:bg-indigo-50/40 cursor-pointer select-none",
         isChecked && "bg-indigo-50/70"
@@ -599,6 +627,7 @@ const CreativeBankTableRow = React.memo(function CreativeBankTableRow({
   return (
     <tr
       onClick={() => onToggle(q.id)}
+      style={{ contentVisibility: 'auto', containIntrinsicSize: 'auto 140px' }}
       className={cn(
         "border-b border-black hover:bg-indigo-50/40 cursor-pointer select-none",
         isChecked && "bg-indigo-50/70"
@@ -649,6 +678,7 @@ const ShortBankTableRow = React.memo(function ShortBankTableRow({
   return (
     <tr
       onClick={() => onToggle(q.id)}
+      style={{ contentVisibility: 'auto', containIntrinsicSize: 'auto 100px' }}
       className={cn(
         "border-b border-black hover:bg-indigo-50/40 cursor-pointer select-none",
         isChecked && "bg-indigo-50/70"
@@ -981,6 +1011,18 @@ export default function QuestionBankPage() {
     return () => { active = false; };
   }, [userLoading, user?.uid, reloadQuestions]);
 
+  // Instant live update whenever any question is saved anywhere in the app (no manual sync needed)
+  useEffect(() => {
+    const handleQbUpdated = () => {
+      const latest = getBankQuestions();
+      if (latest.length > 0) {
+        setQuestions(latest);
+      }
+    };
+    window.addEventListener('topgrade-qb-updated', handleQbUpdated);
+    return () => window.removeEventListener('topgrade-qb-updated', handleQbUpdated);
+  }, []);
+
   // Single real-time cloud listener (with fast 4s getDocs fallback if initial stream lags)
   useEffect(() => {
     if (!db || userLoading || !user?.uid) return;
@@ -1081,6 +1123,17 @@ export default function QuestionBankPage() {
     }
   }, [availableSubjects, selectedSubject]);
 
+  const deferredSearchQuery = React.useDeferredValue(searchQuery);
+  const [visibleMcqCount, setVisibleMcqCount] = useState(60);
+  const [visibleCreativeCount, setVisibleCreativeCount] = useState(60);
+  const [visibleShortCount, setVisibleShortCount] = useState(60);
+
+  useEffect(() => {
+    setVisibleMcqCount(60);
+    setVisibleCreativeCount(60);
+    setVisibleShortCount(60);
+  }, [selectedClass, selectedSubject, selectedChapter, selectedBoardNameFilter, selectedYearFilter, deferredSearchQuery, activeTab]);
+
   // Filtered Questions with robust chapter, separate board & year matching
   const filteredQuestions = useMemo(() => {
     return questions.filter(q => {
@@ -1095,8 +1148,8 @@ export default function QuestionBankPage() {
         const qYear = (q.year || '').trim();
         if (normalizeText(qYear) !== normalizeText(selectedYearFilter)) return false;
       }
-      if (searchQuery.trim()) {
-        const query = searchQuery.toLowerCase();
+      if (deferredSearchQuery.trim()) {
+        const query = deferredSearchQuery.toLowerCase();
         const matchContent = q.content.toLowerCase().includes(query);
         const matchChapter = q.chapter.toLowerCase().includes(query);
         const matchBoard = (q.board || '').toLowerCase().includes(query);
@@ -1105,7 +1158,7 @@ export default function QuestionBankPage() {
       }
       return true;
     });
-  }, [questions, selectedClass, selectedSubject, selectedChapter, selectedBoardNameFilter, selectedYearFilter, searchQuery]);
+  }, [questions, selectedClass, selectedSubject, selectedChapter, selectedBoardNameFilter, selectedYearFilter, deferredSearchQuery]);
 
   // Partitioned by type
   const mcqQuestions = useMemo(() => {
@@ -2436,7 +2489,7 @@ export default function QuestionBankPage() {
                 </tr>
               </thead>
               <tbody>
-                {mcqQuestions.map((q) => (
+                {mcqQuestions.slice(0, visibleMcqCount).map((q) => (
                   <McqBankTableRow
                     key={q.id}
                     q={q}
@@ -2446,6 +2499,9 @@ export default function QuestionBankPage() {
                     onDelete={handleDeleteQuestion}
                   />
                 ))}
+                {mcqQuestions.length > visibleMcqCount && (
+                  <ProgressiveTableSentinel onLoadMore={() => setVisibleMcqCount(c => c + 100)} />
+                )}
               </tbody>
             </table>
           </div>
@@ -2478,7 +2534,7 @@ export default function QuestionBankPage() {
                 </tr>
               </thead>
               <tbody>
-                {creativeQuestions.map((q) => (
+                {creativeQuestions.slice(0, visibleCreativeCount).map((q) => (
                   <CreativeBankTableRow
                     key={q.id}
                     q={q}
@@ -2489,6 +2545,9 @@ export default function QuestionBankPage() {
                     onDelete={handleDeleteQuestion}
                   />
                 ))}
+                {creativeQuestions.length > visibleCreativeCount && (
+                  <ProgressiveTableSentinel onLoadMore={() => setVisibleCreativeCount(c => c + 100)} />
+                )}
               </tbody>
             </table>
           </div>
@@ -2521,7 +2580,7 @@ export default function QuestionBankPage() {
                 </tr>
               </thead>
               <tbody>
-                {shortQuestions.map((q) => (
+                {shortQuestions.slice(0, visibleShortCount).map((q) => (
                   <ShortBankTableRow
                     key={q.id}
                     q={q}
@@ -2531,6 +2590,9 @@ export default function QuestionBankPage() {
                     onDelete={handleDeleteQuestion}
                   />
                 ))}
+                {shortQuestions.length > visibleShortCount && (
+                  <ProgressiveTableSentinel onLoadMore={() => setVisibleShortCount(c => c + 100)} />
+                )}
               </tbody>
             </table>
           </div>

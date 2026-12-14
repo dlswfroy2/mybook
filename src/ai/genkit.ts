@@ -32,23 +32,40 @@ export function getAvailableApiKeys(): string[] {
 }
 
 export const CANDIDATE_MODELS = [
-  'googleai/gemini-3-flash-preview',
-  'googleai/gemini-3.1-flash-lite',
   'googleai/gemini-flash-lite-latest',
   'googleai/gemini-flash-latest',
+  'googleai/gemini-3-flash-preview',
+  'googleai/gemini-3.1-flash-lite',
 ];
 
-export function createAiClient(apiKey: string, modelName = 'googleai/gemini-3-flash-preview') {
-  return genkit({
+const clientCache = new Map<string, ReturnType<typeof genkit>>();
+
+export function createAiClient(apiKey: string, modelName = 'googleai/gemini-flash-lite-latest') {
+  const cacheKey = `${apiKey}::${modelName}`;
+  const existing = clientCache.get(cacheKey);
+  if (existing) return existing;
+
+  const instance = genkit({
     plugins: [googleAI({ apiKey })],
     model: modelName,
   });
+
+  // Wrap generate with a 25s fast-failover timeout so stalled requests never hang
+  const origGenerate = instance.generate.bind(instance);
+  (instance as any).generate = (opts: any) => {
+    const timeoutMs = 25000;
+    return Promise.race([
+      origGenerate(opts),
+      new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error('AI request timed out after 25s')), timeoutMs)
+      ),
+    ]);
+  };
+
+  clientCache.set(cacheKey, instance);
+  return instance;
 }
 
 // Default client for single operations
 const keys = getAvailableApiKeys();
 export const ai = createAiClient(keys[0]);
-
-
-
-

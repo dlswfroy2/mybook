@@ -301,8 +301,11 @@ function saveLocalBankQuestions(list: BankQuestion[]) {
   const activeOnly = list.filter(q => q && q.id && q.content && !q.deleted);
   memoryCache = [...activeOnly];
 
-  // Always persist full list (all 11,000+ questions + diagrams) asynchronously to IndexedDB without blocking UI
+  // Always persist full list (all 500,000+ questions + diagrams) asynchronously to IndexedDB without blocking UI
   writeBankToIndexedDbAsync(activeOnly);
+  try {
+    window.dispatchEvent(new CustomEvent('topgrade-qb-updated'));
+  } catch {}
 
   if (!localStorageQuotaExceeded && activeOnly.length <= 800) {
     try {
@@ -724,6 +727,21 @@ export function addQuestionsToBank(
   const deletedIds = getLocalDeletedIds();
   const baseTimestamp = Date.now();
 
+  // Precompute O(1) lookup structures for 500,000+ scale
+  const dedupSet = new Set<string>();
+  const maxSerialByGroup = new Map<string, number>();
+  for (const q of existing) {
+    const cClass = String(q.classId).trim();
+    const cSubj = normalizeText(q.subject);
+    const cChap = normalizeText(q.chapter);
+    const cType = q.type || 'creative';
+    dedupSet.add(`${cClass}::${cSubj}::${cChap}::${cType}::${normalizeText(q.content)}`);
+    const gKey = `${cClass}::${cSubj}::${cType}`;
+    const prevMax = maxSerialByGroup.get(gKey) || 0;
+    const sNo = Number(q.serialNo) || 0;
+    if (sNo > prevMax) maxSerialByGroup.set(gKey, sNo);
+  }
+
   for (let idx = 0; idx < newItems.length; idx++) {
     const item = newItems[idx];
     const cleanClass = String(item.classId || '10').trim();
@@ -734,27 +752,19 @@ export function addQuestionsToBank(
 
     if (!cleanContent) continue;
 
-    // Dedup: skip if same type+subject+chapter+class and first 60 chars of content match
-    const contentKey = normalizeText(cleanContent).substring(0, 60);
-    const isDuplicate = existing.some(q =>
-      String(q.classId).trim() === cleanClass &&
-      normalizeText(q.subject) === normalizeText(cleanSubj) &&
-      normalizeText(q.chapter) === normalizeText(cleanChap) &&
-      q.type === cleanType &&
-      normalizeText(q.content).substring(0, 60) === contentKey
-    );
-    if (isDuplicate) {
+    // O(1) Dedup check
+    const normSubj = normalizeText(cleanSubj);
+    const normChap = normalizeText(cleanChap);
+    const contentKey = normalizeText(cleanContent);
+    const dedupKey = `${cleanClass}::${normSubj}::${normChap}::${cleanType}::${contentKey}`;
+    if (dedupSet.has(dedupKey)) {
       continue;
     }
+    dedupSet.add(dedupKey);
 
-    const matchingExisting = existing.filter(q =>
-      String(q.classId).trim() === cleanClass &&
-      normalizeText(q.subject) === normalizeText(cleanSubj) &&
-      q.type === cleanType
-    );
-
-    const maxSerial = matchingExisting.reduce((max, q) => Math.max(max, Number(q.serialNo) || 0), 0);
-    const newSerial = maxSerial + 1;
+    const gKey = `${cleanClass}::${normSubj}::${cleanType}`;
+    const newSerial = (maxSerialByGroup.get(gKey) || 0) + 1;
+    maxSerialByGroup.set(gKey, newSerial);
     const nowIso = new Date(baseTimestamp + idx).toISOString();
 
     const newQuestion: BankQuestion = {
@@ -920,4 +930,35 @@ export function clearQuestionsFromBank(
       batch.commit().catch((err) => console.warn('[QuestionBank] Cloud batch delete error:', err));
     }
   }
+}
+
+
+/**
+ * Automatically push any locally saved but unsynced questions to the server in the background
+ * (e.g. when reconnecting online or opening the app) without requiring manual Sync.
+ */
+export async function syncPendingBankQuestionsInBackground(providedDb?: Firestore | null): Promise<void> {
+  if (typeof window === 'undefined') return;
+  if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+  const db = getQuestionBankDb(providedDb);
+  const current = await loadBankFromIndexedDbCacheAsync();
+  const pending = current.filter(q => !q.syncedToCloud && !q.deleted);
+  if (pending.length === 0) return;
+
+  // Always mirror to local/server API
+  fetch('/api/question-bank', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ questions: pending }),
+  }).catch(() => {});
+
+  if (!db || !isFirebaseUserSignedIn()) return;
+  try {
+    const res = await pushQuestionsToCloudCollection(db, pending);
+    if (res.uploadedCount > 0) {
+      const pendingIds = new Set(pending.map(p => p.id));
+      const updated = current.map(q => (pendingIds.has(q.id) ? { ...q, syncedToCloud: true } : q));
+      saveLocalBankQuestions(updated);
+    }
+  } catch {}
 }

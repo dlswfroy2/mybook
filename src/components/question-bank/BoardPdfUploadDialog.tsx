@@ -403,7 +403,7 @@ export function BoardPdfUploadDialog({
 
         for (const item of items) {
           if (!item || !item.content) continue;
-          const key = `${item.type}|${normalizeText(item.content).slice(0, 60)}`;
+          const key = `${item.type}|${normalizeText(item.content)}`;
           if (seenKeys.has(key)) continue;
           seenKeys.add(key);
 
