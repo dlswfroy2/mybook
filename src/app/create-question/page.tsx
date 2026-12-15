@@ -1236,45 +1236,45 @@ function CreateQuestionContent() {
               <ArrowLeft className="w-4 h-4 shrink-0" /> <span>ফিরে যান</span>
             </Button>
 
-            <div className="grid grid-cols-2 sm:contents gap-2">
+            <div className="flex flex-nowrap items-center gap-2 overflow-x-auto no-scrollbar pb-1 sm:pb-0 sm:contents w-full">
               {canCreateQuestions && (
               <Button 
-                variant="outline" 
+                variant="default" 
                 onClick={handleSaveToQuestionBank} 
-                className="gap-1.5 font-bold border-indigo-300 text-indigo-800 bg-indigo-50/70 hover:bg-indigo-100 h-11 text-[13px] sm:text-sm px-2.5 sm:px-4 justify-center shadow-sm"
+                className="shrink-0 w-[148px] h-10 sm:w-auto sm:h-11 gap-1.5 font-bold bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm px-2.5 sm:px-4 justify-center shadow-sm whitespace-nowrap"
                 title="বর্তমান প্রশ্নগুলো সেন্ট্রাল প্রশ্ন ব্যাংকে সেভ করুন"
               >
-                <BrainCircuit className="w-4 h-4 text-indigo-600 shrink-0" /> <span>প্রশ্ন ব্যাংকে সেভ</span>
+                <BrainCircuit className="w-4 h-4 text-white shrink-0" /> <span>প্রশ্ন ব্যাংকে সেভ</span>
               </Button>
               )}
               <Button 
-                variant="outline" 
+                variant="default" 
                 onClick={() => router.push('/question-bank')} 
-                className="gap-1.5 font-bold border-indigo-200 text-indigo-700 hover:bg-indigo-50 h-11 text-[13px] sm:text-sm px-2.5 sm:px-4 justify-center shadow-sm"
+                className="shrink-0 w-[148px] h-10 sm:w-auto sm:h-11 gap-1.5 font-bold bg-sky-600 hover:bg-sky-700 text-white text-xs sm:text-sm px-2.5 sm:px-4 justify-center shadow-sm whitespace-nowrap"
               >
                 <span>📚</span> <span>প্রশ্ন ব্যাংক</span>
               </Button>
               <Button 
                 variant="default" 
                 onClick={handleGoToPrint} 
-                className="gap-1.5 font-bold bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm h-11 text-[13px] sm:text-sm px-2.5 sm:px-4 justify-center"
+                className="shrink-0 w-[148px] h-10 sm:w-auto sm:h-11 gap-1.5 font-bold bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm text-xs sm:text-sm px-2.5 sm:px-4 justify-center whitespace-nowrap"
               >
-                <Printer className="w-4 h-4 shrink-0" /> <span>প্রিন্ট ও পেজ লেআউট</span>
+                <Printer className="w-4 h-4 text-white shrink-0" /> <span>প্রিন্ট ও পেজ লেআউট</span>
               </Button>
               <Button 
-                variant="outline" 
+                variant="default" 
                 onClick={() => router.push(editId ? `/omr-sheet?id=${editId}` : `/omr-sheet?count=${questions.length || 25}`)} 
-                className="gap-1.5 font-bold border-purple-400 text-purple-700 hover:bg-purple-50 h-11 text-[13px] sm:text-sm px-2.5 sm:px-4 justify-center shadow-sm"
+                className="shrink-0 w-[148px] h-10 sm:w-auto sm:h-11 gap-1.5 font-bold bg-purple-600 hover:bg-purple-700 text-white text-xs sm:text-sm px-2.5 sm:px-4 justify-center shadow-sm whitespace-nowrap"
               >
-                <CheckCircle2 className="w-4 h-4 text-purple-600 shrink-0" /> <span>OMR শিট</span>
+                <CheckCircle2 className="w-4 h-4 text-white shrink-0" /> <span>OMR শিট</span>
               </Button>
               {editId && (
                 <Button 
-                  variant="outline" 
+                  variant="default" 
                   onClick={() => router.push(`/online-exam?id=${editId}`)} 
-                  className="gap-1.5 font-bold border-emerald-500 text-emerald-700 hover:bg-emerald-50 h-11 text-[13px] sm:text-sm px-3 sm:px-4 justify-center shadow-sm col-span-2 sm:col-span-1"
+                  className="shrink-0 w-[148px] h-10 sm:w-auto sm:h-11 gap-1.5 font-bold bg-amber-600 hover:bg-amber-700 text-white text-xs sm:text-sm px-2.5 sm:px-4 justify-center shadow-sm whitespace-nowrap"
                 >
-                  <GraduationCap className="w-4 h-4 text-emerald-600 shrink-0" /> <span>অনলাইন পরীক্ষা</span>
+                  <GraduationCap className="w-4 h-4 text-white shrink-0" /> <span>অনলাইন পরীক্ষা</span>
                 </Button>
               )}
             </div>
@@ -1524,17 +1524,17 @@ function CreateQuestionContent() {
           <div className="flex-1 min-w-0 space-y-6 w-full max-w-full lg:h-full lg:overflow-y-auto no-scrollbar pb-10">
             <Tabs value={activeMainTab} onValueChange={(v: any) => setActiveMainTab(v)} className="w-full max-w-full">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4 w-full">
-                <TabsList className="grid grid-cols-2 sm:flex sm:flex-wrap bg-slate-100 p-1 h-auto border border-slate-200 w-full sm:w-auto rounded-xl gap-1">
-                  <TabsTrigger value="editor" className="py-2 px-2 sm:px-3 font-bold text-xs gap-1.5 data-[state=active]:bg-white data-[state=active]:text-indigo-700 rounded-lg justify-center">
+                <TabsList className="flex flex-nowrap overflow-x-auto no-scrollbar bg-slate-100 p-1 h-auto border border-slate-200 w-full sm:w-auto rounded-xl gap-1.5 justify-start">
+                  <TabsTrigger value="editor" className="shrink-0 w-[124px] h-9 sm:w-auto sm:h-9 py-1.5 px-2.5 sm:px-3 font-bold text-xs gap-1.5 bg-indigo-50 text-indigo-800 data-[state=active]:bg-indigo-600 data-[state=active]:text-white rounded-lg justify-center whitespace-nowrap">
                     <Eye className="w-3.5 h-3.5 shrink-0" /> লাইভ এডিটর
                   </TabsTrigger>
-                  <TabsTrigger value="cards" className="py-2 px-2 sm:px-3 font-bold text-xs gap-1.5 data-[state=active]:bg-white data-[state=active]:text-indigo-700 rounded-lg justify-center">
+                  <TabsTrigger value="cards" className="shrink-0 w-[124px] h-9 sm:w-auto sm:h-9 py-1.5 px-2.5 sm:px-3 font-bold text-xs gap-1.5 bg-emerald-50 text-emerald-800 data-[state=active]:bg-emerald-600 data-[state=active]:text-white rounded-lg justify-center whitespace-nowrap">
                     <ListChecks className="w-3.5 h-3.5 shrink-0" /> কার্ড তালিকা ({toBengaliNumber(activeSet === 'A' ? questions.length : questionsB.length)})
                   </TabsTrigger>
-                  <TabsTrigger value="board" className="py-2 px-2 sm:px-3 font-bold text-xs gap-1.5 data-[state=active]:bg-white data-[state=active]:text-amber-800 rounded-lg justify-center">
-                    <Award className="w-3.5 h-3.5 text-amber-600 shrink-0" /> বোর্ড প্রশ্ন
+                  <TabsTrigger value="board" className="shrink-0 w-[124px] h-9 sm:w-auto sm:h-9 py-1.5 px-2.5 sm:px-3 font-bold text-xs gap-1.5 bg-amber-50 text-amber-800 data-[state=active]:bg-amber-600 data-[state=active]:text-white rounded-lg justify-center whitespace-nowrap">
+                    <Award className="w-3.5 h-3.5 shrink-0" /> বোর্ড প্রশ্ন
                   </TabsTrigger>
-                  <TabsTrigger value="raw_code" className="py-2 px-2 sm:px-3 font-bold text-xs gap-1.5 data-[state=active]:bg-white data-[state=active]:text-indigo-700 rounded-lg justify-center">
+                  <TabsTrigger value="raw_code" className="shrink-0 w-[124px] h-9 sm:w-auto sm:h-9 py-1.5 px-2.5 sm:px-3 font-bold text-xs gap-1.5 bg-purple-50 text-purple-800 data-[state=active]:bg-purple-600 data-[state=active]:text-white rounded-lg justify-center whitespace-nowrap">
                     <Code2 className="w-3.5 h-3.5 shrink-0" /> কোড ভিউ
                   </TabsTrigger>
                 </TabsList>
