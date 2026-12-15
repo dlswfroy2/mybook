@@ -3706,7 +3706,7 @@ function CreateLectureSheetContent() {
             <Button variant="outline" onClick={() => router.push('/question-bank')} className="gap-1.5 font-bold border-indigo-200 text-indigo-700 hover:bg-indigo-50 text-xs h-9">
               <BrainCircuit className="w-3.5 h-3.5 text-indigo-600" /> প্রশ্ন ব্যাংক
             </Button>
-            <Button variant="secondary" onClick={() => window.print()} className="gap-1.5 font-bold text-xs h-9"><Printer className="w-3.5 h-3.5" /> প্রিন্ট</Button>
+            <Button variant="secondary" onClick={() => { const sp = new URLSearchParams(window.location.search); sp.set('print', 'true'); if (editId) sp.set('id', editId); router.push(`${window.location.pathname}?${sp.toString()}`); }} className="gap-1.5 font-bold text-xs h-9"><Printer className="w-3.5 h-3.5" /> প্রিন্ট</Button>
           </div>
         </header>
 
@@ -5830,9 +5830,10 @@ function CreateLectureSheetContent() {
         @media print {
           html, body { background: white !important; margin: 0 !important; padding: 0 !important; height: auto !important; overflow: visible !important; width: 100% !important; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
           .no-print, [class*="bg-black/"], [class*="backdrop-blur"], .toaster, [data-radix-toast-viewport], ol[tabindex], [role="region"], [role="status"], [data-state], [class*="toast"], [class*="Toast"] { display: none !important; opacity: 0 !important; visibility: hidden !important; height: 0 !important; width: 0 !important; pointer-events: none !important; }
-          .print-view-container { position: absolute !important; top: 0 !important; left: 0 !important; margin: 0 !important; padding: 0 !important; height: auto !important; overflow: visible !important; display: block !important; background: white !important; width: 100% !important; }
-          .print-main-area { background: white !important; padding: 0 !important; margin: 0 !important; overflow: visible !important; display: block !important; height: auto !important; position: static !important; width: 100% !important; }
-          .paper { background: white !important; background-color: #ffffff !important; color: #000000 !important; position: relative !important; margin: 0 !important; box-shadow: none !important; width: 8.27in !important; height: 11.69in !important; page-break-after: always !important; break-after: page !important; break-inside: avoid !important; display: block !important; box-sizing: border-box !important; border: none !important; overflow: hidden !important; }
+          .print-view-container { position: absolute !important; top: 0 !important; left: 0 !important; margin: 0 !important; padding: 0 !important; height: auto !important; overflow: visible !important; display: block !important; background: white !important; width: 100% !important; zoom: 1 !important; transform: none !important; }
+          .print-main-area { background: white !important; padding: 0 !important; margin: 0 !important; overflow: visible !important; display: block !important; height: auto !important; position: static !important; width: 100% !important; zoom: 100% !important; transform: none !important; }
+          .paper { background: white !important; background-color: #ffffff !important; color: #000000 !important; position: relative !important; margin: 0 !important; box-shadow: none !important; width: 8.27in !important; height: 11.69in !important; zoom: 1 !important; transform: none !important; page-break-after: always !important; break-after: page !important; break-inside: avoid !important; display: block !important; box-sizing: border-box !important; border: none !important; overflow: hidden !important; }
+          .paper:last-of-type { page-break-after: auto !important; break-after: auto !important; }
           @page { size: A4; margin: 0 !important; }
         }
       `}} />
