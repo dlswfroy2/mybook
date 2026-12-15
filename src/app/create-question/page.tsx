@@ -2045,8 +2045,8 @@ function CreateQuestionContent() {
 
         {/* ── Dialog 2: AI Multi-type & Difficulty Assistant Modal ── */}
         <Dialog open={aiAssistantOpen} onOpenChange={setAiAssistantOpen}>
-          <DialogContent className="font-kalpurush max-w-2xl max-h-[92vh] overflow-y-auto bg-white border-2 border-purple-200 p-5 sm:p-6 custom-scrollbar">
-            <DialogHeader className="border-b pb-3">
+          <DialogContent className="font-kalpurush max-w-2xl flex flex-col overflow-hidden bg-white border-2 border-purple-200 p-4 sm:p-5 z-[120]" style={{ maxHeight: 'calc(100vh - 110px)' }}>
+            <DialogHeader className="shrink-0 border-b pb-2.5">
               <DialogTitle className="text-lg font-black flex items-center gap-2 text-purple-950">
                 <Sparkles className="h-5 w-5 text-amber-500 animate-spin" /> AI সহকারী — উন্নত প্রশ্নমালা ও মান নিয়ন্ত্রণ
               </DialogTitle>
@@ -2055,7 +2055,7 @@ function CreateQuestionContent() {
               </p>
             </DialogHeader>
 
-            <div className="space-y-4 py-3">
+            <div className="flex-1 min-h-0 overflow-y-auto custom-scrollbar pr-1 space-y-4 py-3">
               {/* Class & Subject */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="space-y-1">
@@ -2073,7 +2073,7 @@ function CreateQuestionContent() {
                     }}
                   >
                     <SelectTrigger className="h-9 font-bold text-xs bg-slate-50 border-purple-200"><SelectValue /></SelectTrigger>
-                    <SelectContent>
+                    <SelectContent className="z-[160]">
                       {CLASSES.map((c) => (
                         <SelectItem key={c.id} value={c.id} className="font-bold text-xs">{c.label} শ্রেণি</SelectItem>
                       ))}
@@ -2091,7 +2091,7 @@ function CreateQuestionContent() {
                     }}
                   >
                     <SelectTrigger className="h-9 font-bold text-xs bg-slate-50 border-purple-200"><SelectValue /></SelectTrigger>
-                    <SelectContent>
+                    <SelectContent className="z-[160]">
                       {getSubjectsForClass(aiAssistantClassId).map((s) => (
                         <SelectItem key={s} value={s} className="font-bold text-xs">{s}</SelectItem>
                       ))}
@@ -2164,7 +2164,7 @@ function CreateQuestionContent() {
                     onValueChange={(val: any) => setAiAssistantDifficulty(val)}
                   >
                     <SelectTrigger className="h-9 font-bold text-xs bg-slate-50 border-purple-200"><SelectValue /></SelectTrigger>
-                    <SelectContent>
+                    <SelectContent className="z-[160]">
                       <SelectItem value="easy" className="font-bold text-xs">🟢 সহজ মান (Easy - মূল বই ও সংজ্ঞা)</SelectItem>
                       <SelectItem value="medium" className="font-bold text-xs">🟡 মধ্যম মান (Medium - বোর্ড পরীক্ষার আদর্শ মান)</SelectItem>
                       <SelectItem value="hard" className="font-bold text-xs">🔴 কঠিন মান (Hard - উচ্চতর চিন্তন ও বিশ্লেষণ)</SelectItem>
@@ -2461,7 +2461,7 @@ function CreateQuestionContent() {
               </div>
             </div>
 
-            <DialogFooter className="gap-2 sm:gap-0 border-t pt-3">
+            <DialogFooter className="shrink-0 gap-2 sm:gap-0 border-t pt-3">
               <Button variant="outline" size="sm" onClick={() => setAiAssistantOpen(false)}>বাতিল</Button>
               <Button
                 onClick={handleAiAssistantSubmit}

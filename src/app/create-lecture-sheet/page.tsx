@@ -4742,29 +4742,6 @@ function CreateLectureSheetContent() {
 
                     <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 w-full sm:w-auto">
                       {/* View Mode Toggle: Visual vs Code */}
-                      <div className="col-span-2 sm:col-span-1 flex justify-center bg-slate-200 p-0.5 rounded-lg text-xs font-bold shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => setEditorViewMode('visual')}
-                          className={cn(
-                            'px-2.5 py-1 rounded-md transition-all whitespace-nowrap',
-                            editorViewMode === 'visual' ? 'bg-white shadow-sm text-indigo-700 font-black' : 'text-slate-600 hover:text-slate-900'
-                          )}
-                        >
-                          ভিজ্যুয়াল ফরম্যাট
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setEditorViewMode('code')}
-                          className={cn(
-                            'px-2.5 py-1 rounded-md transition-all whitespace-nowrap',
-                            editorViewMode === 'code' ? 'bg-white shadow-sm text-indigo-700 font-black' : 'text-slate-600 hover:text-slate-900'
-                          )}
-                        >
-                          সোর্স কোড (HTML)
-                        </button>
-                      </div>
-
                       {/* Voice Typing */}
                       <Button
                         type="button"
@@ -4780,30 +4757,6 @@ function CreateLectureSheetContent() {
                       >
                         {isVoiceListening ? <Mic className="w-3.5 h-3.5 text-white animate-ping shrink-0" /> : <Mic className="w-3.5 h-3.5 text-rose-600 shrink-0" />}
                         {isVoiceListening ? "রেকর্ডিং হচ্ছে..." : "ভয়েস টাইপিং"}
-                      </Button>
-
-                      {/* Ready Template Library */}
-                      <Button
-                        type="button"
-                        onClick={() => setTemplateModalOpen(true)}
-                        size="sm"
-                        variant="outline"
-                        className="h-8 px-2.5 gap-1.5 font-bold text-xs border-emerald-600 text-emerald-800 hover:bg-emerald-50 shrink-0 whitespace-nowrap"
-                        title="রেডিমেড শিট টেমপ্লেট বেছে নিন"
-                      >
-                        <LayoutTemplate className="w-3.5 h-3.5 text-emerald-600 shrink-0" /> টেমপ্লেট
-                      </Button>
-
-                      {/* QR Code Insert */}
-                      <Button
-                        type="button"
-                        onClick={() => setQrModalOpen(true)}
-                        size="sm"
-                        variant="outline"
-                        className="h-8 px-2.5 gap-1.5 font-bold text-xs border-indigo-600 text-indigo-800 hover:bg-indigo-50 shrink-0 whitespace-nowrap"
-                        title="শিটে QR কোড যুক্ত করুন"
-                      >
-                        <QrCode className="w-3.5 h-3.5 text-indigo-600 shrink-0" /> QR কোড
                       </Button>
 
                       {/* AI Assistant */}
