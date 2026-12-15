@@ -156,11 +156,98 @@ export function parseGeneratedQuestions(rawText: string, defaultType?: 'creative
   return items;
 }
 
+export function convertMarkdownTablesToHtml(text: string): string {
+  if (!text || !text.includes('|')) return text;
+
+  // Split preserving <br/>, <p>, </p>, <div>, </div>, and newline delimiters so pipe rows inside any HTML wrapper are detected
+  const tokenRegex = /(<br\s*\/?>|<\/?(?:p|div)[^>]*>|\r?\n)/gi;
+  const tokens = text.split(tokenRegex);
+
+  const stripTagsForCheck = (s: string) =>
+    s.replace(/<[^>]+>/g, '').replace(/&nbsp;|\u00A0/gi, ' ').trim();
+  const isPipeRow = (s: string) => {
+    const plain = stripTagsForCheck(s);
+    return plain.startsWith('|') && plain.endsWith('|') && plain.split('|').length >= 3;
+  };
+  const isSepRow = (s: string) => {
+    const plain = stripTagsForCheck(s);
+    return /^\|(?:\s*:?-{2,}:?\s*\|)+$/.test(plain);
+  };
+  const isEmptyOrSepToken = (tok: string) =>
+    tokenRegex.test(tok) || tok.replace(/&nbsp;|\u00A0/gi, '').trim() === '';
+
+  const out: string[] = [];
+  let i = 0;
+
+  while (i < tokens.length) {
+    if (i % 2 === 0 && isPipeRow(tokens[i])) {
+      // Collect consecutive pipe rows (skipping separator/newline/br/p/div tokens between them)
+      const rowContents: string[] = [tokens[i]];
+      let j = i + 1;
+      let lastRowTokenIdx = i;
+      while (j < tokens.length) {
+        if (j % 2 === 1) {
+          // delimiter token
+          j++;
+          continue;
+        }
+        if (isPipeRow(tokens[j])) {
+          rowContents.push(tokens[j]);
+          lastRowTokenIdx = j;
+          j++;
+        } else if (tokens[j].replace(/&nbsp;|\u00A0/gi, '').trim() === '') {
+          j++;
+        } else {
+          break;
+        }
+      }
+
+      const dataRows = rowContents.filter(r => !isSepRow(r));
+      if (rowContents.length >= 2 && dataRows.length >= 1) {
+        const parseCells = (rowStr: string) =>
+          rowStr
+            .replace(/&nbsp;|\u00A0/gi, ' ')
+            .trim()
+            .replace(/^\s*\|/, '')
+            .replace(/\|\s*$/, '')
+            .split('|')
+            .map(c => c.trim());
+
+        const headerCells = parseCells(dataRows[0]);
+        const bodyRows = dataRows.slice(1).map(parseCells);
+        let html = '<table class="question-data-table" style="width:100%;border-collapse:collapse;margin:8px 0;font-size:0.92em;text-align:center;">';
+        html += '<thead><tr>' + headerCells.map(c => `<th style="border:1px solid #0f172a;padding:4px 6px;background:#f8fafc;font-weight:bold;">${c}</th>`).join('') + '</tr></thead>';
+        if (bodyRows.length > 0) {
+          html += '<tbody>' + bodyRows.map(row => '<tr>' + row.map(c => `<td style="border:1px solid #0f172a;padding:4px 6px;">${c}</td>`).join('') + '</tr>').join('') + '</tbody>';
+        }
+        html += '</table>';
+        out.push(html);
+        i = lastRowTokenIdx + 1;
+        // Skip one immediate trailing </p> or <br/> if we consumed an opening <p> earlier or keep balanced
+        if (i < tokens.length && /^<br\s*\/?>/i.test(tokens[i])) {
+          i++;
+        }
+        continue;
+      }
+    }
+    out.push(tokens[i]);
+    i++;
+  }
+
+  return out.join('');
+}
+
 export function formatMultilineText(text: string): string {
   if (!text) return '';
-  const paragraphs = text.split(/\n\s*\n/);
+  const withTables = convertMarkdownTablesToHtml(text);
+  const paragraphs = withTables.split(/\n\s*\n/);
   return paragraphs.map(p => {
-    const lines = p.split('\n').map(l => formatMath(l.trim())).filter(Boolean);
+    const lines = p.split('\n').map(l => {
+      const trimmed = l.trim();
+      if (!trimmed) return '';
+      if (/^<table\b/i.test(trimmed)) return trimmed;
+      return formatMath(trimmed);
+    }).filter(Boolean);
     return lines.join('<br/>');
   }).join('</p><p style="margin: 6px 0; line-height: 1.6; text-align: justify; display: block;">');
 }

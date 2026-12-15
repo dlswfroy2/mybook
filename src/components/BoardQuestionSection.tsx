@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
+import { parseGeneratedQuestions } from '@/lib/question-formatter';
 import 'katex/dist/katex.min.css';
 import { Card, CardHeader, CardTitle, CardContent, CardDescription, CardFooter } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -161,15 +162,18 @@ export function BoardQuestionSection({
 
   const handleInsert = () => {
     if (!result || !onInsertQuestions) return;
+    const baseQuestions = (result.questions && result.questions.length > 0)
+      ? result.questions
+      : (result.formattedText ? parseGeneratedQuestions(result.formattedText) : []);
     // Format question content through formatMathToHtml so KaTeX and clean symbols are preserved
-    const formattedQuestions = result.questions.map(q => ({
+    const formattedQuestions = baseQuestions.map((q: any) => ({
       ...q,
       content: formatMathToHtml(q.content)
     }));
     onInsertQuestions(formattedQuestions, result.formattedText);
     toast({
       title: 'প্রশ্নপত্রে যুক্ত করা হয়েছে! ✍️',
-      description: `মোট ${toBengaliNumber(result.questions.length)}টি প্রশ্ন সফলভাবে আপনার প্রশ্নপত্রে যুক্ত হয়েছে।`,
+      description: `মোট ${toBengaliNumber(formattedQuestions.length)}টি প্রশ্ন সফলভাবে আপনার প্রশ্নপত্রে যুক্ত হয়েছে।`,
     });
   };
 

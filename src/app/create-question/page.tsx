@@ -64,7 +64,7 @@ import { generateAssistantQuestionsStructured, expandLectureContent, generateLec
 import { addQuestionsToBank } from '@/lib/question-bank-storage';
 import { performAiOcr } from '@/ai/flows/ocr-flow';
 import { QuestionPrintView } from '@/components/QuestionPrintView';
-import { formatQuestionToBoardStandardHtml, stripAnswers, parseGeneratedQuestions, ensureQuestionIntegrity } from '@/lib/question-formatter';
+import { formatQuestionToBoardStandardHtml, stripAnswers, parseGeneratedQuestions, ensureQuestionIntegrity, convertMarkdownTablesToHtml } from '@/lib/question-formatter';
 import { repairCorruptedLatex } from '@/lib/math-formatter';
 import { format } from 'date-fns';
 
@@ -92,7 +92,7 @@ function stripDirtyHtml(html: string): string {
 
 function formatMath(text: string): string {
   if (!text) return '';
-  text = repairCorruptedLatex(text);
+  text = convertMarkdownTablesToHtml(repairCorruptedLatex(text));
   const preservedHtml: string[] = [];
   let formatted = text.replace(/<svg[\s\S]*?<\/svg>|<img\b[^>]*>/gi, (m) => {
     const idx = preservedHtml.length;
@@ -1029,21 +1029,7 @@ function CreateQuestionContent() {
       contentToUse = syncQuestionsToContent(questions, questionsB);
     }
     if (!contentToUse || !contentToUse.trim()) {
-      contentToUse = `
-        <div class="institutional-header" style="text-align: center; border-bottom: 2px solid #000; padding-bottom: 12px; margin-bottom: 16px;">
-          <h1 style="font-size: 18pt; font-weight: bold; margin: 0;">${meta.institution || appName}</h1>
-          <h2 style="font-size: 13pt; font-weight: bold; margin: 4px 0;">${meta.exam || 'পরীক্ষা'}</h2>
-          <div style="display: flex; justify-content: center; gap: 16px; font-size: 10pt; font-weight: bold; margin-top: 6px;">
-            <span>শ্রেণি: ${getClassLabel(meta.classId)}</span>
-            <span>বিষয়: ${meta.subject || ''} ${meta.chapter ? `(${meta.chapter})` : ''}</span>
-          </div>
-          <div style="display: flex; justify-content: space-between; font-size: 9.5pt; font-weight: bold; margin-top: 4px; border-top: 1px dashed #ccc; padding-top: 4px;">
-            <span>সময়: ${meta.time || '২ ঘণ্টা ৩০ মিনিট'}</span>
-            <span>পূর্ণমান: ${toBengaliNumber(meta.totalMarks || 100)}</span>
-          </div>
-        </div>
-        <p style="margin: 8px 0;"><br></p>
-      `.trim();
+      contentToUse = '<p style="margin: 8px 0;"><br></p>';
     }
     setDocumentContent(contentToUse);
     setMeta(prev => ({ ...prev, content: contentToUse }));
@@ -1755,23 +1741,31 @@ function CreateQuestionContent() {
                 <BoardQuestionSection
                   defaultSubject={meta.subject}
                   defaultClassId={meta.classId}
-                  onInsertQuestions={(newQuestions) => {
-                    const converted: Question[] = newQuestions.map(q => ({
-                      id: Math.random().toString(36).substr(2, 9),
-                      type: q.type,
-                      content: q.content,
-                      imageUrl: '',
-                      isFromBank: true,
-                      section: meta.currentSection,
-                    }));
-                    if (activeSet === 'B') {
-                      const updatedB = [...questionsB, ...converted];
-                      setQuestionsB(updatedB);
-                      syncQuestionsToContent(questions, updatedB);
-                    } else {
-                      const updatedA = [...questions, ...converted];
-                      setQuestions(updatedA);
-                      syncQuestionsToContent(updatedA, questionsB);
+                  onInsertQuestions={(newQuestions, rawText) => {
+                    const sourceQuestions = (newQuestions && newQuestions.length > 0)
+                      ? newQuestions
+                      : (rawText ? parseGeneratedQuestions(rawText) : []);
+                    if (sourceQuestions.length > 0) {
+                      const converted: Question[] = sourceQuestions.map(q => ({
+                        id: Math.random().toString(36).substr(2, 9),
+                        type: q.type,
+                        content: q.content,
+                        imageUrl: '',
+                        isFromBank: true,
+                        section: meta.currentSection,
+                      }));
+                      if (activeSet === 'B') {
+                        const updatedB = [...questionsB, ...converted];
+                        setQuestionsB(updatedB);
+                        syncQuestionsToContent(questions, updatedB);
+                      } else {
+                        const updatedA = [...questions, ...converted];
+                        setQuestions(updatedA);
+                        syncQuestionsToContent(updatedA, questionsB);
+                      }
+                    } else if (rawText && rawText.trim()) {
+                      const htmlParas = rawText.split(/\r?\n+/).map(l => l.trim()).filter(Boolean).map(l => `<p style="margin: 0 0 6px 0;">${l}</p>`).join('');
+                      insertSnippet(htmlParas);
                     }
                     setActiveMainTab('editor');
                   }}

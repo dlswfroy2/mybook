@@ -2,8 +2,11 @@
 
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import Link from 'next/link';
-import { formatQuestionToBoardStandardHtml, stripAnswers, ensureQuestionIntegrity, parseGeneratedQuestions, QuestionIntegrityOffsets } from '@/lib/question-formatter';
+import { formatQuestionToBoardStandardHtml, stripAnswers, ensureQuestionIntegrity, parseGeneratedQuestions, QuestionIntegrityOffsets, convertMarkdownTablesToHtml } from '@/lib/question-formatter';
 import { repairCorruptedLatex } from '@/lib/math-formatter';
+import { generatePdfDataUriFromElements } from '@/lib/dom-to-pdf';
+import { useFirestore, useUser } from '@/firebase';
+import { collection, addDoc, serverTimestamp } from 'firebase/firestore';
 import { addQuestionsToBank } from '@/lib/question-bank-storage';
 import { getSubjectCategory } from '@/lib/subject-utils';
 import { getBoardItemsForSubject } from '@/lib/board-question-items';
@@ -23,6 +26,7 @@ import {
 } from "@/components/ui/dialog";
 import { 
   Printer, 
+  FileText,
   Save, 
   ArrowLeft, 
   Loader2, 
@@ -318,7 +322,7 @@ function repairLatex(math: string): string {
 
 function formatMath(text: string): string {
   if (!text) return '';
-  text = repairCorruptedLatex(stripDirtyHtml(text));
+  text = convertMarkdownTablesToHtml(repairCorruptedLatex(stripDirtyHtml(text)));
 
   // Clean markdown headers like # or ## or ### into bold title (even if inside <p>)
   text = text.replace(/(?:^|<p[^>]*>)\s*#{1,6}\s*(.*?)(?:<\/p>|$)/gim, '<p style="font-weight: bold; font-size: 1.1em; margin: 6px 0 3px 0;">$1</p>');
@@ -2348,6 +2352,8 @@ export function QuestionPrintView({
   onBack,
 }: QuestionPrintViewProps) {
   const { toast } = useToast();
+  const db = useFirestore();
+  const { user } = useUser();
   const [saving, setSaving] = useState(false);
   const measurementRef = useRef<HTMLDivElement>(null);
   const hasInitiallyPaginatedRef = useRef(false);
@@ -2379,22 +2385,8 @@ export function QuestionPrintView({
       }
       return parts.join('\n\n');
     }
-    // 3. Fallback: Always provide at least a standard question header so the document NEVER starts at 0 pages!
-    return `
-      <div class="institutional-header" style="text-align: center; border-bottom: 2px solid #000; padding-bottom: 12px; margin-bottom: 16px;">
-        <h1 style="font-size: 18pt; font-weight: bold; margin: 0;">${meta.institution || appName}</h1>
-        <h2 style="font-size: 13pt; font-weight: bold; margin: 4px 0;">${meta.exam || 'পরীক্ষা'}</h2>
-        <div style="display: flex; justify-content: center; gap: 16px; font-size: 10pt; font-weight: bold; margin-top: 6px;">
-          <span>শ্রেণি: ${meta.classId ? `${meta.classId} শ্রেণি` : ''}</span>
-          <span>বিষয়: ${meta.subject || ''} ${meta.chapter ? `(${meta.chapter})` : ''}</span>
-        </div>
-        <div style="display: flex; justify-content: space-between; font-size: 9.5pt; font-weight: bold; margin-top: 4px; border-top: 1px dashed #ccc; padding-top: 4px;">
-          <span>সময়: ${meta.time || '২ ঘণ্টা ৩০ মিনিট'}</span>
-          <span>পূর্ণমান: ${toBengaliNumber(meta.totalMarks || 100)}</span>
-        </div>
-      </div>
-      <p style="margin: 8px 0;"><br></p>
-    `.trim();
+    // 3. Fallback: Keep empty paragraph (QuestionPrintView already renders the institutional header above)
+    return '<p style="margin: 8px 0;"><br></p>';
   }, [questions, questionsB, isEnglish, meta.content, meta.institution, meta.exam, meta.classId, meta.subject, meta.chapter, meta.time, meta.totalMarks, appName]);
 
   const [documentContent, setDocumentContent] = useState(initialContent);
@@ -2402,7 +2394,7 @@ export function QuestionPrintView({
   // Save & PDF Export Modal State
   const [saveModalOpen, setSaveModalOpen] = useState(false);
   const [saveFileName, setSaveFileName] = useState('');
-  const [saveTarget, setSaveTarget] = useState<'both' | 'pdf' | 'db'>('both');
+  const [saveTarget, setSaveTarget] = useState<'both' | 'pdf' | 'db' | 'library_pdf'>('both');
   const [saveExamCategory, setSaveExamCategory] = useState('');
   const [saveClassId, setSaveClassId] = useState<string>('');
   const [saveSubject, setSaveSubject] = useState<string>('');
@@ -2982,6 +2974,40 @@ export function QuestionPrintView({
       const finalFileName = (saveFileName || computeAutoFileName(saveClassId, saveSubject, saveChapter, saveExamCategory)).trim();
       const finalPages = Object.keys(capturedManualPages).length > 0 ? capturedManualPages : manualPages;
 
+      if (saveTarget === 'library_pdf') {
+        if (!db) {
+          throw new Error('সার্ভার সংযোগ পাওয়া যায়নি');
+        }
+        const papers = Array.from(document.querySelectorAll('.paper')) as HTMLElement[];
+        if (papers.length === 0) {
+          throw new Error('প্রিন্ট পৃষ্ঠা পাওয়া যায়নি');
+        }
+        const selectedFont = pageStyles[0]?.fontFamily || "'Kalpurush', sans-serif";
+        const pdfDataUri = await generatePdfDataUriFromElements(papers, 850_000, selectedFont);
+        const cleanFileName = finalFileName.toLowerCase().endsWith('.pdf') ? finalFileName : `${finalFileName}.pdf`;
+
+        await Promise.race([
+          addDoc(collection(db, 'pdf-sheets'), {
+            category: 'question',
+            classId: saveClassId || meta.classId || '10',
+            subject: saveSubject || meta.subject || 'সাধারণ',
+            chapterName: saveChapter || meta.chapter || finalFileName,
+            fileName: cleanFileName,
+            pdfUrl: pdfDataUri,
+            uploadedAt: serverTimestamp(),
+            userId: user?.uid || '',
+          }),
+          new Promise<void>((resolve) => setTimeout(resolve, 6000)),
+        ]);
+
+        setSaveModalOpen(false);
+        toast({
+          title: 'লাইব্রেরিতে সরাসরি PDF হিসেবে সেভ হয়েছে ✓',
+          description: `"${cleanFileName}" সরাসরি PDF আকারে যুক্ত হয়েছে — কখনো এডিটরে যাবে না, সরাসরি দেখা ও প্রিন্ট করা যাবে।`,
+        });
+        return;
+      }
+
       // 1. If DB or Both
       if (saveTarget === 'db' || saveTarget === 'both') {
         await onSave(fullText, pageStyles, {
@@ -3326,9 +3352,24 @@ export function QuestionPrintView({
 
           {/* Right: Save & Print (ALWAYS 100% visible on both mobile and desktop!) */}
           <div className="flex items-center gap-1 sm:gap-2 shrink-0 ml-auto">
+            <Button
+              size="sm"
+              onClick={() => {
+                setSaveTarget('library_pdf');
+                handleOpenSaveModal();
+              }}
+              disabled={saving}
+              className="h-8 gap-1 font-bold bg-rose-600 hover:bg-rose-700 text-white px-2 sm:px-3 shrink-0 text-xs shadow-xs"
+              title="সরাসরি PDF হিসেবে লাইব্রেরিতে সেভ করুন (এডিটরে যাবে না)"
+            >
+              {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileText className="w-3.5 h-3.5" />} <span className="hidden xs:inline">PDF সেভ</span><span className="xs:hidden">PDF</span>
+            </Button>
             <Button 
               size="sm" 
-              onClick={handleOpenSaveModal} 
+              onClick={() => {
+                setSaveTarget('both');
+                handleOpenSaveModal();
+              }} 
               disabled={saving} 
               className="h-8 gap-1 font-bold bg-green-600 hover:bg-green-700 text-white px-2 sm:px-3.5 shrink-0 text-xs shadow-xs" 
               title="সেভ ও PDF তৈরি করুন"
@@ -4122,14 +4163,14 @@ export function QuestionPrintView({
 
       {/* ── Save & PDF Settings Dialog ── */}
       <Dialog open={saveModalOpen} onOpenChange={setSaveModalOpen}>
-        <DialogContent className="font-kalpurush max-w-lg bg-white border-2 border-indigo-200 shadow-2xl p-6 max-h-[92vh] overflow-y-auto">
-          <DialogHeader>
-            <DialogTitle className="text-lg font-black flex items-center gap-2 text-indigo-950">
+        <DialogContent className="font-kalpurush max-w-lg flex flex-col overflow-hidden bg-white border-2 border-indigo-200 shadow-2xl p-4 sm:p-5 z-[120]" style={{ maxHeight: 'calc(100vh - 96px)' }}>
+          <DialogHeader className="shrink-0 pb-2 border-b">
+            <DialogTitle className="text-base sm:text-lg font-black flex items-center gap-2 text-indigo-950">
               <Save className="w-5 h-5 text-indigo-600" /> প্রশ্নপত্র সংরক্ষণ ও PDF তৈরি
             </DialogTitle>
           </DialogHeader>
 
-          <div className="space-y-4 py-2">
+          <div className="flex-1 min-h-0 overflow-y-auto custom-scrollbar pr-1 space-y-3 py-2">
             {/* ১. শ্রেণি নির্বাচন বাটনসমূহ */}
             <div className="space-y-1.5">
               <label className="text-xs font-black text-slate-800 flex items-center justify-between">
@@ -4196,7 +4237,7 @@ export function QuestionPrintView({
                   <SelectTrigger className="h-9 font-bold text-xs bg-slate-50 border-slate-300">
                     <SelectValue placeholder="বিষয় বেছে নিন" />
                   </SelectTrigger>
-                  <SelectContent className="max-h-56">
+                  <SelectContent className="max-h-56 z-[160]">
                     {getSubjectsForClass(saveClassId).map((s) => (
                       <SelectItem key={s} value={s} className="font-bold text-xs">
                         {s}
@@ -4222,7 +4263,7 @@ export function QuestionPrintView({
                     <SelectTrigger className="h-9 font-bold text-xs bg-slate-50 border-slate-300">
                       <SelectValue placeholder="অধ্যায় বেছে নিন" />
                     </SelectTrigger>
-                    <SelectContent className="max-h-56">
+                    <SelectContent className="max-h-56 z-[160]">
                       {getChaptersForSubject(saveClassId, saveSubject).map((ch) => (
                         <SelectItem key={ch} value={ch} className="font-bold text-xs">
                           {ch}
@@ -4312,6 +4353,32 @@ export function QuestionPrintView({
                 সংরক্ষণের মাধ্যম ও ফরম্যাট নির্ধারণ করুন
               </label>
               <div className="grid grid-cols-1 gap-2">
+                {/* Option 0: Direct PDF to Library */}
+                <div
+                  onClick={() => setSaveTarget('library_pdf')}
+                  className={cn(
+                    "cursor-pointer p-3 rounded-xl border-2 transition-all flex items-start gap-3",
+                    saveTarget === 'library_pdf'
+                      ? "border-rose-600 bg-rose-50/60 shadow-xs"
+                      : "border-slate-200 hover:border-rose-200 hover:bg-slate-50"
+                  )}
+                >
+                  <div className={cn(
+                    "w-4 h-4 rounded-full mt-0.5 border-2 flex items-center justify-center shrink-0",
+                    saveTarget === 'library_pdf' ? "border-rose-600 bg-rose-600" : "border-slate-400"
+                  )}>
+                    {saveTarget === 'library_pdf' && <div className="w-1.5 h-1.5 rounded-full bg-white" />}
+                  </div>
+                  <div className="space-y-0.5">
+                    <span className="text-xs font-black text-rose-900">
+                      📑 সরাসরি PDF হিসেবে লাইব্রেরিতে সেভ (এডিটরে যাবে না)
+                    </span>
+                    <p className="text-[11px] text-slate-600 font-medium">
+                      সম্পূর্ণ প্রশ্নপত্রটি চূড়ান্ত PDF ফাইল হিসেবে লাইব্রেরিতে সেভ হবে—সরাসরি দেখা ও প্রিন্ট করা যাবে।
+                    </p>
+                  </div>
+                </div>
+
                 {/* Option A: Both (Recommended) */}
                 <div
                   onClick={() => setSaveTarget('both')}
@@ -4418,7 +4485,7 @@ export function QuestionPrintView({
                 className="bg-indigo-600 hover:bg-indigo-700 text-white font-black px-5 gap-1.5"
               >
                 {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
-                {saveTarget === 'pdf' ? 'PDF তৈরি করুন' : 'নিশ্চিত করুন ও সেভ করুন'}
+                {saveTarget === 'pdf' ? 'PDF তৈরি করুন' : saveTarget === 'library_pdf' ? 'সরাসরি PDF সেভ করুন' : 'নিশ্চিত করুন ও সেভ করুন'}
               </Button>
             </div>
           </DialogFooter>

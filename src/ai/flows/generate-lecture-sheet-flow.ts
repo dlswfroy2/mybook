@@ -1179,7 +1179,7 @@ ${questionsRequirement}
 
     const includedSections: string[] = [];
     if (!nOpts || nOpts.includeDiagrams !== false) {
-      includedSections.push('• প্রতিটি উপযুক্ত টপিকে পাঠ্যবইয়ের অরিজিনাল পরিচ্ছন্ন সাদা-কালো SVG চিত্র (<svg viewBox="0 0 360 220" width="280" ...>...</svg>) ও নিচে চিত্রের ক্যাপশন যুক্ত করবে।');
+      includedSections.push('• প্রতিটি উপযুক্ত টপিকে পাঠ্যবইয়ের অরিজিনাল পরিচ্ছন্ন সাদা ব্যাকগ্রাউন্ডযুক্ত SVG চিত্র (<svg viewBox="0 0 360 220" width="300" style="background:#ffffff;">...</svg>) ও নিচে চিত্রের ক্যাপশন যুক্ত করবে। অবশ্যই প্রথম ব্যাকগ্রাউন্ড <rect x="0" y="0" width="360" height="220" fill="#ffffff"/> দিবে এবং অন্যান্য <rect>/<path>/<circle>-এ fill="none" বা হালকা রঙ (যেমন #e2e8f0) ও stroke="#1e293b" stroke-width="1.8" ব্যবহার করবে—কখনোই কালো fill দিবে না।');
     }
     if (!nOpts || nOpts.includeRealLifeExamples !== false) {
       includedSections.push('• প্রতিটি মূল ধারণার সাথে বাস্তব জীবনের ও বিজ্ঞানসম্মত উদাহরণ পরিষ্কার অনুচ্ছেদ বা সবুজ বর্ডার বক্সে যুক্ত করবে।');
@@ -1269,5 +1269,35 @@ ${notesRuleBySubject}
     throw new Error('কন্টেন্ট জেনারেট করা সম্ভব হয়নি। পুনরায় চেষ্টা করুন।');
   }
 
-  return isQuestionsMode ? cleanMarkdownSymbols(rawText) : sanitizeRichLectureText(rawText);
+  if (!isQuestionsMode) {
+    let cleanedNotes = sanitizeRichLectureText(rawText);
+    cleanedNotes = cleanedNotes.replace(/<svg\b[\s\S]*?<\/svg>/gi, (svgBlock) => {
+      let fixedSvg = svgBlock;
+      if (!/viewBox=/i.test(fixedSvg)) {
+        fixedSvg = fixedSvg.replace(/<svg\b/i, '<svg viewBox="0 0 360 220"');
+      }
+      // Fix any first background <rect> that has no fill or black fill (which causes solid black box)
+      fixedSvg = fixedSvg.replace(
+        /(<svg[^>]*>\s*<rect\b[^>]*?)(\s*\/?>)/i,
+        (m, prefix, close) => {
+          if (/\bfill\s*=\s*["'](?:#000|#000000|black|currentColor)["']/i.test(prefix)) {
+            return prefix.replace(/\bfill\s*=\s*["'][^"']*["']/i, 'fill="#ffffff"') + close;
+          }
+          if (!/\bfill\s*=/i.test(prefix)) {
+            return prefix + ' fill="#ffffff"' + close;
+          }
+          return m;
+        }
+      );
+      // Ensure white background inside SVG
+      if (!/<rect[^>]*fill=["']#ffffff["']/i.test(fixedSvg)) {
+        fixedSvg = fixedSvg.replace(/(<svg[^>]*>)/i, '$1<rect x="0" y="0" width="100%" height="100%" fill="#ffffff"/>');
+      }
+      const dataUri = svgToDataUri(fixedSvg);
+      return `<div class="lecture-diagram-card" style="margin: 8px auto; text-align: center;"><img src="${dataUri}" alt="পাঠ্যবইয়ের চিত্র" style="max-width: 320px; width: 100%; height: auto; display: inline-block; border: 1px solid #cbd5e1; border-radius: 6px; padding: 4px; background: #ffffff;" /></div>`;
+    });
+    return cleanedNotes;
+  }
+
+  return cleanMarkdownSymbols(rawText);
 }

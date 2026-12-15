@@ -9,6 +9,7 @@ import Link from 'next/link';
 import { CLASSES, getSubjectsForClass, getChaptersForSubject } from '@/lib/constants';
 import { getSubjectCategory } from '@/lib/subject-utils';
 import { repairCorruptedLatex } from '@/lib/math-formatter';
+import { generatePdfDataUriFromElements } from '@/lib/dom-to-pdf';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -2077,7 +2078,7 @@ function CreateLectureSheetContent() {
   // Save & PDF Modal States
   const [saveModalOpen, setSaveModalOpen] = useState(false);
   const [saveFileName, setSaveFileName] = useState('');
-  const [saveTarget, setSaveTarget] = useState<'both' | 'pdf' | 'db'>('both');
+  const [saveTarget, setSaveTarget] = useState<'both' | 'pdf' | 'db' | 'library_pdf'>('both');
   const [saveClassId, setSaveClassId] = useState<string>('');
   const [saveSubject, setSaveSubject] = useState<string>('');
   const [saveTopic, setSaveTopic] = useState<string>('');
@@ -3388,7 +3389,7 @@ function CreateLectureSheetContent() {
       setManualPages(updatedManualPages);
       setData(prev => ({ ...prev, content: updatedFullContent }));
       toast({ title: 'সফল!', description: 'শিটটি সংরক্ষিত হয়েছে।' });
-      if (!editId) router.replace(`/create-lecture-sheet?id=${docId}`);
+      if (!editId) router.replace(isPrintMode ? `/create-lecture-sheet?id=${docId}&print=true` : `/create-lecture-sheet?id=${docId}`);
       return true;
 
     } catch (error: any) {
@@ -3432,6 +3433,53 @@ function CreateLectureSheetContent() {
   const handleConfirmSave = useCallback(async () => {
     const finalFileName = (saveFileName || computeAutoFileName(saveClassId, saveSubject, saveTopic)).trim();
 
+    if (saveTarget === 'library_pdf') {
+      if (!db) {
+        toast({ variant: 'destructive', title: 'সার্ভার সংযোগ পাওয়া যায়নি' });
+        return;
+      }
+      setSaving(true);
+      try {
+        const papers = Array.from(document.querySelectorAll('.paper')) as HTMLElement[];
+        if (papers.length === 0) {
+          throw new Error('প্রিন্ট পৃষ্ঠা পাওয়া যায়নি');
+        }
+        const selectedFont = pageStyles[0]?.fontFamily || globalFontFamily || "'Kalpurush', sans-serif";
+        const pdfDataUri = await generatePdfDataUriFromElements(papers, 850_000, selectedFont);
+        const cleanFileName = finalFileName.toLowerCase().endsWith('.pdf') ? finalFileName : `${finalFileName}.pdf`;
+
+        await Promise.race([
+          addDoc(collection(db, 'pdf-sheets'), {
+            category: data.type === 'lecture_sheet' ? 'lecture_sheet' : (data.type || 'lecture_sheet'),
+            classId: saveClassId || data.classId || '9',
+            subject: saveSubject || data.subject || 'সাধারণ',
+            chapterName: saveTopic || data.topic || finalFileName,
+            fileName: cleanFileName,
+            pdfUrl: pdfDataUri,
+            uploadedAt: serverTimestamp(),
+            userId: user?.uid || '',
+          }),
+          new Promise<void>((resolve) => setTimeout(resolve, 6000)),
+        ]);
+
+        setSaveModalOpen(false);
+        toast({
+          title: 'লাইব্রেরিতে সরাসরি PDF হিসেবে সেভ হয়েছে ✓',
+          description: `"${cleanFileName}" সরাসরি PDF আকারে যুক্ত হয়েছে — কখনো এডিটরে যাবে না, সরাসরি দেখা ও প্রিন্ট করা যাবে।`,
+        });
+      } catch (err: any) {
+        console.error('Save lecture PDF to library failed:', err);
+        toast({
+          variant: 'destructive',
+          title: 'PDF সেভ করা যায়নি',
+          description: err?.message || 'আবার চেষ্টা করুন।',
+        });
+      } finally {
+        setSaving(false);
+      }
+      return;
+    }
+
     if (saveTarget === 'pdf') {
       const originalTitle = document.title;
       document.title = finalFileName || 'লেকচার শিট';
@@ -3465,7 +3513,7 @@ function CreateLectureSheetContent() {
         setSaveModalOpen(false);
       }
     }
-  }, [saveTarget, saveFileName, handleSave, saveClassId, saveSubject, saveTopic, computeAutoFileName]);
+  }, [saveTarget, saveFileName, handleSave, saveClassId, saveSubject, saveTopic, computeAutoFileName, db, pageStyles, globalFontFamily, data.type, data.classId, data.subject, data.topic, user?.uid, toast]);
 
   const handleFileUpload = async () => {
     if (!db || !user || !uploadFile || !data.classId || !data.subject || !data.type) {
@@ -3766,7 +3814,7 @@ function CreateLectureSheetContent() {
 
                 {/* QR Code Dialog */}
                 <Dialog open={qrModalOpen} onOpenChange={setQrModalOpen}>
-                  <DialogContent className="font-kalpurush max-w-md bg-white border-2 border-indigo-200">
+                  <DialogContent className="font-kalpurush max-w-md max-h-[calc(100vh-140px)] overflow-y-auto custom-scrollbar bg-white border-2 border-indigo-200 p-4 sm:p-5 z-[120]">
                     <DialogHeader>
                       <DialogTitle className="text-lg font-black flex items-center gap-2 text-indigo-950">
                         <QrCode className="h-5 w-5 text-indigo-600" /> শিটে QR কোড যুক্ত করুন
@@ -3814,7 +3862,7 @@ function CreateLectureSheetContent() {
 
                 {/* AI Assistant Content Expander Dialog */}
                 <Dialog open={aiAssistantOpen} onOpenChange={setAiAssistantOpen}>
-                  <DialogContent className="font-kalpurush max-w-2xl max-h-[calc(100vh-155px)] overflow-y-auto bg-white border-2 border-purple-200 p-4 sm:p-5 custom-scrollbar z-[120]">
+                  <DialogContent className="font-kalpurush max-w-2xl overflow-y-auto bg-white border-2 border-purple-200 p-4 sm:p-5 custom-scrollbar z-[120]" style={{ maxHeight: 'calc(100vh - 110px)' }}>
                     <DialogHeader className="border-b pb-3">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <DialogTitle className="text-xl font-black flex items-center gap-2 text-purple-950">
@@ -5006,9 +5054,24 @@ function CreateLectureSheetContent() {
 
               {/* Right: Save & Print (ALWAYS 100% visible on both mobile and desktop!) */}
               <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+                <Button
+                  size="sm"
+                  onClick={() => {
+                    setSaveTarget('library_pdf');
+                    handleOpenSaveModal();
+                  }}
+                  disabled={saving}
+                  className="h-8 gap-1 font-bold bg-rose-600 hover:bg-rose-700 text-white px-2 sm:px-2.5 shrink-0 text-xs shadow-xs whitespace-nowrap"
+                  title="সরাসরি PDF হিসেবে লাইব্রেরিতে সেভ করুন (এডিটরে যাবে না)"
+                >
+                  {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileText className="w-3.5 h-3.5" />} <span>PDF সেভ</span>
+                </Button>
                 <Button 
                   size="sm" 
-                  onClick={handleOpenSaveModal} 
+                  onClick={() => {
+                    setSaveTarget('both');
+                    handleOpenSaveModal();
+                  }} 
                   disabled={saving} 
                   className="h-8 gap-1 font-bold bg-green-600 hover:bg-green-700 text-white px-2 sm:px-2.5 shrink-0 text-xs shadow-xs whitespace-nowrap" 
                   title="সেভ ও PDF তৈরি করুন"
@@ -5564,9 +5627,9 @@ function CreateLectureSheetContent() {
       )}
       {/* ═══════════════ সেভ ও PDF ডায়ালগ মডাল ═══════════════ */}
       <Dialog open={saveModalOpen} onOpenChange={setSaveModalOpen}>
-        <DialogContent className="font-kalpurush max-w-md bg-white border-2 border-indigo-200">
-          <DialogHeader>
-            <DialogTitle className="text-lg font-black flex items-center gap-2 text-indigo-950">
+        <DialogContent className="font-kalpurush max-w-md flex flex-col overflow-hidden bg-white border-2 border-indigo-200 p-4 sm:p-5 z-[120]" style={{ maxHeight: 'calc(100vh - 96px)' }}>
+          <DialogHeader className="shrink-0 pb-2 border-b">
+            <DialogTitle className="text-base sm:text-lg font-black flex items-center gap-2 text-indigo-950">
               <Save className="h-5 w-5 text-indigo-600" /> লেকচার শিট সেভ ও PDF তৈরি
             </DialogTitle>
             <DialogDescription className="text-xs text-slate-500">
@@ -5574,7 +5637,7 @@ function CreateLectureSheetContent() {
             </DialogDescription>
           </DialogHeader>
 
-          <div className="space-y-4 py-2">
+          <div className="flex-1 min-h-0 overflow-y-auto custom-scrollbar pr-1 space-y-3 py-2">
             {/* ১. শ্রেণি নির্বাচন বাটনসমূহ */}
             <div className="space-y-1.5">
               <label className="text-xs font-black text-slate-800 flex items-center justify-between">
@@ -5641,7 +5704,7 @@ function CreateLectureSheetContent() {
                   <SelectTrigger className="h-9 font-bold text-xs bg-slate-50 border-slate-300">
                     <SelectValue placeholder="বিষয় বেছে নিন" />
                   </SelectTrigger>
-                  <SelectContent className="max-h-56">
+                  <SelectContent className="max-h-56 z-[160]">
                     {getSubjectsForClass(saveClassId).map((s) => (
                       <SelectItem key={s} value={s} className="font-bold text-xs">
                         {s}
@@ -5667,7 +5730,7 @@ function CreateLectureSheetContent() {
                     <SelectTrigger className="h-9 font-bold text-xs bg-slate-50 border-slate-300">
                       <SelectValue placeholder="অধ্যায় বেছে নিন" />
                     </SelectTrigger>
-                    <SelectContent className="max-h-56">
+                    <SelectContent className="max-h-56 z-[160]">
                       {getChaptersForSubject(saveClassId, saveSubject).map((ch) => (
                         <SelectItem key={ch} value={ch} className="font-bold text-xs">
                           {ch}
@@ -5712,6 +5775,23 @@ function CreateLectureSheetContent() {
             <div className="space-y-2">
               <label className="text-xs font-bold text-slate-700">কোথায় ও কিভাবে সেভ করতে চান?</label>
               <div className="grid grid-cols-1 gap-2">
+                <label className={cn(
+                  "flex items-center gap-3 p-3 rounded-xl border-2 cursor-pointer transition-all",
+                  saveTarget === 'library_pdf' ? "border-rose-600 bg-rose-50/60" : "border-slate-200 hover:border-slate-300"
+                )}>
+                  <input
+                    type="radio"
+                    name="saveTargetLecture"
+                    checked={saveTarget === 'library_pdf'}
+                    onChange={() => setSaveTarget('library_pdf')}
+                    className="accent-rose-600 w-4 h-4"
+                  />
+                  <div>
+                    <p className="font-bold text-xs text-rose-900">সরাসরি PDF হিসেবে লাইব্রেরিতে সেভ (এডিটরে যাবে না)</p>
+                    <p className="text-[11px] text-slate-600">সম্পূর্ণ শিটটি চূড়ান্ত PDF ফাইল হিসেবে লাইব্রেরিতে সেভ হবে—সরাসরি দেখা ও প্রিন্ট করা যাবে।</p>
+                  </div>
+                </label>
+
                 <label className={cn(
                   "flex items-center gap-3 p-3 rounded-xl border-2 cursor-pointer transition-all",
                   saveTarget === 'both' ? "border-indigo-600 bg-indigo-50/50" : "border-slate-200 hover:border-slate-300"
@@ -5776,7 +5856,7 @@ function CreateLectureSheetContent() {
               className="bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs px-6 gap-2"
             >
               {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
-              {saveTarget === 'pdf' ? 'PDF তৈরি করুন' : 'সেভ সম্পন্ন করুন'}
+              {saveTarget === 'pdf' ? 'PDF তৈরি করুন' : saveTarget === 'library_pdf' ? 'সরাসরি PDF সেভ করুন' : 'সেভ সম্পন্ন করুন'}
             </Button>
           </DialogFooter>
         </DialogContent>
