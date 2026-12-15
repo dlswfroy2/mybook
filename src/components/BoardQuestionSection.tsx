@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
-import { parseGeneratedQuestions } from '@/lib/question-formatter';
+import { parseGeneratedQuestions, convertMarkdownTablesToHtml } from '@/lib/question-formatter';
 import 'katex/dist/katex.min.css';
 import { Card, CardHeader, CardTitle, CardContent, CardDescription, CardFooter } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -93,6 +93,7 @@ const COMMON_SUBJECTS = [
 
 interface BoardQuestionSectionProps {
   onInsertQuestions?: (questions: Array<{ type: 'creative' | 'short' | 'mcq'; content: string }>, rawText?: string) => void;
+  onQuestionsGenerated?: (questions: Array<{ type: 'creative' | 'short' | 'mcq'; content: string }>, rawText?: string) => void;
   className?: string;
   defaultSubject?: string;
   defaultClassId?: string;
@@ -100,6 +101,7 @@ interface BoardQuestionSectionProps {
 
 export function BoardQuestionSection({
   onInsertQuestions,
+  onQuestionsGenerated,
   className = '',
   defaultSubject = '',
   defaultClassId = '',
@@ -137,6 +139,13 @@ export function BoardQuestionSection({
       });
 
       setResult(data);
+      if (onQuestionsGenerated) {
+        const baseQs = (data.questions && data.questions.length > 0)
+          ? data.questions
+          : (data.formattedText ? parseGeneratedQuestions(data.formattedText) : []);
+        const formattedQs = baseQs.map((q: any) => ({ ...q, content: formatMathToHtml(q.content) }));
+        onQuestionsGenerated(formattedQs, data.formattedText);
+      }
       toast({
         title: 'সম্পূর্ণ বোর্ড প্রশ্ন প্রস্তুত! 🏛️',
         description: `${board}-এর ${subject} (${year}) বিষয়ের সম্পূর্ণ প্রশ্ন প্রস্তুত করা হয়েছে।`,

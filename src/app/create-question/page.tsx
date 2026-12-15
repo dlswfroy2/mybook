@@ -182,6 +182,7 @@ function CreateQuestionContent() {
   // Document Content for Live Visual Editor & Print
   const [documentContent, setDocumentContent] = useState<string>('');
   const loadedDocIdRef = useRef<string | null>(null);
+  const latestBoardQuestionsRef = useRef<{ questions: Question[]; rawText?: string } | null>(null);
   const contentEditableRef = useRef<HTMLDivElement>(null);
   const paperContainerRef = useRef<HTMLDivElement>(null);
 
@@ -1028,6 +1029,21 @@ function CreateQuestionContent() {
     if (!contentToUse && questions && questions.length > 0) {
       contentToUse = syncQuestionsToContent(questions, questionsB);
     }
+    if ((!contentToUse || !contentToUse.trim()) && latestBoardQuestionsRef.current) {
+      const boardData = latestBoardQuestionsRef.current;
+      if (boardData.questions.length > 0) {
+        setQuestions(boardData.questions);
+        contentToUse = syncQuestionsToContent(boardData.questions, questionsB);
+      } else if (boardData.rawText && boardData.rawText.trim()) {
+        contentToUse = convertMarkdownTablesToHtml(boardData.rawText)
+          .split(/\r?\n+/)
+          .map(l => l.trim())
+          .filter(Boolean)
+          .map(l => /^<table\b/i.test(l) ? l : `<p style="margin: 0 0 6px 0;">${l}</p>`)
+          .join('');
+      }
+      latestBoardQuestionsRef.current = null;
+    }
     if (!contentToUse || !contentToUse.trim()) {
       contentToUse = '<p style="margin: 8px 0;"><br></p>';
     }
@@ -1741,7 +1757,19 @@ function CreateQuestionContent() {
                 <BoardQuestionSection
                   defaultSubject={meta.subject}
                   defaultClassId={meta.classId}
+                  onQuestionsGenerated={(genQuestions, rawText) => {
+                    const converted: Question[] = (genQuestions || []).map(q => ({
+                      id: Math.random().toString(36).substr(2, 9),
+                      type: q.type,
+                      content: q.content,
+                      imageUrl: '',
+                      isFromBank: true,
+                      section: meta.currentSection,
+                    }));
+                    latestBoardQuestionsRef.current = { questions: converted, rawText };
+                  }}
                   onInsertQuestions={(newQuestions, rawText) => {
+                    latestBoardQuestionsRef.current = null;
                     const sourceQuestions = (newQuestions && newQuestions.length > 0)
                       ? newQuestions
                       : (rawText ? parseGeneratedQuestions(rawText) : []);
