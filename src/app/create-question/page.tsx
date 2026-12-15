@@ -257,6 +257,7 @@ function CreateQuestionContent() {
   const [isAiExpanding, setIsAiExpanding] = useState(false);
   const [clearConfirmOpen, setClearConfirmOpen] = useState(false);
   const [isClearingWithSave, setIsClearingWithSave] = useState(false);
+  const [mobileInfoCollapsed, setMobileInfoCollapsed] = useState(false);
   const [aiQuestionTypes, setAiQuestionTypes] = useState({
     creative: true,
     creativeCount: 3,
@@ -1236,13 +1237,16 @@ function CreateQuestionContent() {
               <ArrowLeft className="w-4 h-4 shrink-0" /> <span>ফিরে যান</span>
             </Button>
 
-            <div className="flex flex-nowrap items-center gap-2 overflow-x-auto no-scrollbar pb-1 sm:pb-0 sm:flex-wrap w-full">
+            <input type="file" ref={ocrInputRef} className="hidden" accept="image/*,application/pdf" onChange={handleOCR} />
+
+            {/* Mobile-only: all action & AI buttons in a single scrollable row with equal size and distinct colors */}
+            <div className="flex sm:hidden flex-nowrap items-center gap-2 overflow-x-auto no-scrollbar pb-1 w-full">
               {canUseAiQuestionGen && (
               <Button
                 type="button"
                 title="AI দিয়ে প্রশ্নপত্র তৈরি করুন"
                 onClick={() => setAiModalOpen(true)}
-                className="shrink-0 w-[148px] h-10 sm:w-auto sm:h-11 gap-1.5 font-bold bg-violet-600 hover:bg-violet-700 text-white text-xs sm:text-sm px-2.5 sm:px-4 justify-center shadow-sm whitespace-nowrap"
+                className="shrink-0 w-[148px] h-10 gap-1.5 font-bold bg-violet-600 hover:bg-violet-700 text-white text-xs px-2.5 justify-center shadow-sm whitespace-nowrap"
               >
                 <BrainCircuit className="w-4 h-4 text-amber-300 shrink-0" /> <span>AI প্রশ্নপত্র</span>
               </Button>
@@ -1252,7 +1256,7 @@ function CreateQuestionContent() {
                 type="button"
                 title="AI সহকারী (মান ও ধরণ নিয়ন্ত্রণ)"
                 onClick={handleOpenAiAssistant}
-                className="shrink-0 w-[148px] h-10 sm:w-auto sm:h-11 gap-1.5 font-bold bg-teal-600 hover:bg-teal-700 text-white text-xs sm:text-sm px-2.5 sm:px-4 justify-center shadow-sm whitespace-nowrap"
+                className="shrink-0 w-[148px] h-10 gap-1.5 font-bold bg-teal-600 hover:bg-teal-700 text-white text-xs px-2.5 justify-center shadow-sm whitespace-nowrap"
               >
                 <Sparkles className="w-4 h-4 text-amber-300 shrink-0" /> <span>AI সহকারী</span>
               </Button>
@@ -1261,16 +1265,15 @@ function CreateQuestionContent() {
                 type="button"
                 title="বোর্ড প্রশ্ন ব্যাংক (AI)"
                 onClick={() => setActiveMainTab('board')}
-                className="shrink-0 w-[148px] h-10 sm:w-auto sm:h-11 gap-1.5 font-bold bg-amber-600 hover:bg-amber-700 text-white text-xs sm:text-sm px-2.5 sm:px-4 justify-center shadow-sm whitespace-nowrap"
+                className="shrink-0 w-[148px] h-10 gap-1.5 font-bold bg-amber-600 hover:bg-amber-700 text-white text-xs px-2.5 justify-center shadow-sm whitespace-nowrap"
               >
                 <Award className="w-4 h-4 text-yellow-200 shrink-0" /> <span>বোর্ড ব্যাংক</span>
               </Button>
-              <input type="file" ref={ocrInputRef} className="hidden" accept="image/*,application/pdf" onChange={handleOCR} />
               <Button
                 type="button"
                 onClick={() => ocrInputRef.current?.click()}
                 disabled={isScanning}
-                className="shrink-0 w-[148px] h-10 sm:w-auto sm:h-11 gap-1.5 font-bold bg-rose-600 hover:bg-rose-700 text-white text-xs sm:text-sm px-2.5 sm:px-4 justify-center shadow-sm whitespace-nowrap"
+                className="shrink-0 w-[148px] h-10 gap-1.5 font-bold bg-rose-600 hover:bg-rose-700 text-white text-xs px-2.5 justify-center shadow-sm whitespace-nowrap"
               >
                 {isScanning ? <Loader2 className="w-4 h-4 animate-spin text-white shrink-0" /> : <ScanText className="w-4 h-4 text-white shrink-0" />} <span>এআই প্রশ্ন স্ক্যান</span>
               </Button>
@@ -1278,8 +1281,7 @@ function CreateQuestionContent() {
               <Button 
                 variant="default" 
                 onClick={handleSaveToQuestionBank} 
-                className="shrink-0 w-[148px] h-10 sm:w-auto sm:h-11 gap-1.5 font-bold bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm px-2.5 sm:px-4 justify-center shadow-sm whitespace-nowrap"
-                title="বর্তমান প্রশ্নগুলো সেন্ট্রাল প্রশ্ন ব্যাংকে সেভ করুন"
+                className="shrink-0 w-[148px] h-10 gap-1.5 font-bold bg-emerald-600 hover:bg-emerald-700 text-white text-xs px-2.5 justify-center shadow-sm whitespace-nowrap"
               >
                 <BrainCircuit className="w-4 h-4 text-white shrink-0" /> <span>প্রশ্ন ব্যাংকে সেভ</span>
               </Button>
@@ -1287,21 +1289,21 @@ function CreateQuestionContent() {
               <Button 
                 variant="default" 
                 onClick={() => router.push('/question-bank')} 
-                className="shrink-0 w-[148px] h-10 sm:w-auto sm:h-11 gap-1.5 font-bold bg-sky-600 hover:bg-sky-700 text-white text-xs sm:text-sm px-2.5 sm:px-4 justify-center shadow-sm whitespace-nowrap"
+                className="shrink-0 w-[148px] h-10 gap-1.5 font-bold bg-sky-600 hover:bg-sky-700 text-white text-xs px-2.5 justify-center shadow-sm whitespace-nowrap"
               >
                 <span>📚</span> <span>প্রশ্ন ব্যাংক</span>
               </Button>
               <Button 
                 variant="default" 
                 onClick={handleGoToPrint} 
-                className="shrink-0 w-[148px] h-10 sm:w-auto sm:h-11 gap-1.5 font-bold bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm text-xs sm:text-sm px-2.5 sm:px-4 justify-center whitespace-nowrap"
+                className="shrink-0 w-[148px] h-10 gap-1.5 font-bold bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm text-xs px-2.5 justify-center whitespace-nowrap"
               >
                 <Printer className="w-4 h-4 text-white shrink-0" /> <span>প্রিন্ট ও পেজ লেআউট</span>
               </Button>
               <Button 
                 variant="default" 
                 onClick={() => router.push(editId ? `/omr-sheet?id=${editId}` : `/omr-sheet?count=${questions.length || 25}`)} 
-                className="shrink-0 w-[148px] h-10 sm:w-auto sm:h-11 gap-1.5 font-bold bg-purple-600 hover:bg-purple-700 text-white text-xs sm:text-sm px-2.5 sm:px-4 justify-center shadow-sm whitespace-nowrap"
+                className="shrink-0 w-[148px] h-10 gap-1.5 font-bold bg-purple-600 hover:bg-purple-700 text-white text-xs px-2.5 justify-center shadow-sm whitespace-nowrap"
               >
                 <CheckCircle2 className="w-4 h-4 text-white shrink-0" /> <span>OMR শিট</span>
               </Button>
@@ -1309,9 +1311,53 @@ function CreateQuestionContent() {
                 <Button 
                   variant="default" 
                   onClick={() => router.push(`/online-exam?id=${editId}`)} 
-                  className="shrink-0 w-[148px] h-10 sm:w-auto sm:h-11 gap-1.5 font-bold bg-amber-600 hover:bg-amber-700 text-white text-xs sm:text-sm px-2.5 sm:px-4 justify-center shadow-sm whitespace-nowrap"
+                  className="shrink-0 w-[148px] h-10 gap-1.5 font-bold bg-cyan-600 hover:bg-cyan-700 text-white text-xs px-2.5 justify-center shadow-sm whitespace-nowrap"
                 >
                   <GraduationCap className="w-4 h-4 text-white shrink-0" /> <span>অনলাইন পরীক্ষা</span>
+                </Button>
+              )}
+            </div>
+
+            {/* Desktop/Tablet: original clean header buttons only */}
+            <div className="hidden sm:flex sm:flex-wrap sm:items-center gap-2">
+              {canCreateQuestions && (
+              <Button 
+                variant="outline" 
+                onClick={handleSaveToQuestionBank} 
+                className="gap-1.5 font-bold border-indigo-300 text-indigo-800 bg-indigo-50/70 hover:bg-indigo-100 h-11 text-sm px-4 justify-center shadow-sm"
+                title="বর্তমান প্রশ্নগুলো সেন্ট্রাল প্রশ্ন ব্যাংকে সেভ করুন"
+              >
+                <BrainCircuit className="w-4 h-4 text-indigo-600 shrink-0" /> <span>প্রশ্ন ব্যাংকে সেভ</span>
+              </Button>
+              )}
+              <Button 
+                variant="outline" 
+                onClick={() => router.push('/question-bank')} 
+                className="gap-1.5 font-bold border-indigo-200 text-indigo-700 hover:bg-indigo-50 h-11 text-sm px-4 justify-center shadow-sm"
+              >
+                <span>📚</span> <span>প্রশ্ন ব্যাংক</span>
+              </Button>
+              <Button 
+                variant="default" 
+                onClick={handleGoToPrint} 
+                className="gap-1.5 font-bold bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm h-11 text-sm px-4 justify-center"
+              >
+                <Printer className="w-4 h-4 shrink-0" /> <span>প্রিন্ট ও পেজ লেআউট</span>
+              </Button>
+              <Button 
+                variant="outline" 
+                onClick={() => router.push(editId ? `/omr-sheet?id=${editId}` : `/omr-sheet?count=${questions.length || 25}`)} 
+                className="gap-1.5 font-bold border-purple-400 text-purple-700 hover:bg-purple-50 h-11 text-sm px-4 justify-center shadow-sm"
+              >
+                <CheckCircle2 className="w-4 h-4 text-purple-600 shrink-0" /> <span>OMR শিট</span>
+              </Button>
+              {editId && (
+                <Button 
+                  variant="outline" 
+                  onClick={() => router.push(`/online-exam?id=${editId}`)} 
+                  className="gap-1.5 font-bold border-emerald-500 text-emerald-700 hover:bg-emerald-50 h-11 text-sm px-4 justify-center shadow-sm"
+                >
+                  <GraduationCap className="w-4 h-4 text-emerald-600 shrink-0" /> <span>অনলাইন পরীক্ষা</span>
                 </Button>
               )}
             </div>
@@ -1323,13 +1369,65 @@ function CreateQuestionContent() {
           {/* Left Sidebar: Controls & AI Actions */}
           <aside className="w-full lg:w-80 shrink-0 space-y-6 lg:h-full lg:overflow-y-auto no-scrollbar pb-4">
             <Card className="shadow-md border-indigo-100 border-2">
-              <CardHeader className="bg-indigo-50/60 border-b py-3">
+              <CardHeader className="bg-indigo-50/60 border-b py-3 flex flex-row items-center justify-between gap-2">
                 <CardTitle className="text-base flex items-center gap-2 font-bold text-indigo-900">
                   <FileText className="w-4 h-4 text-indigo-600" /> পরীক্ষার তথ্য ও এআই টুলস
                 </CardTitle>
+                <button
+                  type="button"
+                  onClick={() => setMobileInfoCollapsed(v => !v)}
+                  className="sm:hidden text-xs font-black text-indigo-700 bg-white border border-indigo-200 px-2.5 py-1 rounded-lg shadow-xs shrink-0"
+                >
+                  {mobileInfoCollapsed ? 'দেখান ▼' : 'হাইড ▲'}
+                </button>
               </CardHeader>
-              <CardContent className="pt-4 space-y-4">
-                <div className="space-y-3">
+              <CardContent className={cn("pt-4 space-y-4", mobileInfoCollapsed && "hidden sm:block")}>
+                <div className="hidden sm:block space-y-3">
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {canUseAiQuestionGen && (
+                    <Button
+                      type="button"
+                      title="AI দিয়ে প্রশ্নপত্র তৈরি করুন"
+                      onClick={() => setAiModalOpen(true)}
+                      className="w-full px-1.5 bg-gradient-to-r from-purple-600 via-indigo-600 to-blue-600 hover:from-purple-700 hover:to-indigo-700 text-white font-bold text-[11px] h-9 shadow-sm gap-1 whitespace-nowrap"
+                    >
+                      <BrainCircuit className="w-3.5 h-3.5 text-amber-300 shrink-0" /> AI প্রশ্নপত্র
+                    </Button>
+                    )}
+
+                    {canUseAiQuestionGen && (
+                    <Button
+                      type="button"
+                      title="AI সহকারী (মান ও ধরণ নিয়ন্ত্রণ)"
+                      onClick={handleOpenAiAssistant}
+                      className="w-full px-1.5 bg-gradient-to-r from-emerald-600 via-teal-600 to-indigo-700 hover:from-emerald-700 hover:to-indigo-800 text-white font-bold text-[11px] h-9 shadow-sm gap-1 whitespace-nowrap"
+                    >
+                      <Sparkles className="w-3.5 h-3.5 text-amber-300 shrink-0" /> AI সহকারী
+                    </Button>
+                    )}
+
+                    <Button
+                      type="button"
+                      title="বোর্ড প্রশ্ন ব্যাংক (AI)"
+                      onClick={() => setActiveMainTab('board')}
+                      className="w-full px-1.5 bg-gradient-to-r from-amber-600 via-orange-600 to-amber-700 hover:from-amber-700 hover:to-orange-800 text-white font-bold text-[11px] h-9 shadow-sm gap-1 whitespace-nowrap"
+                    >
+                      <Award className="w-3.5 h-3.5 text-yellow-200 shrink-0" /> বোর্ড ব্যাংক
+                    </Button>
+                  </div>
+
+                  <Button
+                    type="button"
+                    onClick={() => ocrInputRef.current?.click()}
+                    disabled={isScanning}
+                    variant="outline"
+                    className="w-full font-bold text-xs h-9 border-emerald-200 text-emerald-800 hover:bg-emerald-50 gap-2"
+                  >
+                    {isScanning ? <Loader2 className="w-4 h-4 animate-spin text-emerald-600" /> : <ScanText className="w-4 h-4 text-emerald-600" />} এআই প্রশ্ন স্ক্যান (OCR)
+                  </Button>
+                </div>
+
+                <div className="pt-2 sm:border-t space-y-3">
                   <div className="space-y-1">
                     <label className="text-xs font-bold text-slate-700">প্রতিষ্ঠানের নাম</label>
                     <Input 
