@@ -1236,7 +1236,44 @@ function CreateQuestionContent() {
               <ArrowLeft className="w-4 h-4 shrink-0" /> <span>ফিরে যান</span>
             </Button>
 
-            <div className="flex flex-nowrap items-center gap-2 overflow-x-auto no-scrollbar pb-1 sm:pb-0 sm:contents w-full">
+            <div className="flex flex-nowrap items-center gap-2 overflow-x-auto no-scrollbar pb-1 sm:pb-0 sm:flex-wrap w-full">
+              {canUseAiQuestionGen && (
+              <Button
+                type="button"
+                title="AI দিয়ে প্রশ্নপত্র তৈরি করুন"
+                onClick={() => setAiModalOpen(true)}
+                className="shrink-0 w-[148px] h-10 sm:w-auto sm:h-11 gap-1.5 font-bold bg-violet-600 hover:bg-violet-700 text-white text-xs sm:text-sm px-2.5 sm:px-4 justify-center shadow-sm whitespace-nowrap"
+              >
+                <BrainCircuit className="w-4 h-4 text-amber-300 shrink-0" /> <span>AI প্রশ্নপত্র</span>
+              </Button>
+              )}
+              {canUseAiQuestionGen && (
+              <Button
+                type="button"
+                title="AI সহকারী (মান ও ধরণ নিয়ন্ত্রণ)"
+                onClick={handleOpenAiAssistant}
+                className="shrink-0 w-[148px] h-10 sm:w-auto sm:h-11 gap-1.5 font-bold bg-teal-600 hover:bg-teal-700 text-white text-xs sm:text-sm px-2.5 sm:px-4 justify-center shadow-sm whitespace-nowrap"
+              >
+                <Sparkles className="w-4 h-4 text-amber-300 shrink-0" /> <span>AI সহকারী</span>
+              </Button>
+              )}
+              <Button
+                type="button"
+                title="বোর্ড প্রশ্ন ব্যাংক (AI)"
+                onClick={() => setActiveMainTab('board')}
+                className="shrink-0 w-[148px] h-10 sm:w-auto sm:h-11 gap-1.5 font-bold bg-amber-600 hover:bg-amber-700 text-white text-xs sm:text-sm px-2.5 sm:px-4 justify-center shadow-sm whitespace-nowrap"
+              >
+                <Award className="w-4 h-4 text-yellow-200 shrink-0" /> <span>বোর্ড ব্যাংক</span>
+              </Button>
+              <input type="file" ref={ocrInputRef} className="hidden" accept="image/*,application/pdf" onChange={handleOCR} />
+              <Button
+                type="button"
+                onClick={() => ocrInputRef.current?.click()}
+                disabled={isScanning}
+                className="shrink-0 w-[148px] h-10 sm:w-auto sm:h-11 gap-1.5 font-bold bg-rose-600 hover:bg-rose-700 text-white text-xs sm:text-sm px-2.5 sm:px-4 justify-center shadow-sm whitespace-nowrap"
+              >
+                {isScanning ? <Loader2 className="w-4 h-4 animate-spin text-white shrink-0" /> : <ScanText className="w-4 h-4 text-white shrink-0" />} <span>এআই প্রশ্ন স্ক্যান</span>
+              </Button>
               {canCreateQuestions && (
               <Button 
                 variant="default" 
@@ -1292,73 +1329,7 @@ function CreateQuestionContent() {
                 </CardTitle>
               </CardHeader>
               <CardContent className="pt-4 space-y-4">
-                <div className="grid grid-cols-3 gap-1.5">
-                  {canUseAiQuestionGen && (
-                  <Button
-                    type="button"
-                    title="AI দিয়ে প্রশ্নপত্র তৈরি করুন"
-                    onClick={() => setAiModalOpen(true)}
-                    className="w-full px-1.5 bg-gradient-to-r from-purple-600 via-indigo-600 to-blue-600 hover:from-purple-700 hover:to-indigo-700 text-white font-bold text-[11px] h-9 shadow-sm gap-1 whitespace-nowrap"
-                  >
-                    <BrainCircuit className="w-3.5 h-3.5 text-amber-300 shrink-0" /> AI প্রশ্নপত্র
-                  </Button>
-                  )}
-
-                  {canUseAiQuestionGen && (
-                  <Button
-                    type="button"
-                    title="AI সহকারী (মান ও ধরণ নিয়ন্ত্রণ)"
-                    onClick={handleOpenAiAssistant}
-                    className="w-full px-1.5 bg-gradient-to-r from-emerald-600 via-teal-600 to-indigo-700 hover:from-emerald-700 hover:to-indigo-800 text-white font-bold text-[11px] h-9 shadow-sm gap-1 whitespace-nowrap"
-                  >
-                    <Sparkles className="w-3.5 h-3.5 text-amber-300 shrink-0" /> AI সহকারী
-                  </Button>
-                  )}
-
-                  {/* 3. Board Question Bank & AI Section */}
-                  <Button
-                    type="button"
-                    title="বোর্ড প্রশ্ন ব্যাংক (AI)"
-                    onClick={() => setActiveMainTab('board')}
-                    className="w-full px-1.5 bg-gradient-to-r from-amber-600 via-orange-600 to-amber-700 hover:from-amber-700 hover:to-orange-800 text-white font-bold text-[11px] h-9 shadow-sm gap-1 whitespace-nowrap"
-                  >
-                    <Award className="w-3.5 h-3.5 text-yellow-200 shrink-0" /> বোর্ড ব্যাংক
-                  </Button>
-                </div>
-
-                {/* 3. Ready-made Template Dialog */}
-                <Button
-                  type="button"
-                  onClick={() => setTemplateModalOpen(true)}
-                  variant="outline"
-                  className="w-full font-bold text-xs h-9 border-indigo-200 text-indigo-800 hover:bg-indigo-50 gap-2"
-                >
-                  <LayoutTemplate className="w-4 h-4 text-indigo-600" /> রেডিমেড প্রশ্নপত্র টেমপ্লেট
-                </Button>
-
-                {/* 4. QR Code Insert Dialog */}
-                <Button
-                  type="button"
-                  onClick={() => setQrModalOpen(true)}
-                  variant="outline"
-                  className="w-full font-bold text-xs h-9 border-slate-200 text-slate-700 hover:bg-slate-50 gap-2"
-                >
-                  <QrCode className="w-4 h-4 text-purple-600" /> প্রশ্নপত্রে QR কোড যুক্ত করুন
-                </Button>
-
-                {/* 5. OCR AI Scan */}
-                <input type="file" ref={ocrInputRef} className="hidden" accept="image/*,application/pdf" onChange={handleOCR} />
-                <Button
-                  type="button"
-                  onClick={() => ocrInputRef.current?.click()}
-                  disabled={isScanning}
-                  variant="outline"
-                  className="w-full font-bold text-xs h-9 border-emerald-200 text-emerald-800 hover:bg-emerald-50 gap-2"
-                >
-                  {isScanning ? <Loader2 className="w-4 h-4 animate-spin text-emerald-600" /> : <ScanText className="w-4 h-4 text-emerald-600" />} এআই প্রশ্ন স্ক্যান (OCR)
-                </Button>
-
-                <div className="pt-2 border-t space-y-3">
+                <div className="space-y-3">
                   <div className="space-y-1">
                     <label className="text-xs font-bold text-slate-700">প্রতিষ্ঠানের নাম</label>
                     <Input 
@@ -1472,49 +1443,6 @@ function CreateQuestionContent() {
                       className="h-8 text-xs font-bold mt-1" 
                     />
                   </div>
-                  <div className="grid grid-cols-2 gap-2">
-                    <div className="space-y-1">
-                      <label className="text-xs font-bold text-slate-700">সময়</label>
-                      <Select 
-                        value={['২০ মিনিট', '২৫ মিনিট', '৩০ মিনিট', '৪০ মিনিট', '৪৫ মিনিট', '৫০ মিনিট', '১ ঘণ্টা', '১ ঘণ্টা ১৫ মিনিট', '১ ঘণ্টা ২০ মিনিট', '১ ঘণ্টা ৩০ মিনিট', '১ ঘণ্টা ৪৫ মিনিট', '২ ঘণ্টা', '২ ঘণ্টা ১৫ মিনিট', '২ ঘণ্টা ৩০ মিনিট', '৩ ঘণ্টা'].includes(meta.time) ? meta.time : 'custom'} 
-                        onValueChange={v => {
-                          if (v !== 'custom') setMeta(prev => ({...prev, time: v}));
-                          else setMeta(prev => ({...prev, time: ''}));
-                        }}
-                      >
-                        <SelectTrigger className="h-8 text-xs font-bold"><SelectValue placeholder="সময়" /></SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="২০ মিনিট" className="text-xs font-bold">২০ মিনিট</SelectItem>
-                          <SelectItem value="২৫ মিনিট" className="text-xs font-bold">২৫ মিনিট</SelectItem>
-                          <SelectItem value="৩০ মিনিট" className="text-xs font-bold">৩০ মিনিট</SelectItem>
-                          <SelectItem value="৪০ মিনিট" className="text-xs font-bold">৪০ মিনিট</SelectItem>
-                          <SelectItem value="৪৫ মিনিট" className="text-xs font-bold">৪৫ মিনিট</SelectItem>
-                          <SelectItem value="৫০ মিনিট" className="text-xs font-bold">৫০ মিনিট</SelectItem>
-                          <SelectItem value="১ ঘণ্টা" className="text-xs font-bold">১ ঘণ্টা</SelectItem>
-                          <SelectItem value="১ ঘণ্টা ১৫ মিনিট" className="text-xs font-bold">১ ঘণ্টা ১৫ মিনিট</SelectItem>
-                          <SelectItem value="১ ঘণ্টা ২০ মিনিট" className="text-xs font-bold">১ ঘণ্টা ২০ মিনিট</SelectItem>
-                          <SelectItem value="১ ঘণ্টা ৩০ মিনিট" className="text-xs font-bold">১ ঘণ্টা ৩০ মিনিট</SelectItem>
-                          <SelectItem value="২ ঘণ্টা" className="text-xs font-bold">২ ঘণ্টা</SelectItem>
-                          <SelectItem value="২ ঘণ্টা ১৫ মিনিট" className="text-xs font-bold">২ ঘণ্টা ১৫ মিনিট</SelectItem>
-                          <SelectItem value="২ ঘণ্টা ৩০ মিনিট" className="text-xs font-bold">২ ঘণ্টা ৩০ মিনিট</SelectItem>
-                          <SelectItem value="৩ ঘণ্টা" className="text-xs font-bold">৩ ঘণ্টা</SelectItem>
-                          <SelectItem value="custom" className="text-xs font-bold">কাস্টম...</SelectItem>
-                        </SelectContent>
-                      </Select>
-                      {(!['২০ মিনিট', '২৫ মিনিট', '৩০ মিনিট', '৪০ মিনিট', '৪৫ মিনিট', '৫০ মিনিট', '১ ঘণ্টা', '১ ঘণ্টা ১৫ মিনিট', '১ ঘণ্টা ২০ মিনিট', '১ ঘণ্টা ৩০ মিনিট', '১ ঘণ্টা ৪৫ মিনিট', '২ ঘণ্টা', '২ ঘণ্টা ১৫ মিনিট', '২ ঘণ্টা ৩০ মিনিট', '৩ ঘণ্টা'].includes(meta.time)) && (
-                        <Input 
-                          value={meta.time || ''} 
-                          onChange={e => setMeta(prev => ({...prev, time: e.target.value}))} 
-                          placeholder="যেমন: ২ ঘণ্টা ৩০ মিনিট" 
-                          className="h-8 text-xs font-bold mt-1" 
-                        />
-                      )}
-                    </div>
-                    <div className="space-y-1">
-                      <label className="text-xs font-bold text-slate-700">পূর্ণমান</label>
-                      <Input value={meta.totalMarks || ''} onChange={e => setMeta(prev => ({...prev, totalMarks: e.target.value}))} className="h-8 text-xs font-bold" />
-                    </div>
-                  </div>
                 </div>
               </CardContent>
             </Card>
@@ -1523,27 +1451,10 @@ function CreateQuestionContent() {
           {/* Right Main Editor Area */}
           <div className="flex-1 min-w-0 space-y-6 w-full max-w-full lg:h-full lg:overflow-y-auto no-scrollbar pb-10">
             <Tabs value={activeMainTab} onValueChange={(v: any) => setActiveMainTab(v)} className="w-full max-w-full">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4 w-full">
-                <TabsList className="flex flex-nowrap overflow-x-auto no-scrollbar bg-slate-100 p-1 h-auto border border-slate-200 w-full sm:w-auto rounded-xl gap-1.5 justify-start">
-                  <TabsTrigger value="editor" className="shrink-0 w-[124px] h-9 sm:w-auto sm:h-9 py-1.5 px-2.5 sm:px-3 font-bold text-xs gap-1.5 bg-indigo-50 text-indigo-800 data-[state=active]:bg-indigo-600 data-[state=active]:text-white rounded-lg justify-center whitespace-nowrap">
-                    <Eye className="w-3.5 h-3.5 shrink-0" /> লাইভ এডিটর
-                  </TabsTrigger>
-                  <TabsTrigger value="cards" className="shrink-0 w-[124px] h-9 sm:w-auto sm:h-9 py-1.5 px-2.5 sm:px-3 font-bold text-xs gap-1.5 bg-emerald-50 text-emerald-800 data-[state=active]:bg-emerald-600 data-[state=active]:text-white rounded-lg justify-center whitespace-nowrap">
-                    <ListChecks className="w-3.5 h-3.5 shrink-0" /> কার্ড তালিকা ({toBengaliNumber(activeSet === 'A' ? questions.length : questionsB.length)})
-                  </TabsTrigger>
-                  <TabsTrigger value="board" className="shrink-0 w-[124px] h-9 sm:w-auto sm:h-9 py-1.5 px-2.5 sm:px-3 font-bold text-xs gap-1.5 bg-amber-50 text-amber-800 data-[state=active]:bg-amber-600 data-[state=active]:text-white rounded-lg justify-center whitespace-nowrap">
-                    <Award className="w-3.5 h-3.5 shrink-0" /> বোর্ড প্রশ্ন
-                  </TabsTrigger>
-                  <TabsTrigger value="raw_code" className="shrink-0 w-[124px] h-9 sm:w-auto sm:h-9 py-1.5 px-2.5 sm:px-3 font-bold text-xs gap-1.5 bg-purple-50 text-purple-800 data-[state=active]:bg-purple-600 data-[state=active]:text-white rounded-lg justify-center whitespace-nowrap">
-                    <Code2 className="w-3.5 h-3.5 shrink-0" /> কোড ভিউ
-                  </TabsTrigger>
-                </TabsList>
-              </div>
-
-              {/* Tab 1: Live Visual Paper Editor */}
-              <TabsContent value="editor" className="mt-0 space-y-4 w-full max-w-full">
-                <Card className="shadow-lg border-2 border-slate-200 bg-slate-100/50 w-full max-w-full overflow-hidden rounded-2xl">
-                  <CardHeader className="py-2.5 px-3 sm:px-4 bg-white border-b flex flex-wrap items-center justify-between gap-1.5 sm:gap-2">
+              {/* Shared Live Print-Style Layout Header with Editor / Cards / Code Tabs inside */}
+              <Card className="shadow-lg border-2 border-slate-200 bg-slate-100/50 w-full max-w-full overflow-hidden rounded-2xl">
+                <CardHeader className="py-2.5 px-3 sm:px-4 bg-white border-b space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-1.5 sm:gap-2">
                     <span className="text-xs sm:text-sm font-black text-slate-800 flex items-center gap-1.5">
                       📄 লাইভ প্রিন্ট-স্টাইল লেআউট
                     </span>
@@ -1567,7 +1478,22 @@ function CreateQuestionContent() {
                         ওয়ার্ড ভিউ ↗
                       </Button>
                     </div>
-                  </CardHeader>
+                  </div>
+                  <TabsList className="flex flex-nowrap overflow-x-auto no-scrollbar bg-slate-100 p-1 h-auto border border-slate-200 w-full rounded-xl gap-1.5 justify-start">
+                    <TabsTrigger value="editor" className="shrink-0 w-[120px] h-9 sm:w-auto sm:h-9 py-1.5 px-2.5 sm:px-3 font-bold text-xs gap-1.5 bg-indigo-50 text-indigo-800 data-[state=active]:bg-indigo-600 data-[state=active]:text-white rounded-lg justify-center whitespace-nowrap">
+                      <Eye className="w-3.5 h-3.5 shrink-0" /> লাইভ এডিটর
+                    </TabsTrigger>
+                    <TabsTrigger value="cards" className="shrink-0 w-[120px] h-9 sm:w-auto sm:h-9 py-1.5 px-2.5 sm:px-3 font-bold text-xs gap-1.5 bg-emerald-50 text-emerald-800 data-[state=active]:bg-emerald-600 data-[state=active]:text-white rounded-lg justify-center whitespace-nowrap">
+                      <ListChecks className="w-3.5 h-3.5 shrink-0" /> কার্ড তালিকা ({toBengaliNumber(activeSet === 'A' ? questions.length : questionsB.length)})
+                    </TabsTrigger>
+                    <TabsTrigger value="raw_code" className="shrink-0 w-[120px] h-9 sm:w-auto sm:h-9 py-1.5 px-2.5 sm:px-3 font-bold text-xs gap-1.5 bg-purple-50 text-purple-800 data-[state=active]:bg-purple-600 data-[state=active]:text-white rounded-lg justify-center whitespace-nowrap">
+                      <Code2 className="w-3.5 h-3.5 shrink-0" /> কোড ভিউ
+                    </TabsTrigger>
+                  </TabsList>
+                </CardHeader>
+
+              {/* Tab 1: Live Visual Paper Editor */}
+              <TabsContent value="editor" className="mt-0 space-y-4 w-full max-w-full">
                   <CardContent 
                     ref={paperContainerRef}
                     className="px-2.5 py-3 sm:p-6 md:p-8 flex justify-center w-full max-w-full overflow-hidden box-border"
@@ -1619,7 +1545,6 @@ function CreateQuestionContent() {
                       />
                     </div>
                   </CardContent>
-                </Card>
               </TabsContent>
 
               {/* Tab 2: Item-by-item Cards View */}
@@ -1799,6 +1724,7 @@ function CreateQuestionContent() {
                   }}
                 />
               </TabsContent>
+              </Card>
             </Tabs>
 
             {/* Bottom Actions */}
