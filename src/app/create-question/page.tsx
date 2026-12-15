@@ -1241,14 +1241,13 @@ function CreateQuestionContent() {
 
             {/* Mobile-only: all action & AI buttons in a single scrollable row with equal size and distinct colors */}
             <div className="flex sm:hidden flex-nowrap items-center gap-2 overflow-x-auto no-scrollbar pb-1 w-full">
-              {canUseAiQuestionGen && (
-              <Button
-                type="button"
-                title="AI দিয়ে প্রশ্নপত্র তৈরি করুন"
-                onClick={() => setAiModalOpen(true)}
-                className="shrink-0 w-[148px] h-10 gap-1.5 font-bold bg-violet-600 hover:bg-violet-700 text-white text-xs px-2.5 justify-center shadow-sm whitespace-nowrap"
+              {canCreateQuestions && (
+              <Button 
+                variant="default" 
+                onClick={handleSaveToQuestionBank} 
+                className="shrink-0 w-[148px] h-10 gap-1.5 font-bold bg-emerald-600 hover:bg-emerald-700 text-white text-xs px-2.5 justify-center shadow-sm whitespace-nowrap"
               >
-                <BrainCircuit className="w-4 h-4 text-amber-300 shrink-0" /> <span>AI প্রশ্নপত্র</span>
+                <BrainCircuit className="w-4 h-4 text-white shrink-0" /> <span>প্রশ্ন ব্যাংকে সেভ</span>
               </Button>
               )}
               {canUseAiQuestionGen && (
@@ -1277,13 +1276,14 @@ function CreateQuestionContent() {
               >
                 {isScanning ? <Loader2 className="w-4 h-4 animate-spin text-white shrink-0" /> : <ScanText className="w-4 h-4 text-white shrink-0" />} <span>এআই প্রশ্ন স্ক্যান</span>
               </Button>
-              {canCreateQuestions && (
-              <Button 
-                variant="default" 
-                onClick={handleSaveToQuestionBank} 
-                className="shrink-0 w-[148px] h-10 gap-1.5 font-bold bg-emerald-600 hover:bg-emerald-700 text-white text-xs px-2.5 justify-center shadow-sm whitespace-nowrap"
+              {canUseAiQuestionGen && (
+              <Button
+                type="button"
+                title="AI দিয়ে প্রশ্নপত্র তৈরি করুন"
+                onClick={() => setAiModalOpen(true)}
+                className="shrink-0 w-[148px] h-10 gap-1.5 font-bold bg-violet-600 hover:bg-violet-700 text-white text-xs px-2.5 justify-center shadow-sm whitespace-nowrap"
               >
-                <BrainCircuit className="w-4 h-4 text-white shrink-0" /> <span>প্রশ্ন ব্যাংকে সেভ</span>
+                <BrainCircuit className="w-4 h-4 text-amber-300 shrink-0" /> <span>AI প্রশ্নপত্র</span>
               </Button>
               )}
               <Button 
@@ -1610,10 +1610,6 @@ function CreateQuestionContent() {
                           <span>শ্রেণি: {getClassLabel(meta.classId)}</span>
                           {questionsB.length > 0 && <span className="text-xs font-black border border-black px-2 py-0.5">সেট: ক (A)</span>}
                           <span>বিষয়: {meta.subject} {meta.chapter && `(${meta.chapter})`}</span>
-                        </div>
-                        <div className="flex justify-between items-center text-[10px] sm:text-[11px] font-bold mt-1.5 px-1 sm:px-2 italic border-t pt-1 border-dashed border-slate-300 gap-2 w-full max-w-full">
-                          <span className="shrink-0">সময়: {meta.time}</span>
-                          <span className="shrink-0">পূর্ণমান: {toBengaliNumber(meta.totalMarks)}</span>
                         </div>
                       </div>
 
