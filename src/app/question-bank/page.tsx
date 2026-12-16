@@ -611,14 +611,38 @@ const ProgressiveTableSentinel = React.memo(function ProgressiveTableSentinel({
   );
 });
 
+function inferQuestionDifficulty(q: BankQuestion): 'easy' | 'medium' | 'hard' {
+  if (q.difficulty === 'easy' || q.difficulty === 'medium' || q.difficulty === 'hard') {
+    return q.difficulty;
+  }
+  const txt = String(q.content || '').trim();
+  const len = txt.length;
+  if (q.type === 'short') {
+    if (len <= 110 && /(?:কাকে বলে|কী\?|কত\?|কোনটি|সংজ্ঞা|লিখ)/i.test(txt)) return 'easy';
+    if (len >= 200 || /(?:বিশ্লেষণ|তুলনা|পার্থক্য|ব্যাখ্যা কর|প্রমাণ)/i.test(txt)) return 'hard';
+    return 'medium';
+  }
+  if (q.type === 'mcq') {
+    if (/i,\s*ii\s*ও\s*iii|নিচের উদ্দীপক|কোনটি সঠিক|সঠিক নয়/i.test(txt) || len >= 160) return 'hard';
+    if (len <= 85 && !/\\frac|\\sqrt|\\angle|\\triangle/.test(txt)) return 'easy';
+    return 'medium';
+  }
+  // creative
+  if (/(?:বিশ্লেষণ|মূল্যায়ন|যথার্থতা|মতামত|প্রমাণ কর|সমীকরণ প্রতিষ্ঠা)/i.test(txt) || len >= 340) return 'hard';
+  if (len <= 180) return 'easy';
+  return 'medium';
+}
+
 const McqBankTableRow = React.memo(function McqBankTableRow({
   q,
+  displaySerial,
   isChecked,
   canManage,
   onToggle,
   onDelete,
 }: {
   q: BankQuestion;
+  displaySerial?: number;
   isChecked: boolean;
   canManage: boolean;
   onToggle: (id: string) => void;
@@ -639,7 +663,7 @@ const McqBankTableRow = React.memo(function McqBankTableRow({
       )}
     >
       <td className="text-center font-bold text-xs sm:text-base py-3 px-1 sm:px-2 border-r-2 border-black align-top">
-        {toBengaliNumber(q.serialNo)}।
+        {toBengaliNumber(displaySerial ?? q.serialNo)}।
       </td>
       <td className="py-3 px-2 sm:px-4 border-r-2 border-black align-top text-xs sm:text-sm leading-relaxed min-w-0 bank-table-cell">
         <div className="font-medium text-slate-900 math-rendered min-w-0">
@@ -664,6 +688,7 @@ const McqBankTableRow = React.memo(function McqBankTableRow({
 
 const CreativeBankTableRow = React.memo(function CreativeBankTableRow({
   q,
+  displaySerial,
   subject,
   isChecked,
   canManage,
@@ -671,6 +696,7 @@ const CreativeBankTableRow = React.memo(function CreativeBankTableRow({
   onDelete,
 }: {
   q: BankQuestion;
+  displaySerial?: number;
   subject: string;
   isChecked: boolean;
   canManage: boolean;
@@ -692,7 +718,7 @@ const CreativeBankTableRow = React.memo(function CreativeBankTableRow({
       )}
     >
       <td className="text-center font-bold text-xs sm:text-base py-3 px-1 sm:px-2 border-r-2 border-black align-top">
-        {toBengaliNumber(q.serialNo)}।
+        {toBengaliNumber(displaySerial ?? q.serialNo)}।
       </td>
       <td className="py-2.5 px-2 sm:px-4 border-r-2 border-black align-top text-xs sm:text-sm leading-relaxed min-w-0 bank-table-cell">
         <div className="font-medium text-slate-900 min-w-0">
@@ -717,12 +743,14 @@ const CreativeBankTableRow = React.memo(function CreativeBankTableRow({
 
 const ShortBankTableRow = React.memo(function ShortBankTableRow({
   q,
+  displaySerial,
   isChecked,
   canManage,
   onToggle,
   onDelete,
 }: {
   q: BankQuestion;
+  displaySerial?: number;
   isChecked: boolean;
   canManage: boolean;
   onToggle: (id: string) => void;
@@ -743,7 +771,7 @@ const ShortBankTableRow = React.memo(function ShortBankTableRow({
       )}
     >
       <td className="text-center font-bold text-xs sm:text-base py-3 px-1 sm:px-2 border-r-2 border-black align-top">
-        {toBengaliNumber(q.serialNo)}।
+        {toBengaliNumber(displaySerial ?? q.serialNo)}।
       </td>
       <td className="py-2.5 px-2 sm:px-4 border-r-2 border-black align-top text-xs sm:text-sm leading-relaxed min-w-0 bank-table-cell">
         <div
@@ -983,6 +1011,7 @@ export default function QuestionBankPage() {
   const [selectedChapter, setSelectedChapter] = useState<string>('all');
   const [selectedBoardNameFilter, setSelectedBoardNameFilter] = useState<string>('all');
   const [selectedYearFilter, setSelectedYearFilter] = useState<string>('all');
+  const [selectedDifficultyFilter, setSelectedDifficultyFilter] = useState<'all' | 'easy' | 'medium' | 'hard'>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
 
   // Interactive Tab: 'all' | 'creative' | 'mcq' | 'short'
@@ -1337,7 +1366,7 @@ export default function QuestionBankPage() {
     setVisibleMcqCount(60);
     setVisibleCreativeCount(60);
     setVisibleShortCount(60);
-  }, [selectedClass, selectedSubject, selectedChapter, selectedBoardNameFilter, selectedYearFilter, deferredSearchQuery, activeTab]);
+  }, [selectedClass, selectedSubject, selectedChapter, selectedBoardNameFilter, selectedYearFilter, selectedDifficultyFilter, deferredSearchQuery, activeTab]);
 
   // Filtered Questions with robust chapter, separate board & year matching
   const filteredQuestions = useMemo(() => {
@@ -1353,6 +1382,9 @@ export default function QuestionBankPage() {
         const qYear = (q.year || '').trim();
         if (normalizeText(qYear) !== normalizeText(selectedYearFilter)) return false;
       }
+      if (selectedDifficultyFilter !== 'all') {
+        if (inferQuestionDifficulty(q) !== selectedDifficultyFilter) return false;
+      }
       if (deferredSearchQuery.trim()) {
         const query = deferredSearchQuery.toLowerCase();
         const matchContent = q.content.toLowerCase().includes(query);
@@ -1363,7 +1395,7 @@ export default function QuestionBankPage() {
       }
       return true;
     });
-  }, [questions, selectedClass, selectedSubject, selectedChapter, selectedBoardNameFilter, selectedYearFilter, deferredSearchQuery]);
+  }, [questions, selectedClass, selectedSubject, selectedChapter, selectedBoardNameFilter, selectedYearFilter, selectedDifficultyFilter, deferredSearchQuery]);
 
   // Partitioned by type
   const mcqQuestions = useMemo(() => {
@@ -2762,7 +2794,31 @@ export default function QuestionBankPage() {
                 </Select>
               </div>
 
-              {/* 6. Search Filter */}
+              {/* 6. Difficulty Filter */}
+              <div className="space-y-1">
+                <label className="text-xs font-bold text-slate-700 flex items-center gap-1">
+                  <Sparkles className="w-3.5 h-3.5 text-rose-600" /> কাঠিন্য মান
+                </label>
+                <Select value={selectedDifficultyFilter} onValueChange={(v: any) => setSelectedDifficultyFilter(v)}>
+                  <SelectTrigger className="h-9 text-xs font-bold"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all" className="text-xs font-bold text-indigo-700">
+                      ★ সব মান (সহজ/মধ্যম/কঠিন)
+                    </SelectItem>
+                    <SelectItem value="easy" className="text-xs font-bold text-emerald-700">
+                      🟢 সহজ (Easy)
+                    </SelectItem>
+                    <SelectItem value="medium" className="text-xs font-bold text-amber-700">
+                      🟡 মধ্যম (Medium)
+                    </SelectItem>
+                    <SelectItem value="hard" className="text-xs font-bold text-rose-700">
+                      🔴 কঠিন (Hard)
+                    </SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+
+              {/* 7. Search Filter */}
               <div className="space-y-1 sm:col-span-2 lg:col-span-1">
                 <label className="text-xs font-bold text-slate-700 flex items-center gap-1">
                   <Search className="w-3.5 h-3.5 text-indigo-600" /> প্রশ্ন বা কি-ওয়ার্ড খুঁজুন
@@ -2947,10 +3003,11 @@ export default function QuestionBankPage() {
                 </tr>
               </thead>
               <tbody>
-                {mcqQuestions.slice(0, visibleMcqCount).map((q) => (
+                {mcqQuestions.slice(0, visibleMcqCount).map((q, idx) => (
                   <McqBankTableRow
                     key={q.id}
                     q={q}
+                    displaySerial={idx + 1}
                     isChecked={selectedIds.has(q.id)}
                     canManage={canDeleteQuestionBank}
                     onToggle={toggleSelect}
@@ -2992,10 +3049,11 @@ export default function QuestionBankPage() {
                 </tr>
               </thead>
               <tbody>
-                {creativeQuestions.slice(0, visibleCreativeCount).map((q) => (
+                {creativeQuestions.slice(0, visibleCreativeCount).map((q, idx) => (
                   <CreativeBankTableRow
                     key={q.id}
                     q={q}
+                    displaySerial={activeTab === 'all' ? mcqQuestions.length + idx + 1 : idx + 1}
                     subject={selectedSubject}
                     isChecked={selectedIds.has(q.id)}
                     canManage={canDeleteQuestionBank}
@@ -3038,10 +3096,11 @@ export default function QuestionBankPage() {
                 </tr>
               </thead>
               <tbody>
-                {shortQuestions.slice(0, visibleShortCount).map((q) => (
+                {shortQuestions.slice(0, visibleShortCount).map((q, idx) => (
                   <ShortBankTableRow
                     key={q.id}
                     q={q}
+                    displaySerial={activeTab === 'all' ? mcqQuestions.length + creativeQuestions.length + idx + 1 : idx + 1}
                     isChecked={selectedIds.has(q.id)}
                     canManage={canDeleteQuestionBank}
                     onToggle={toggleSelect}

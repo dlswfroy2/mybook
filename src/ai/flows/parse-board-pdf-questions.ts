@@ -31,6 +31,7 @@ export interface ParsedBoardQuestion {
   diagramSvgDataUri?: string;
   detectedBoard?: string;
   detectedYear?: string;
+  difficulty?: 'easy' | 'medium' | 'hard';
 }
 
 export interface ParseBoardPdfBatchOutput {
@@ -147,6 +148,8 @@ function sanitizeReplicatedSvgToDataUri(rawSvg?: string): string | undefined {
   if (!rawSvg || typeof rawSvg !== 'string') return undefined;
   const trimmed = rawSvg.replace(/^```(?:svg|xml|html)?\s*/i, '').replace(/\s*```$/i, '').trim();
   if (!/<svg[\s>]/i.test(trimmed) || !/<\/svg>/i.test(trimmed)) return undefined;
+  const hasRealShapes = /<(?:path|circle|line|polygon|polyline|ellipse)\b/i.test(trimmed) || (trimmed.match(/<rect\b/gi) || []).length >= 2;
+  if (!hasRealShapes) return undefined;
   const normalized = trimmed
     .replace(/<svg\b([^>]*)>/i, (_full, attrs) => {
       let nextAttrs = attrs;
@@ -270,18 +273,18 @@ function classifyQuestionType(
   const txt = String(rawContent || '');
 
   // 1. Strong structural signals first (prevents mislabeling across thousands of formats)
+  const hasCqSubQuestions =
+    /(?:^|\n)\s*ক[.)।]\s+\S+[\s\S]*(?:^|\n)\s*খ[.)।]\s+\S+/.test(txt) &&
+    (/(?:^|\n)\s*গ[.)।]\s+\S+/.test(txt) || /\[\s*[১-৪1-4]\s*\]/.test(txt));
+  if (hasCqSubQuestions) return 'creative';
   if (Array.isArray(rawOptions) && rawOptions.filter(Boolean).length >= 2) {
     return 'mcq';
   }
   const hasMcqOptions =
     /(?:^|\n|\s)(?:\(?[কখগঘ]\)|[কখগঘ][.)])\s*\S+[\s\S]*(?:\(?খ\)|খ[.)])[\s\S]*(?:\(?গ\)|গ[.)])/.test(txt) ||
     /(?:^|\n|\s)(?:\(?[abcd]\)|[abcd][.)])\s*\S+[\s\S]*(?:\(?b\)|b[.)])[\s\S]*(?:\(?c\)|c[.)])/i.test(txt);
-  const hasCqSubQuestions =
-    /(?:^|\n)\s*ক[.)।]\s+\S+[\s\S]*(?:^|\n)\s*খ[.)।]\s+\S+/.test(txt) &&
-    (/(?:^|\n)\s*গ[.)।]\s+\S+/.test(txt) || /\[\s*[১-৪1-4]\s*\]/.test(txt));
 
-  if (hasMcqOptions && !hasCqSubQuestions) return 'mcq';
-  if (hasCqSubQuestions) return 'creative';
+  if (hasMcqOptions) return 'mcq';
 
   // 2. Explicit type aliases (English + Bengali)
   if (/^(mcq|multiple.?choice|objective|বহুনির্বাচনী|বহুনির্বাচনি|নৈর্ব্যক্তিক)$/.test(t)) return 'mcq';
@@ -346,7 +349,7 @@ function snapChapterToOfficial(rawChapter: string | undefined, chapters: string[
     let bestScore = 0;
     for (const ch of chapters) {
       const chTitle = ch.replace(/^[^:ঃ]+[:ঃ]\s*/, '').trim().normalize('NFC').toLowerCase();
-      const words = chTitle.split(/[\s, ও ও,()-]+/).filter(w => w.length >= 3);
+      const words = chTitle.split(/[\s,।:ঃ;()\-–—]+/).filter(w => w.length >= 2 && w !== 'এবং' && w !== 'ও');
       let score = 0;
       for (const w of words) {
         if (hintLower.includes(w)) score += w.length;
@@ -499,10 +502,12 @@ ${chaptersInstruction}
 ৩. **বানান, বাংলা ও গাণিতিক প্রতীক**:
    - শুধু খাঁটি বাংলা ইউনিকোড ব্যবহার করুন (কখনো হিন্দি/দেবনাগরী নয়)।
    - ভগ্নাংশ \`$\\frac{a}{b}$\`, বর্গমূল \`$\\sqrt{x}$\`, ঘাত \`$x^2$\`, পাদলিপি \`$x_1$\`, কোণ \`$\\angle ABC$\`, ত্রিভুজ \`$\\triangle ABC$\`, ডিগ্রি \`$^\\circ$\` লিখুন; ব্যাকটিক (\`) ব্যবহার করবেন না।
-৪. **চিত্র হুবহু অঙ্কন (\`diagramSvg\`) ও \`diagramBox\` (অত্যন্ত গুরুত্বপূর্ণ)**:
-   - প্রদত্ত পৃষ্ঠাগুলোতে কোনো প্রশ্নের সাথে জ্যামিতিক চিত্র, গ্রাফ, বর্তনী, বলবিদ্যা/আলোক রশ্মিচিত্র, রসায়ন বা জীববিজ্ঞানের ডায়াগ্রাম থাকলে, মূল চিত্রটি ভালোভাবে পর্যবেক্ষণ করে **হুবহু একই আকৃতি, একই কৌণিক বিন্যাস, একই অক্ষর (A, B, C, O), একই সংখ্যা/পরিমাপ (5 cm, 60°, 10Ω) ও তীরচিহ্নসহ কোনো পরিবর্তন না করে** ঝকঝকে কালো-সাদা ভেক্টর SVG তৈরি করে \`"diagramSvg"\` ফিল্ডে দিন!
+৪. **চিত্র হুবহু অঙ্কন (\`diagramSvg\`) ও নিখুঁত \`diagramBox\` (সর্বোচ্চ গুরুত্ব — ভুল ক্রপ সম্পূর্ণ নিষিদ্ধ)**:
+   - প্রদত্ত পৃষ্ঠাগুলোতে কোনো প্রশ্নের সাথে জ্যামিতিক চিত্র, গ্রাফ, সার্কিট/বর্তনী, বলবিদ্যা/আলোক রশ্মিচিত্র, রসায়ন বা জীববিজ্ঞানের ডায়াগ্রাম থাকলে, মূল চিত্রটি ভালোভাবে পর্যবেক্ষণ করে **হুবহু একই আকৃতি, একই কৌণিক বিন্যাস, একই অক্ষর (A, B, C, O), একই সংখ্যা/পরিমাপ (5 cm, 60°, 10Ω) ও তীরচিহ্নসহ কোনো পরিবর্তন না করে** ঝকঝকে কালো-সাদা ভেক্টর SVG তৈরি করে **অবশ্যই** \`"diagramSvg"\` ফিল্ডে দিন!
    - SVG নিয়ম: \`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 260 170" width="260" height="170">...</svg>\` — background সাদা (\`#ffffff\`), সব রেখা ও অক্ষ \`stroke="#000000" stroke-width="1.8" fill="none"\` এবং সব টেক্সট \`fill="#000000" font-weight="bold" font-size="13"\` রাখুন।
-   - সাথে (যদি ইমেজ পেজ থাকে) \`"diagramBox": { "pageIndex": 0, "ymin": ..., "xmin": ..., "ymax": ..., "xmax": ... }\`ও দিন (0..1000 স্কেলে)। চিত্র না থাকলে দুটিই বাদ দিন।
+   - \`"diagramBox"\` (0..1000 স্কেলে) দেওয়ার সময় **কেবলমাত্র চিত্রের আসল গ্রাফিক্স অংশটুকুই** (tight bounding box) নির্ধারণ করবেন — কখনোই প্রশ্নের লেখা, অপশন বা পাশের অন্য কোনো প্রশ্নের অংশ বা পুরো কলাম \`diagramBox\`-এর ভেতরে আনবেন না! প্রশ্নে চিত্র না থাকলে \`diagramSvg\` এবং \`diagramBox\` দুটিই বাদ দিন।
+   - প্রতিটি প্রশ্নের কাঠিন্য মান \`"difficulty"\` ফিল্ডে দিন: \`"easy"\` (সহজ/সংজ্ঞা), \`"medium"\` (মধ্যম/বোর্ড আদর্শ), অথবা \`"hard"\` (কঠিন/উচ্চতর বিশ্লেষণ)।
+   - প্রতিটি প্রশ্নের \`"chapter"\` অবশ্যই প্রশ্নের মূল বিষয়বস্তু, সূত্র ও টপিক যাচাই করে অফিশিয়াল অধ্যায় তালিকা থেকে শতভাগ নিখুঁতভাবে নির্বাচন করুন (কখনোই অনুমান করে ১ম অধ্যায় বসাবেন না)।
 ৫. **২-কলাম লেআউট ও প্রতিটি প্রশ্ন আলাদা রাখা**:
    - বাম কলাম থেকে ওপর-নিচে পড়ে ডান কলামে যান। একটি প্রশ্নও বাদ দিবেন না।
 ৬. **আউটপুট ফরম্যাট (শুধুমাত্র বৈধ JSON)**:
@@ -561,6 +566,8 @@ ${chaptersInstruction}
     const clampedYmax = Math.max(clampedYmin + 10, Math.min(1000, ymax));
     const clampedXmax = Math.max(clampedXmin + 10, Math.min(1000, xmax));
     if (clampedYmax - clampedYmin < 15 || clampedXmax - clampedXmin < 15) return undefined;
+    // Reject overly broad boxes that accidentally wrap entire columns/pages or multiple questions
+    if (clampedYmax - clampedYmin > 550 || clampedXmax - clampedXmin > 850) return undefined;
     return {
       pageIndex,
       ymin: clampedYmin,
@@ -638,12 +645,16 @@ ${chaptersInstruction}
           const diagramSvgDataUri = sanitizeReplicatedSvgToDataUri(item.diagramSvg);
           const itemBoard = String(item.detectedBoard || batchDetectedBoard || '').trim();
           const itemYear = toBnYear(item.detectedYear || batchDetectedYear);
+          const rawDiff = String(item.difficulty || '').toLowerCase().trim();
+          const itemDiff: 'easy' | 'medium' | 'hard' | undefined =
+            rawDiff === 'easy' || rawDiff === 'medium' || rawDiff === 'hard' ? rawDiff : undefined;
 
           const metaFields = {
             ...(diagramBox ? { diagramBox } : {}),
             ...(diagramSvgDataUri ? { diagramSvgDataUri } : {}),
             ...(itemBoard ? { detectedBoard: itemBoard } : {}),
             ...(itemYear ? { detectedYear: itemYear } : {}),
+            ...(itemDiff ? { difficulty: itemDiff } : {}),
           };
 
           if (qType === 'mcq') {

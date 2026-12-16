@@ -76,6 +76,7 @@ export interface ReviewBoardQuestion {
   chapter: string;
   board: string;
   year: string;
+  difficulty?: 'easy' | 'medium' | 'hard';
   content: string;
   options: string[];
   imageUrl?: string;
@@ -423,7 +424,7 @@ export function BoardPdfUploadDialog({
               sourcePageIndex = batchPageEntries[localIdx].globalIdx;
               if (!attachedImageUrl && batchPageEntries[localIdx].imageUri) {
                 try {
-                  attachedImageUrl = await cropImageByNormBox(batchPageEntries[localIdx].imageUri, item.diagramBox);
+                  attachedImageUrl = await cropImageByNormBox(batchPageEntries[localIdx].imageUri, item.diagramBox, 0.004);
                   diagramLabel = 'চিত্র সংযুক্ত (হুবহু ক্রপ)';
                 } catch (cropErr) {
                   console.warn('Auto-crop warning:', cropErr);
@@ -442,6 +443,7 @@ export function BoardPdfUploadDialog({
             chapter: matchedChap,
             board: finalBoard,
             year: finalYear,
+            ...(item.difficulty ? { difficulty: item.difficulty } : {}),
             content: String(item.content).trim(),
             options: Array.isArray(item.options) ? item.options.map(String) : [],
             ...(attachedImageUrl ? { imageUrl: attachedImageUrl } : {}),
@@ -656,6 +658,7 @@ export function BoardPdfUploadDialog({
         source: 'board-pdf',
         board: (q.board || (resolvedBoard !== 'auto' ? resolvedBoard : 'বোর্ড পরীক্ষা')).trim(),
         year: (q.year || (resolvedYear !== 'auto' ? resolvedYear : '')).trim(),
+        ...(q.difficulty ? { difficulty: q.difficulty } : {}),
       }));
 
       const res = await addQuestionsToBankAsync(payload, db);

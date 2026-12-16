@@ -62,7 +62,7 @@ export function ensureSequentialSerials<T extends SerializedQuestionLike>(
 
     for (const idx of indices) {
       const s = Number(result[idx].serialNo);
-      if (!Number.isInteger(s) || s < 1 || seenSerials.has(s)) {
+      if (!Number.isInteger(s) || s < 1 || s > indices.length || seenSerials.has(s)) {
         needsRepair = true;
         break;
       }

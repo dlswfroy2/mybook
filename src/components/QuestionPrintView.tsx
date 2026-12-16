@@ -3061,15 +3061,54 @@ export function QuestionPrintView({
         return;
       }
 
-      const itemsToSave = questions.map(q => ({
-        classId: String(saveClassId || meta.classId || '10'),
-        subject: saveSubject || meta.subject || 'সাধারণ',
-        chapter: saveChapter || meta.chapter || '১ম অধ্যায়',
-        type: (q.type === 'mcq' ? 'mcq' : q.type === 'short' ? 'short' : 'creative') as 'creative' | 'short' | 'mcq',
-        content: q.content,
-        options: q.options || [],
-        source: 'word-editor'
-      }));
+      const targetClassId = String(saveClassId || meta.classId || '10').trim();
+      const targetSubject = (saveSubject || meta.subject || 'সাধারণ').trim();
+      const rawSelectedChap = (saveChapter || meta.chapter || '').trim();
+      const selectedChapList = rawSelectedChap ? rawSelectedChap.split(',').map((s: string) => s.trim()).filter(Boolean) : [];
+      const allSubjChaps: string[] = getChaptersForSubject(targetClassId, targetSubject);
+      const fallbackChap = selectedChapList[0] || allSubjChaps[0] || '১ম অধ্যায়';
+
+      const pickBestChapter = (text: string, opts: string[], candidates: string[], fb: string): string => {
+        if (!candidates || candidates.length === 0) return fb;
+        const full = (text + ' ' + (opts || []).join(' ')).normalize('NFC').toLowerCase();
+        let best = fb;
+        let bestScore = 0;
+        for (const ch of candidates) {
+          const title = ch.replace(/^[^:ঃ]+[:ঃ]\s*/, '').trim().normalize('NFC').toLowerCase();
+          const words = title.split(/[\s,।:ঃ;()\-–—]+/).filter((w: string) => w.length >= 2 && w !== 'এবং' && w !== 'ও');
+          let score = 0;
+          for (const w of words) {
+            if (full.includes(w)) score += w.length;
+          }
+          if (score > bestScore) {
+            bestScore = score;
+            best = ch;
+          }
+        }
+        return best;
+      };
+
+      const itemsToSave = questions.map(q => {
+        const opts = q.options || [];
+        let resolvedChap = fallbackChap;
+        if (selectedChapList.length === 1) {
+          resolvedChap = selectedChapList[0];
+        } else if (selectedChapList.length > 1) {
+          resolvedChap = pickBestChapter(q.content, opts, selectedChapList, selectedChapList[0]);
+        } else if (allSubjChaps.length > 0) {
+          resolvedChap = pickBestChapter(q.content, opts, allSubjChaps, fallbackChap);
+        }
+        return {
+          classId: targetClassId,
+          subject: targetSubject,
+          chapter: resolvedChap,
+          type: (q.type === 'mcq' ? 'mcq' : q.type === 'short' ? 'short' : 'creative') as 'creative' | 'short' | 'mcq',
+          content: q.content,
+          options: opts,
+          ...((q as any).imageUrl ? { imageUrl: (q as any).imageUrl } : {}),
+          source: 'word-editor'
+        };
+      });
 
       const res = addQuestionsToBank(itemsToSave);
       const syncRes = await res.syncPromise;

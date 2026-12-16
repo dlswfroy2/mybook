@@ -68,7 +68,7 @@ export async function generatePracticeQuestions(
   input: GeneratePracticeQuestionsInput
 ): Promise<GeneratePracticeQuestionsOutput> {
   const category = getSubjectCategory(input.subject);
-  const chapterText = input.chapter ? `অধ্যায়/টপিক: "${input.chapter}"` : '';
+  const chapterText = input.chapter ? `অধ্যায়/টপিক: "${input.chapter}" (STRICT CHAPTER LOCK: শুধুমাত্র নির্বাচিত "${input.chapter}" অধ্যায় থেকেই সকল প্রশ্ন তৈরি করবে — অন্য কোনো অনির্বাচিত অধ্যায় থেকে প্রশ্ন দেওয়া সম্পূর্ণ নিষিদ্ধ!)` : '';
   const focusText = input.focusInstruction?.trim()
     ? `\nবিশেষ নির্দেশনা / ফোকাস এরিয়া (অবশ্যই শতভাগ পালন করবে): "${input.focusInstruction.trim()}"\n`
     : '';

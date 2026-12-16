@@ -757,20 +757,39 @@ function CreateQuestionContent() {
     }
 
     const subjectChapters = getChaptersForSubject(String(meta.classId).trim(), meta.subject.trim());
-    const baseChapter = meta.chapter || subjectChapters[0] || '১ম অধ্যায়';
+    const explicitSelectedChapters = (
+      selectedChapters.length > 0
+        ? selectedChapters
+        : (meta.chapter ? meta.chapter.split(',').map(s => s.trim()).filter(Boolean) : [])
+    ).filter(Boolean);
+    const baseChapter = explicitSelectedChapters[0] || subjectChapters[0] || '১ম অধ্যায়';
     let autoRoutedCount = 0;
     const itemsToSave = list.map(q => {
       const opts = (q as any).options || [];
-      const detected = detectBestChapterForQuestion(q.content, opts, subjectChapters, baseChapter);
-      if (detected.autoCorrected) autoRoutedCount++;
+      let targetChapter = baseChapter;
+      if (explicitSelectedChapters.length === 1) {
+        // Strict lock: user selected a single chapter -> send strictly to that chapter only
+        targetChapter = explicitSelectedChapters[0];
+      } else if (explicitSelectedChapters.length > 1) {
+        // Strict lock: user selected multiple chapters -> classify ONLY among those selected chapters
+        const detected = detectBestChapterForQuestion(q.content, opts, explicitSelectedChapters, explicitSelectedChapters[0]);
+        targetChapter = detected.chapter;
+      } else {
+        // No chapter selected -> auto-route to best matching chapter of the subject
+        const detected = detectBestChapterForQuestion(q.content, opts, subjectChapters, baseChapter);
+        targetChapter = detected.chapter;
+        if (detected.autoCorrected) autoRoutedCount++;
+      }
+      const qDiff = (q as any).difficulty || (aiAssistantDifficulty !== 'mixed' ? aiAssistantDifficulty : undefined);
       return {
         classId: String(meta.classId).trim(),
         subject: meta.subject.trim(),
-        chapter: detected.chapter,
+        chapter: targetChapter,
         type: (q.type === 'mcq' ? 'mcq' : q.type === 'short' ? 'short' : 'creative') as 'creative' | 'short' | 'mcq',
         content: q.content,
         options: opts,
         ...(q.imageUrl ? { imageUrl: q.imageUrl } : {}),
+        ...(qDiff ? { difficulty: qDiff } : {}),
         source: 'create-question'
       };
     });

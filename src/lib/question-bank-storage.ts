@@ -33,6 +33,7 @@ export interface BankQuestion {
   board?: string; // e.g. "ঢাকা বোর্ড"
   year?: string; // e.g. "২০২৪"
   marks?: number; // e.g. 10 for CQ, 1 for MCQ, 2 for Short
+  difficulty?: 'easy' | 'medium' | 'hard';
   syncedToCloud?: boolean;
   deleted?: boolean;
 }
@@ -717,6 +718,7 @@ export function addQuestionsToBank(
     board?: string;
     year?: string;
     marks?: number;
+    difficulty?: 'easy' | 'medium' | 'hard';
   }>,
   providedDb?: Firestore | null
 ): { addedCount: number; skippedCount: number; savedItems: BankQuestion[]; syncPromise: Promise<{ synced: boolean; error?: string }> } {
@@ -791,6 +793,7 @@ export function addQuestionsToBank(
       ...(item.board?.trim() ? { board: item.board.trim() } : {}),
       ...(item.year?.trim() ? { year: item.year.trim() } : {}),
       marks: item.marks || (cleanType === 'creative' ? 10 : cleanType === 'short' ? 2 : 1),
+      ...(item.difficulty ? { difficulty: item.difficulty } : {}),
       syncedToCloud: false,
     };
 
@@ -863,7 +866,7 @@ export async function addQuestionsToBankAsync(
  */
 export function updateQuestionInBank(
   id: string,
-  patch: Partial<Pick<BankQuestion, 'content' | 'options' | 'chapter' | 'type' | 'board' | 'year' | 'marks'>>,
+  patch: Partial<Pick<BankQuestion, 'content' | 'options' | 'chapter' | 'type' | 'board' | 'year' | 'marks' | 'difficulty'>>,
   providedDb?: Firestore | null
 ): BankQuestion | null {
   if (typeof window === 'undefined') return null;
@@ -911,10 +914,11 @@ export function deleteQuestionFromBank(
   if (typeof window === 'undefined') return false;
   const existing = getBankQuestions();
   const filtered = existing.filter(q => q.id !== id);
+  const { list: compacted } = ensureSequentialSerials(filtered);
   const deletedIds = getLocalDeletedIds();
   deletedIds.add(id);
   saveLocalDeletedIds(deletedIds);
-  saveLocalBankQuestions(filtered);
+  saveLocalBankQuestions(compacted);
 
   fetch(`/api/question-bank?id=${encodeURIComponent(id)}`, {
     method: 'DELETE',
@@ -967,8 +971,9 @@ export function clearQuestionsFromBank(
     return true;
   });
 
+  const { list: compactedRemaining } = ensureSequentialSerials(remaining);
   saveLocalDeletedIds(deletedIds);
-  saveLocalBankQuestions(remaining);
+  saveLocalBankQuestions(compactedRemaining);
 
   const db = getQuestionBankDb(providedDb);
   if (db && isFirebaseUserSignedIn() && toDelete.length > 0) {
