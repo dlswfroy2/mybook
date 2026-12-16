@@ -12,6 +12,7 @@ import {
   extractInlineSvgFromText,
   isDetailedDiagramSvg,
   generateAuthenticExamDiagramSvg,
+  resolveReferenceMediaParts,
 } from '@/ai/question-standards';
 
 export interface GeneratedQuestionItem {
@@ -48,6 +49,8 @@ export interface GeneratePracticeQuestionsInput {
   subject: string;
   chapter?: string;
   type: 'creative' | 'short' | 'mcq' | 'mixed';
+  referencePdfUrls?: string[];
+  referenceTitles?: string[];
   count: number;
   institutionName?: string;
   difficulty?: 'easy' | 'medium' | 'hard' | 'mixed';
@@ -413,6 +416,11 @@ Output strictly in JSON format (no markdown backticks):
     ])
   );
 
+  const { mediaParts: refMedia, referenceNote: refNote } = await resolveReferenceMediaParts(input.referencePdfUrls, input.referenceTitles);
+  const promptWithRef: any = refMedia.length > 0
+    ? [{ text: prompt + refNote }, ...refMedia]
+    : (prompt + refNote);
+
   let rawText = '';
 
   for (const key of availableKeys) {
@@ -421,7 +429,7 @@ Output strictly in JSON format (no markdown backticks):
         const client = createAiClient(key, model);
         const resp = await client.generate({
           model,
-          prompt,
+          prompt: promptWithRef,
           config: {
             responseMimeType: 'application/json',
             maxOutputTokens: 16384,

@@ -538,7 +538,10 @@ function CreateQuestionContent() {
     setRandomGenerating(true);
     try {
       const count = meta.examType === 'mcq' ? 20 : 5;
+      const refs = await fetchClassSubjectReferences(db, meta.classId, meta.subject, meta.chapter || '');
       const result = await generatePracticeQuestions({
+        referencePdfUrls: refs.referencePdfUrls,
+        referenceTitles: refs.referenceTitles,
         classId: meta.classId,
         subject: meta.subject,
         chapter: meta.chapter || 'সম্পূর্ণ বইয়ের গুরুত্বপূর্ণ অধ্যায়সমূহ',
@@ -603,7 +606,10 @@ function CreateQuestionContent() {
             }))
         : undefined;
 
+      const refs = await fetchClassSubjectReferences(db, meta.classId, meta.subject, meta.chapter || '');
       const result = await generatePracticeQuestions({
+        referencePdfUrls: refs.referencePdfUrls,
+        referenceTitles: refs.referenceTitles,
         classId: meta.classId,
         subject: meta.subject,
         chapter: meta.chapter || '',

@@ -311,3 +311,70 @@ CRITICAL ILLUSTRATION RULES (MUST OBEY 100%):
 
   return '';
 }
+
+
+function normalizeRefUrl(rawUrl: string): string {
+  const trimmed = String(rawUrl || '').trim();
+  const driveMatch = trimmed.match(/drive\.google\.com\/file\/d\/([^/?#]+)/i)
+    || trimmed.match(/drive\.google\.com\/open\?id=([^&#]+)/i);
+  if (driveMatch?.[1]) {
+    return `https://drive.google.com/uc?export=download&id=${driveMatch[1]}`;
+  }
+  return trimmed;
+}
+
+export async function resolveReferenceMediaParts(
+  referencePdfUrls?: string[],
+  referenceTitles?: string[]
+): Promise<{
+  mediaParts: Array<{ media: { url: string; contentType?: string } }>;
+  referenceNote: string;
+}> {
+  const urls = Array.isArray(referencePdfUrls) ? referencePdfUrls.filter(Boolean).slice(0, 2) : [];
+  const titles = Array.isArray(referenceTitles) ? referenceTitles.filter(Boolean) : [];
+  const mediaParts: Array<{ media: { url: string; contentType?: string } }> = [];
+
+  await Promise.all(
+    urls.map(async (rawUrl) => {
+      try {
+        if (rawUrl.startsWith('data:application/pdf') || rawUrl.startsWith('data:image/')) {
+          if (rawUrl.length <= 8_500_000) {
+            const mime = rawUrl.slice(5, rawUrl.indexOf(';')) || 'application/pdf';
+            mediaParts.push({ media: { url: rawUrl, contentType: mime } });
+          }
+          return;
+        }
+        const fetchUrl = normalizeRefUrl(rawUrl);
+        if (!/^https?:\/\//i.test(fetchUrl)) return;
+
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), 5500);
+        try {
+          const resp = await fetch(fetchUrl, { signal: ctrl.signal });
+          if (!resp.ok) return;
+          const contentType = resp.headers.get('content-type') || 'application/pdf';
+          if (!/pdf|image\//i.test(contentType)) return;
+          const lenHeader = Number(resp.headers.get('content-length') || 0);
+          if (lenHeader > 6_000_000) return;
+          const buf = Buffer.from(await resp.arrayBuffer());
+          if (buf.byteLength === 0 || buf.byteLength > 6_000_000) return;
+          const cleanMime = contentType.split(';')[0].trim();
+          mediaParts.push({
+            media: {
+              url: `data:${cleanMime};base64,${buf.toString('base64')}`,
+              contentType: cleanMime,
+            },
+          });
+        } finally {
+          clearTimeout(timer);
+        }
+      } catch {}
+    })
+  );
+
+  const referenceNote = (titles.length > 0 || mediaParts.length > 0)
+    ? `\n[বোর্ড বই / রেফারেন্স PDF তথ্য]: ${titles.length > 0 ? `সংযুক্ত বই/ফাইল: ${titles.join(', ')}। ` : ''}${mediaParts.length > 0 ? 'সংযুক্ত বোর্ড বইয়ের PDF/ছবি সরাসরি দেখে সেখানকার আসল সংজ্ঞা, অনুচ্ছেদ, উদাহরণ, প্রশ্ন ও চিত্র হুবহু অনুসরণ করো।' : 'উল্লিখিত NCTB বোর্ড বইয়ের অধ্যায় ও টপিক অনুসরণ করে নির্ভুলভাবে তৈরি করো।'}`
+    : '';
+
+  return { mediaParts, referenceNote };
+}
