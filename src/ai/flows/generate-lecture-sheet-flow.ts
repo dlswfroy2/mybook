@@ -1325,7 +1325,7 @@ ${questionsRequirement}
     if (!isStemOrDiagramSubject) {
       includedSections.push('• বাংলা ও ইংরেজি বিষয়ের ক্ষেত্রে তাদের নিজস্ব NCTB সিলেবাস, গদ্য/পদ্য/ব্যাকরণ/Grammar কাঠামো ও বোর্ড মানবন্টন শতভাগ অনুসরণ করে লেকচার শিট তৈরি করবে (অপ্রয়োজনীয় বিজ্ঞান চিত্র দেবে না)।');
     } else if (!nOpts || nOpts.includeDiagrams !== false) {
-      includedSections.push('• প্রতিটি টপিকে অবশ্যই এক বা একাধিক পাঠ্যবইয়ের অরিজিনাল সাদা ব্যাকগ্রাউন্ডযুক্ত SVG চিত্র (<svg viewBox="0 0 380 230" width="320" fill="none" style="background:#ffffff;">...</svg>) অথবা [চিত্র: পাঠ্যবইয়ের চিত্রের স্পষ্ট বিবরণ] যুক্ত করবে এবং বিভিন্ন অংশ তীর-দাগ (pointer line) দিয়ে সঠিকভাবে নির্দেশ করে নিচে ক্যাপশন দেবে। কোনো কাল্পনিক বা অপ্রয়োজনীয় ডায়াগ্রাম কখনোই আঁকবে না। প্রথম এলিমেন্ট অবশ্যই <rect x="0" y="0" width="380" height="230" fill="#ffffff"/> হবে এবং ভেতরের কোনো শেপে কালো fill দেবে না।');
+      includedSections.push('• প্রতিটি টপিক, শিরোনাম বা আলাদা মূল প্যারায় অবশ্যই একটি করে পাঠ্যবইয়ের অরিজিনাল সাদা ব্যাকগ্রাউন্ডযুক্ত SVG চিত্র (<svg viewBox="0 0 380 230" width="320" fill="none" style="background:#ffffff;">...</svg>) অথবা [চিত্র: পাঠ্যবইয়ের চিত্রের স্পষ্ট বিবরণ] যুক্ত করবে। বিশেষ করে বিজ্ঞান ও গণিতের প্রতিটি চিত্রে পাঠ্যবইয়ের মতো বিভিন্ন অংশে সোজা দাগ/রেখা (pointer line) টেনে প্রতিটি অংশের প্রকৃত বাংলা নাম স্পষ্টভাবে লিখে দেখাবে (শুধু A, B, C, D নয়) এবং নিচে ক্যাপশন দেবে। কোনো কাল্পনিক ডায়াগ্রাম আঁকবে না; প্রথম এলিমেন্ট অবশ্যই <rect x="0" y="0" width="380" height="230" fill="#ffffff"/> হবে।');
     }
     if (!nOpts || nOpts.includeRealLifeExamples !== false) {
       includedSections.push('• প্রতিটি মূল ধারণার সাথে বাস্তব জীবনের ও বিজ্ঞানসম্মত উদাহরণ পরিষ্কার অনুচ্ছেদ বা সবুজ বর্ডার বক্সে যুক্ত করবে।');
@@ -1501,9 +1501,38 @@ ${notesRuleBySubject}
       });
     }
 
+    // Ensure every topic heading in Science/Math/non-language lecture notes has a textbook diagram
+    if (allowDiagramSubject && (!input.noteOptions || input.noteOptions.includeDiagrams !== false)) {
+      const headingRegex = /<(?:p|h[2-5])[^>]*>\s*<strong>\s*([০-৯0-9]+\.[০-৯0-9]+[^<]{3,80}|[০-৯0-9]+\s*[।.)]\s*[^<]{4,80})\s*<\/strong>\s*<\/(?:p|h[2-5])>/gi;
+      const insertions: Array<{ pos: number; desc: string }> = [];
+      let hm: RegExpExecArray | null;
+      while ((hm = headingRegex.exec(cleanedNotes)) !== null) {
+        if (regenJobs.length + insertions.length >= 8) break;
+        const afterPos = hm.index + hm[0].length;
+        const nextHeadingOffset = cleanedNotes.slice(afterPos).search(/<(?:p|h[2-5])[^>]*>\s*<strong>\s*[০-৯0-9]+/i);
+        const sectionSlice = nextHeadingOffset !== -1
+          ? cleanedNotes.slice(afterPos, afterPos + nextHeadingOffset)
+          : cleanedNotes.slice(afterPos, afterPos + 900);
+        const alreadyHasDiagram = /lecture-diagram-card|__DIAG_REGEN_|<img\b/i.test(sectionSlice);
+        if (!alreadyHasDiagram) {
+          const insertPos = afterPos + Math.min(sectionSlice.length, 450);
+          const nextCloseP = cleanedNotes.indexOf('</p>', afterPos);
+          const safePos = (nextCloseP !== -1 && nextCloseP < afterPos + 900) ? nextCloseP + 4 : afterPos;
+          insertions.push({ pos: safePos, desc: hm[1].trim() });
+        }
+      }
+      // Apply insertions from back to front so indices stay valid
+      for (let k = insertions.length - 1; k >= 0; k--) {
+        const ins = insertions[k];
+        const placeholder = `__DIAG_REGEN_${jobIdx++}__`;
+        regenJobs.push({ placeholder, desc: ins.desc });
+        cleanedNotes = cleanedNotes.slice(0, ins.pos) + `\n${placeholder}\n` + cleanedNotes.slice(ins.pos);
+      }
+    }
+
     if (regenJobs.length > 0 && (!input.noteOptions || input.noteOptions.includeDiagrams !== false)) {
       await Promise.all(
-        regenJobs.slice(0, 6).map(async (job) => {
+        regenJobs.slice(0, 8).map(async (job) => {
           try {
             const genSvg = await generateAuthenticExamDiagramSvg(job.desc, input.subject || '', 'lecture');
             if (genSvg && isDetailedDiagramSvg(genSvg)) {
