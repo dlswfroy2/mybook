@@ -2270,6 +2270,7 @@ function CreateLectureSheetContent() {
   const [repaginateVersion, setRepaginateVersion] = useState(0);
   const [sidebarTab, setSidebarTab] = useState<'home' | 'layout' | 'insert' | 'watermark'>('layout');
   const [sidebarMetaOpen, setSidebarMetaOpen] = useState(true);
+  const [clearConfirmOpen, setClearConfirmOpen] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(true);
 
   // New multi-type question assistant states
@@ -4774,6 +4775,17 @@ function CreateLectureSheetContent() {
                       <Button onClick={() => ocrInputRef.current?.click()} disabled={isScanning} variant="outline" size="sm" className="h-8 px-2.5 gap-1.5 border-indigo-600 text-indigo-700 font-bold text-xs shrink-0 whitespace-nowrap">
                         {isScanning ? <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" /> : <ScanText className="w-3.5 h-3.5 shrink-0" />} এআই স্ক্যান
                       </Button>
+
+                      <Button
+                        type="button"
+                        onClick={() => setClearConfirmOpen(true)}
+                        variant="outline"
+                        size="sm"
+                        className="h-8 px-2.5 gap-1.5 border-rose-300 text-rose-600 hover:bg-rose-50 font-bold text-xs shrink-0 whitespace-nowrap"
+                        title="ক্যানভাসের লেখা ক্লিয়ার করুন"
+                      >
+                        <Trash2 className="w-3.5 h-3.5 shrink-0" /> ক্লিয়ার
+                      </Button>
                     </div>
                   </CardHeader>
 
@@ -5578,6 +5590,57 @@ function CreateLectureSheetContent() {
           </div>
         </div>
       )}
+      {/* ক্যানভাস ক্লিয়ার কনফার্মেশন মডাল */}
+      <Dialog open={clearConfirmOpen} onOpenChange={setClearConfirmOpen}>
+        <DialogContent className="font-kalpurush max-w-md bg-white border-2 border-rose-200 z-[120]">
+          <DialogHeader>
+            <DialogTitle className="text-base font-black text-rose-900 flex items-center gap-2">
+              <Trash2 className="w-5 h-5 text-rose-600" /> ক্যানভাসের লেখা ক্লিয়ার করবেন?
+            </DialogTitle>
+          </DialogHeader>
+          <div className="py-2 text-xs font-bold text-slate-700 leading-relaxed">
+            ক্যানভাস পরিষ্কার করার আগে বর্তমান লেকচার শিটটি সেভ করতে চান কি?
+          </div>
+          <DialogFooter className="gap-2 flex-wrap sm:justify-end">
+            <Button type="button" variant="outline" size="sm" onClick={() => setClearConfirmOpen(false)}>
+              বাতিল
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              size="sm"
+              onClick={() => {
+                setData(prev => ({ ...prev, content: '' }));
+                setManualPages({});
+                setPaginatedPages([]);
+                setClearConfirmOpen(false);
+                toast({ title: 'ক্যানভাস ক্লিয়ার করা হয়েছে' });
+              }}
+              className="font-black"
+            >
+              সেভ ছাড়াই ক্লিয়ার করুন
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              disabled={saving}
+              onClick={async () => {
+                const ok = await handleSave();
+                if (ok) {
+                  setData(prev => ({ ...prev, content: '' }));
+                  setManualPages({});
+                  setPaginatedPages([]);
+                  setClearConfirmOpen(false);
+                }
+              }}
+              className="bg-indigo-600 hover:bg-indigo-700 text-white font-black"
+            >
+              {saving ? 'সেভ হচ্ছে...' : 'আগে সেভ করে ক্লিয়ার করুন'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
       {/* ═══════════════ সেভ ও PDF ডায়ালগ মডাল ═══════════════ */}
       <Dialog open={saveModalOpen} onOpenChange={setSaveModalOpen}>
         <DialogContent className="font-kalpurush max-w-md flex flex-col overflow-hidden bg-white border-2 border-indigo-200 p-4 sm:p-5 z-[120]" style={{ maxHeight: 'calc(100vh - 96px)' }}>

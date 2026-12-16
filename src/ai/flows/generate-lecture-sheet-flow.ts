@@ -109,6 +109,7 @@ export interface GenerateLectureSheetInput {
   topic?: string;
   institutionName?: string;
   difficulty?: 'easy' | 'medium' | 'hard' | 'mixed';
+  shortStyle?: 'both' | 'definition' | 'explanatory';
 }
 
 export interface GenerateLectureSheetOutput {
@@ -486,6 +487,7 @@ export interface ExpandLectureContentInput {
   subject?: string;
   chapter?: string;
   difficulty?: 'easy' | 'medium' | 'hard' | 'mixed';
+  shortStyle?: 'both' | 'definition' | 'explanatory';
   mode?: 'questions' | 'notes';
   questionCounts?: QuestionTypeCounts;
   totalQuestions?: number;
@@ -537,7 +539,8 @@ function buildCategoryPrompt(
   batchCount: number,
   batchIndex: number,
   input: ExpandLectureContentInput,
-  diffDesc: string
+  diffDesc: string,
+  avoidQuestions: string[] = []
 ): string {
   const subj = input.subject || 'সাধারণ বিষয়';
   const category = getSubjectCategory(subj);
@@ -578,7 +581,11 @@ function buildCategoryPrompt(
           ? `Generate ONLY NCTB English 2nd Paper Board-Standard Grammar Items (e.g., Gap filling with/without clues, Right form of verbs, Narration, Transformation of sentences, Completing sentences, Tag questions, Suffix/Prefix, Connectors, Punctuation — 100% in English, NO answers).`
           : category === 'bangla_2nd'
             ? `বাংলা ২য় পত্রের নির্বাচিত পরিচ্ছেদ অনুযায়ী ব্যাকরণিক সংক্ষিপ্ত প্রশ্ন ও অনুশীলনী তৈরি করবে (যেমন: সন্ধি বিচ্ছেদ, ব্যাসবাক্যসহ সমাস নির্ণয়, উপসর্গ/প্রত্যয় নির্ণয়, কারক-বিভক্তি, বাচ্য/উক্তি/বাক্য রূপান্তর, বানান শুদ্ধিকরণ, এককথায় প্রকাশ বা বাগধারা দিয়ে বাক্য রচনা)। কোনো উত্তর নয়।`
-            : `শুধুমাত্র সংক্ষিপ্ত প্রশ্ন তৈরি করবে (মান ২)। মূল পাঠ্যবইয়ের সংজ্ঞা, সূত্র, একক-মাত্রা, বৈশিষ্ট্য, কারণ-ব্যাখ্যা ও সংক্ষিপ্ত গাণিতিক সমস্যার (মান ২) সমন্বয়ে বোর্ডমানের প্রশ্ন তৈরি করবে। কোনো সৃজনশীল (ক,খ,গ,ঘ) বা বহুনির্বাচনি অপশন দিবে না এবং কোনো উত্তর লিখবে না।`,
+            : input.shortStyle === 'definition'
+              ? `শুধুমাত্র ১-২ নম্বরের সংজ্ঞামূলক সংক্ষিপ্ত প্রশ্ন তৈরি করবে। প্রতিটি প্রশ্ন হবে সরাসরি কোনো কিছুর সংজ্ঞা বা পরিচয় জানতে চাওয়া—যেমন: "... কাকে বলে?", "... কী?", "... বলতে কী বোঝায়?"। কোনো কারণ বা ব্যাখ্যামূলক প্রশ্ন দেবে না, এবং কোনো সৃজনশীল বা MCQ দিবে না।`
+              : input.shortStyle === 'explanatory'
+                ? `শুধুমাত্র ২ নম্বরের অনুধাবন ও ব্যাখ্যামূলক সংক্ষিপ্ত প্রশ্ন তৈরি করবে। প্রতিটি প্রশ্ন হবে কারণ, প্রক্রিয়া বা বিশ্লেষণমূলক—যেমন: "... কেন হয়?", "... কীভাবে কাজ করে?", "... ব্যাখ্যা কর", "...-এর মধ্যে পার্থক্য লেখ"। কোনো "কাকে বলে?" ধরনের সংজ্ঞা প্রশ্ন দেবে না, এবং কোনো সৃজনশীল বা MCQ দিবে না।`
+                : `সংজ্ঞামূলক ("কাকে বলে/কী") এবং ব্যাখ্যামূলক ("কেন/কীভাবে/ব্যাখ্যা কর") উভয় ধরনের সংক্ষিপ্ত প্রশ্ন (মান ২) সমান অনুপাতে তৈরি করবে। কোনো সৃজনশীল (ক,খ,গ,ঘ) বা বহুনির্বাচনি অপশন দিবে না এবং কোনো উত্তর লিখবে না।`,
     mcq:
       category === 'english_1st' || category === 'english_2nd'
         ? `Generate ONLY English Multiple Choice Questions (MCQ) with 4 options (a), (b), (c), (d) on one horizontal line. 100% in English, no answers.`
@@ -624,7 +631,8 @@ function buildCategoryPrompt(
 বিষয়: ${subj}
 ${input.chapter ? `অধ্যায়: ${input.chapter}` : ''}
 ${input.topicPrompt?.trim() ? `বিশেষ টপিক / নির্দেশনা (শতভাগ অনুসরণ বাধ্যতামূলক): "${input.topicPrompt.trim()}"` : ''}
-ব্যাচ নং: ${batchIndex + 1} (আগের ব্যাচের প্রশ্নগুলোর পুনরাবৃত্তি করবে না, নতুন ও বৈচিত্র্যপূর্ণ বোর্ড-মানের প্রশ্ন দিবে)
+ব্যাচ নং: ${batchIndex + 1} — অধ্যায়ের ${batchIndex === 0 ? 'প্রথমার্ধ ও মূল ধারণা' : batchIndex === 1 ? 'দ্বিতীয়ার্ধ, সূত্র ও প্রয়োগ' : 'বিশেষ উদাহরণ, ব্যতিক্রম ও গভীর বিশ্লেষণ'} অংশ থেকে সম্পূর্ণ নতুন ও বৈচিত্র্যপূর্ণ প্রশ্ন তৈরি করবে।
+${avoidQuestions.length > 0 ? `সতর্কতা (পুনরাবৃত্তি নিষিদ্ধ): নিচের ইতিমধ্যে তৈরি প্রশ্নগুলোর কোনোটিই বা কাছাকাছি কোনো প্রশ্ন আর লিখবে না:\n${avoidQuestions.slice(-45).map((q, idx) => `${idx + 1}. ${q.slice(0, 120)}`).join('\n')}` : ''}
 
 ${diffDesc}
 
@@ -652,9 +660,10 @@ async function generateCategoryBatch(
   batchCount: number,
   batchIndex: number,
   input: ExpandLectureContentInput,
-  diffDesc: string
+  diffDesc: string,
+  avoidQuestions: string[] = []
 ): Promise<AssistantQuestionItem[]> {
-  const prompt = buildCategoryPrompt(subCat, batchCount, batchIndex, input, diffDesc);
+  const prompt = buildCategoryPrompt(subCat, batchCount, batchIndex, input, diffDesc, avoidQuestions);
   const availableKeys = getAvailableApiKeys();
   const candidateModels = Array.from(
     new Set([
@@ -687,7 +696,7 @@ async function generateCategoryBatch(
             config: {
               responseMimeType: 'application/json',
               maxOutputTokens: 16384,
-              temperature: 0.2,
+              temperature: batchIndex > 0 ? 0.45 : 0.25,
             },
           },
           35000
@@ -802,39 +811,48 @@ export async function generateAssistantQuestionsStructured(
   const counts = input.questionCounts || {};
   const tasks: Array<{ subCat: QuestionSubCategory; targetCount: number; batchSize: number }> = [];
 
-  if ((counts.creative || 0) > 0) tasks.push({ subCat: 'creative', targetCount: Number(counts.creative), batchSize: 8 });
-  if ((counts.short || 0) > 0) tasks.push({ subCat: 'short', targetCount: Number(counts.short), batchSize: 15 });
-  if ((counts.mcq || 0) > 0) tasks.push({ subCat: 'mcq', targetCount: Number(counts.mcq), batchSize: 15 });
-  if ((counts.knowledge || 0) > 0) tasks.push({ subCat: 'knowledge', targetCount: Number(counts.knowledge), batchSize: 15 });
-  if ((counts.fillInBlanks || 0) > 0) tasks.push({ subCat: 'fillInBlanks', targetCount: Number(counts.fillInBlanks), batchSize: 15 });
+  if ((counts.creative || 0) > 0) tasks.push({ subCat: 'creative', targetCount: Number(counts.creative), batchSize: 10 });
+  if ((counts.short || 0) > 0) tasks.push({ subCat: 'short', targetCount: Number(counts.short), batchSize: 25 });
+  if ((counts.mcq || 0) > 0) tasks.push({ subCat: 'mcq', targetCount: Number(counts.mcq), batchSize: 25 });
+  if ((counts.knowledge || 0) > 0) tasks.push({ subCat: 'knowledge', targetCount: Number(counts.knowledge), batchSize: 25 });
+  if ((counts.fillInBlanks || 0) > 0) tasks.push({ subCat: 'fillInBlanks', targetCount: Number(counts.fillInBlanks), batchSize: 25 });
 
   if (tasks.length === 0 && (input.totalQuestions || 0) > 0) {
-    tasks.push({ subCat: 'creative', targetCount: Number(input.totalQuestions), batchSize: 8 });
+    tasks.push({ subCat: 'creative', targetCount: Number(input.totalQuestions), batchSize: 10 });
   }
+
+  const normalizeForDedup = (txt: string) =>
+    String(txt || '')
+      .toLowerCase()
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/[\s\n\r.,।?!;:'"()\[\]{}\-]+/g, '')
+      .slice(0, 90);
 
   const allQuestions: AssistantQuestionItem[] = [];
 
   for (const task of tasks) {
-    const batches: Array<{ batchCount: number; batchIndex: number }> = [];
-    let remaining = task.targetCount;
+    const taskQuestions: AssistantQuestionItem[] = [];
+    const seenStems = new Set<string>();
     let bIdx = 0;
-    while (remaining > 0) {
-      const take = Math.min(remaining, task.batchSize);
-      batches.push({ batchCount: take, batchIndex: bIdx++ });
-      remaining -= take;
+
+    while (taskQuestions.length < task.targetCount && bIdx < 6) {
+      const needed = task.targetCount - taskQuestions.length;
+      const take = Math.min(needed, task.batchSize);
+      const avoidList = taskQuestions.map((q) => q.content.replace(/\s+/g, ' ').trim());
+      const items = await generateCategoryBatch(task.subCat, take, bIdx++, input, diffDesc, avoidList);
+      let addedInBatch = 0;
+      for (const it of items) {
+        const key = normalizeForDedup(it.content);
+        if (!key || seenStems.has(key)) continue;
+        seenStems.add(key);
+        taskQuestions.push(it);
+        addedInBatch++;
+        if (taskQuestions.length >= task.targetCount) break;
+      }
+      if (addedInBatch === 0) break;
     }
 
-    const batchResults: AssistantQuestionItem[][] = [];
-    for (let i = 0; i < batches.length; i += 2) {
-      const slice = batches.slice(i, i + 2);
-      const res = await Promise.all(
-        slice.map(b => generateCategoryBatch(task.subCat, b.batchCount, b.batchIndex, input, diffDesc))
-      );
-      batchResults.push(...res);
-    }
-
-    const combinedForCat = batchResults.flat().slice(0, task.targetCount);
-    allQuestions.push(...combinedForCat);
+    allQuestions.push(...taskQuestions);
   }
 
   if (allQuestions.length === 0) {
