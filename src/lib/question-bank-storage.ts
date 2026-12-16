@@ -740,9 +740,10 @@ export function addQuestionsToBank(
     const cSubj = normalizeText(q.subject);
     const cChap = normalizeText(q.chapter);
     const cType = q.type || 'creative';
-    const exactQ = String(q.content || '').trim().replace(/\s+/g, ' ');
-    const exactOpts = Array.isArray(q.options) ? q.options.map(o => String(o || '').trim().replace(/\s+/g, ' ')).join('||') : '';
-    dedupSet.add(`${cClass}::${cSubj}::${cChap}::${cType}::${exactQ}::${exactOpts}`);
+    const exactQ = String(q.content || '').trim();
+    const exactOpts = Array.isArray(q.options) ? q.options.map(o => String(o || '').trim()).join('||') : '';
+    const exactImg = String(q.imageUrl || '').trim();
+    dedupSet.add(`${cClass}::${cSubj}::${cChap}::${cType}::${exactQ}::${exactOpts}::${exactImg}`);
     const gKey = `${cClass}::${cSubj}::${cType}`;
     const prevMax = maxSerialByGroup.get(gKey) || 0;
     const sNo = Number(q.serialNo) || 0;
@@ -762,10 +763,11 @@ export function addQuestionsToBank(
     // O(1) Exact-match dedup check
     const normSubj = normalizeText(cleanSubj);
     const normChap = normalizeText(cleanChap);
-    const exactContentKey = cleanContent.replace(/\s+/g, ' ');
-    const exactOptsKey = Array.isArray(item.options) ? item.options.map(o => String(o || '').trim().replace(/\s+/g, ' ')).join('||') : '';
+    const exactContentKey = cleanContent;
+    const exactOptsKey = Array.isArray(item.options) ? item.options.map(o => String(o || '').trim()).join('||') : '';
+    const exactImgKey = String(item.imageUrl || '').trim();
     const normClass = normalizeCurriculumClassId(cleanClass);
-    const dedupKey = `${normClass}::${normSubj}::${normChap}::${cleanType}::${exactContentKey}::${exactOptsKey}`;
+    const dedupKey = `${normClass}::${normSubj}::${normChap}::${cleanType}::${exactContentKey}::${exactOptsKey}::${exactImgKey}`;
     if (dedupSet.has(dedupKey)) {
       skippedCount++;
       continue;

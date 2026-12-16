@@ -404,7 +404,10 @@ export function BoardPdfUploadDialog({
 
         for (const item of items) {
           if (!item || !item.content) continue;
-          const key = `${item.type}|${normalizeText(item.content)}`;
+          const exactBatchContent = String(item.content || '').trim();
+          const exactBatchOpts = Array.isArray(item.options) ? item.options.map((o: any) => String(o || '').trim()).join('||') : '';
+          const exactBatchImg = String(item.diagramSvgDataUri || '').trim();
+          const key = `${item.type}|${exactBatchContent}|${exactBatchOpts}|${exactBatchImg}`;
           if (seenKeys.has(key)) continue;
           seenKeys.add(key);
 
