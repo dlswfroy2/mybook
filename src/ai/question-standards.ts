@@ -245,7 +245,8 @@ export function getSheetStandardsPrompt(subject = ''): string {
  */
 export async function generateAuthenticExamDiagramSvg(
   description: string,
-  subject = ''
+  subject = '',
+  mode: 'exam' | 'lecture' = 'exam'
 ): Promise<string> {
   if (!description || description.trim().length < 4) return '';
 
@@ -256,7 +257,7 @@ Diagram Specification: ${description}
 
 CRITICAL ILLUSTRATION RULES (MUST OBEY 100%):
 1. Output ONLY raw <svg>...</svg> code. No markdown fences, no explanations.
-2. Canvas: <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 380 230" width="380" height="230">
+2. Canvas: <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 380 230" width="380" height="230" fill="none">
 3. First element MUST be: <rect width="380" height="230" fill="#ffffff"/>
 4. Include arrow marker in <defs>:
    <defs><marker id="arr" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6 z" fill="#000000"/></marker></defs>
@@ -266,9 +267,12 @@ CRITICAL ILLUSTRATION RULES (MUST OBEY 100%):
      * Chemistry (Diffusion/Effusion tube, Beaker with liquid meniscus & diffusing solute particles, Electrolysis/Galvanic cell with electrodes, beaker, electrolyte level, salt bridge, wire & voltmeter, Bohr atom with concentric orbital rings & nucleus protons/neutrons, Bunsen burner/test tube): Draw actual glassware, liquid waves, particle dots, electron shells, arrows!
      * Physics (Simple Pendulum with rigid clamp stand, ceiling hook, thread, spherical bob at mean & extreme dotted positions, angular arc; Circuit with battery cells, zigzag resistors, switch, ammeter/voltmeter circles; Convex/Concave lens/mirror with principal axis, F, C/2F, object arrow, refracted/reflected rays with arrowheads; Inclined plane/Pulley): Draw real standard textbook physics apparatus!
      * Math/Geometry (Triangles, Circles with chords/tangents/inscribed angles, Cylinders/Cones): Draw accurate proportional shapes, right-angle square markers, angle arcs, dotted auxiliary lines!
-6. STRICT LABELING RULE (ONLY A, B, C, D — ZERO PART NAMES OR ANSWERS):
-   - NEVER write any Bengali words, English part names, definitions, or answers inside the SVG.
-   - Label ONLY the requested key parts using clean straight pointer lines (<line ... stroke="#000000" stroke-width="1.5" marker-end="url(#arr)"/>) from the outer margin pointing accurately to each specific part, with bold letters A, B, C, D (font-family="sans-serif" font-size="14" font-weight="bold" fill="#000000") placed cleanly at the outer end of the pointer lines without overlapping any shapes!
+6. TEXTBOOK AUTHENTICITY & POINTER LINE RULE (100% STRICT):
+   - STRICTLY FORBIDDEN: Never invent imaginary, decorative, or abstract diagrams. Draw ONLY the authentic, recognizable NCTB Bangladesh textbook figure for the given topic.
+   - Root <svg> MUST include fill="none" so no shape ever fills solid black. Every <rect> (other than the white background) and <path>/<circle>/<polygon> must use fill="none" or light shading (#f8fafc/#e2e8f0) with stroke="#000000" stroke-width="1.8".
+   - ${mode === 'lecture'
+     ? 'For Lecture Sheets: Point cleanly to each key textbook part using straight pointer lines (<line ... stroke="#000000" stroke-width="1.5" marker-end="url(#arr)"/>) from the outer margin directly touching the exact part, with short, crisp Bengali/English textbook part names placed cleanly at the outer end of the pointer lines without overlapping.'
+     : 'For Exam Questions (ONLY A, B, C, D — ZERO PART NAMES OR ANSWERS): NEVER write Bengali words, English part names, definitions, or answers inside the SVG. Label ONLY the requested key parts using clean straight pointer lines (<line ... stroke="#000000" stroke-width="1.5" marker-end="url(#arr)"/>) from the outer margin pointing accurately to each specific part, with bold letters A, B, C, D (font-family="sans-serif" font-size="14" font-weight="bold" fill="#000000") placed cleanly at the outer end.'}
    - Never cross pointer lines. Keep everything inside viewBox 0..380 x 0..230.`;
 
   const availableKeys = getAvailableApiKeys();

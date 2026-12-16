@@ -9,6 +9,7 @@ import Link from 'next/link';
 import { CLASSES, getSubjectsForClass, getChaptersForSubject } from '@/lib/constants';
 import { getSubjectCategory } from '@/lib/subject-utils';
 import { repairCorruptedLatex } from '@/lib/math-formatter';
+import { fetchClassSubjectReferences } from '@/lib/book-reference';
 import { generatePdfDataUriFromElements } from '@/lib/dom-to-pdf';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
@@ -2102,12 +2103,15 @@ function CreateLectureSheetContent() {
         generatedDoc += `<div class="lecture-topic-section" style="margin-bottom: 14px;">\n`;
         generatedDoc += `<p style="margin: 6px 0 4px 0; font-size: 1.05em; color: #0f172a;"><strong>${t.topicNumber ? `${t.topicNumber} ` : ''}${t.topicTitle}</strong></p>\n`;
         generatedDoc += toParagraphsHtml(t.detailedExplanation || '');
-        if ((t as any).imageUrl) {
+        const topicImgs: string[] = Array.isArray((t as any).imageUrls) && (t as any).imageUrls.length > 0
+          ? (t as any).imageUrls
+          : ((t as any).imageUrl ? [(t as any).imageUrl] : []);
+        topicImgs.forEach((imgSrc, imgIdx) => {
           generatedDoc += `<div class="lecture-diagram-card" style="margin: 8px auto; text-align: center;">
-            <img src="${(t as any).imageUrl}" alt="${t.topicTitle || 'পাঠ্যবইয়ের চিত্র'}" style="max-width: 300px; width: 100%; height: auto; display: inline-block; border: 1px solid #cbd5e1; border-radius: 6px; padding: 4px; background: #ffffff;" />
-            <div style="font-size: 11px; color: #475569; margin-top: 3px;"><strong>চিত্র:</strong> ${t.topicTitle}</div>
+            <img src="${imgSrc}" alt="${t.topicTitle || 'পাঠ্যবইয়ের চিত্র'}" style="max-width: 300px; width: 100%; height: auto; display: inline-block; border: 1px solid #cbd5e1; border-radius: 6px; padding: 4px; background: #ffffff;" />
+            <div style="font-size: 11px; color: #475569; margin-top: 3px;"><strong>চিত্র${topicImgs.length > 1 ? ` ${toBengaliNumber(imgIdx + 1)}` : ''}:</strong> ${t.topicTitle}</div>
           </div>\n`;
-        }
+        });
         if ((t as any).realLifeExample) {
           generatedDoc += `<div class="lecture-example-box" style="padding: 6px 10px; margin: 6px 0; border-left: 3px solid #059669; background-color: #ecfdf5; border-radius: 4px;">
             <p style="margin: 0;"><strong>বাস্তব ও বিজ্ঞানসম্মত উদাহরণ:</strong> ${(t as any).realLifeExample}</p>
@@ -2180,6 +2184,7 @@ function CreateLectureSheetContent() {
 
     setAiGenerating(true);
     try {
+      const refs = await fetchClassSubjectReferences(db, aiClassId, aiSubject, aiChapter.trim());
       const result = await generateLectureSheet({
         className: aiClassId,
         subject: aiSubject,
@@ -2187,6 +2192,8 @@ function CreateLectureSheetContent() {
         sheetType: aiSheetType,
         topic: aiCustomTopic.trim(),
         institutionName: data.institution,
+        referencePdfUrls: refs.referencePdfUrls,
+        referenceTitles: refs.referenceTitles,
       });
 
       const generatedDoc = formatGeneratedSheetHtml(result, `${aiSubject} - ${aiChapter}`);
@@ -2279,6 +2286,8 @@ function CreateLectureSheetContent() {
   const [aiAssistantSubject, setAiAssistantSubject] = useState<string>('সাধারণ গণিত');
   const [aiAssistantChapter, setAiAssistantChapter] = useState<string>('');
   const [aiAssistantDifficulty, setAiAssistantDifficulty] = useState<'easy' | 'medium' | 'hard' | 'mixed'>('mixed');
+  const [aiSheetFocuses, setAiSheetFocuses] = useState<Array<'easy' | 'medium' | 'hard' | 'mixed'>>(['mixed']);
+  const [aiAssistantNoteTypes, setAiAssistantNoteTypes] = useState<Array<'bullet_points' | 'detailed' | 'qa' | 'formula_examples'>>(['bullet_points']);
   const [aiNoteOptions, setAiNoteOptions] = useState({
     focusTopic: '',
     length: 'standard' as 'short' | 'standard' | 'detailed',
@@ -2444,7 +2453,10 @@ function CreateLectureSheetContent() {
   const handleAiExpandContent = useCallback(async () => {
     setIsAiExpanding(true);
     try {
+      const refs = await fetchClassSubjectReferences(db, aiAssistantClassId, aiAssistantSubject, aiAssistantChapter);
       const generated = await expandLectureContent({
+        referencePdfUrls: refs.referencePdfUrls,
+        referenceTitles: refs.referenceTitles,
         topicPrompt: aiAssistantPrompt.trim(),
         className: aiAssistantClassId,
         subject: aiAssistantSubject,
@@ -2460,7 +2472,7 @@ function CreateLectureSheetContent() {
         } : undefined,
         totalQuestions: totalAiQuestionsCount,
         type: aiAssistantType,
-        noteOptions: aiAssistantMode === 'notes' ? aiNoteOptions : undefined,
+        noteOptions: aiAssistantMode === 'notes' ? { ...aiNoteOptions, sheetFocuses: aiSheetFocuses, noteTypes: aiAssistantNoteTypes } : undefined,
       });
       if (generated) {
         const hasBlockHtml = /<(?:p|h[1-6]|table|div|ul|ol)\b/i.test(generated);
@@ -2507,6 +2519,8 @@ function CreateLectureSheetContent() {
     totalAiQuestionsCount,
     aiAssistantType,
     aiNoteOptions,
+    aiSheetFocuses,
+    aiAssistantNoteTypes,
     insertLectureSnippet,
     toast
   ]);
@@ -3998,25 +4012,53 @@ function CreateLectureSheetContent() {
                           )}
                         </div>
 
-                        {/* কাঠিন্য মান ড্রপডাউন বাটন */}
+                        {/* কাঠিন্য মান / লেকচার শিটের লক্ষ্য (একসাথে একাধিক নির্বাচনযোগ্য) */}
                         <div className="space-y-1">
                           <label className="text-xs font-black text-slate-700 flex items-center gap-1.5">
-                            🎯 প্রশ্নের কাঠিন্য মান (Difficulty)
+                            {aiAssistantMode === 'notes' ? '🎯 লেকচার শিটের মান ও লক্ষ্য (একাধিক সিলেক্ট করা যাবে)' : '🎯 প্রশ্নের কাঠিন্য মান (Difficulty)'}
                           </label>
-                          <Select
-                            value={aiAssistantDifficulty}
-                            onValueChange={(val: any) => setAiAssistantDifficulty(val)}
-                          >
-                            <SelectTrigger className="h-9 font-bold text-xs bg-slate-50 border-purple-200">
-                              <SelectValue />
-                            </SelectTrigger>
-                            <SelectContent className="z-[160]">
-                              <SelectItem value="easy" className="font-bold text-xs">🟢 সহজ মান (Easy - প্রাথমিক ধারণা ও মূল বই)</SelectItem>
-                              <SelectItem value="medium" className="font-bold text-xs">🟡 মধ্যম মান (Medium - বোর্ড পরীক্ষার আদর্শ মান)</SelectItem>
-                              <SelectItem value="hard" className="font-bold text-xs">🔴 কঠিন মান (Hard - উচ্চতর চিন্তন ও বিশ্লেষণ)</SelectItem>
-                              <SelectItem value="mixed" className="font-bold text-xs">🟣 বোর্ড স্ট্যান্ডার্ড মিশ্র (সহজ ২০%, মধ্যম ৩০%, কঠিন ৫০% + ৪০% চিত্রভিত্তিক)</SelectItem>
-                            </SelectContent>
-                          </Select>
+                          {aiAssistantMode === 'notes' ? (
+                            <div className="p-2 rounded-lg border border-purple-200 bg-slate-50 space-y-1.5">
+                              {([
+                                { id: 'easy', label: '🟢 প্রাথমিক ও মৌলিক ধারণা (সহজ ব্যাখ্যা)' },
+                                { id: 'medium', label: '🟡 ক্লাস ও বোর্ড স্ট্যান্ডার্ড (সব টপিক ও উদাহরণ)' },
+                                { id: 'hard', label: '🔴 গভীর বিশ্লেষণ ও সৃজনশীল দক্ষতা (জটিল অংক/প্রতিপাদন)' },
+                                { id: 'mixed', label: '🟣 পূর্ণাঙ্গ বোর্ড প্রস্তুতি (সহজ ব্যাখ্যা + পাঠ্যবইয়ের চিত্র + টিপস)' },
+                              ] as const).map((opt) => {
+                                const checked = aiSheetFocuses.includes(opt.id);
+                                return (
+                                  <label key={opt.id} className="flex items-center gap-2 text-[11px] font-bold text-slate-800 cursor-pointer hover:bg-purple-50 px-1.5 py-1 rounded select-none">
+                                    <Checkbox
+                                      checked={checked}
+                                      onCheckedChange={(c) => {
+                                        setAiSheetFocuses((prev) => {
+                                          if (c) return prev.includes(opt.id) ? prev : [...prev, opt.id];
+                                          const next = prev.filter((x) => x !== opt.id);
+                                          return next.length > 0 ? next : [opt.id];
+                                        });
+                                      }}
+                                    />
+                                    <span className="leading-tight">{opt.label}</span>
+                                  </label>
+                                );
+                              })}
+                            </div>
+                          ) : (
+                            <Select
+                              value={aiAssistantDifficulty}
+                              onValueChange={(val: any) => setAiAssistantDifficulty(val)}
+                            >
+                              <SelectTrigger className="h-9 font-bold text-xs bg-slate-50 border-purple-200">
+                                <SelectValue />
+                              </SelectTrigger>
+                              <SelectContent className="z-[160]">
+                                <SelectItem value="easy" className="font-bold text-xs">🟢 সহজ মান (Easy - প্রাথমিক ধারণা ও মূল বই)</SelectItem>
+                                <SelectItem value="medium" className="font-bold text-xs">🟡 মধ্যম মান (Medium - বোর্ড পরীক্ষার আদর্শ মান)</SelectItem>
+                                <SelectItem value="hard" className="font-bold text-xs">🔴 কঠিন মান (Hard - উচ্চতর চিন্তন ও বিশ্লেষণ)</SelectItem>
+                                <SelectItem value="mixed" className="font-bold text-xs">🟣 বোর্ড স্ট্যান্ডার্ড মিশ্র (সহজ ২০%, মধ্যম ৩০%, কঠিন ৫০% + ৪০% চিত্রভিত্তিক)</SelectItem>
+                              </SelectContent>
+                            </Select>
+                          )}
                         </div>
                       </div>
 
@@ -4314,48 +4356,71 @@ function CreateLectureSheetContent() {
                           </div>
                         </div>
                       ) : (
-                        /* লেকচার নোট ও সারসংক্ষেপের ধরণ */
-                        <div className="space-y-1">
-                          <label className="text-xs font-bold text-slate-700">নোট ও সারসংক্ষেপের ধরণ</label>
-                          <Select value={aiAssistantType} onValueChange={(v: any) => setAiAssistantType(v)}>
-                            <SelectTrigger className="h-9 font-bold text-xs bg-slate-50 border-purple-200">
-                              <SelectValue />
-                            </SelectTrigger>
-                            <SelectContent className="z-[160]">
-                              <SelectItem value="bullet_points" className="font-bold text-xs">
-                                {(() => {
-                                  const cat = getSubjectCategory(aiAssistantSubject || '');
-                                  if (cat === 'bangla_2nd') return '📌 ব্যাকরণিক মূল সূত্র ও সংক্ষিপ্ত নিয়মাবলি';
-                                  if (cat === 'english_1st' || cat === 'english_2nd') return '📌 Key Rules, Summary & Vocabulary Notes';
-                                  return '📌 গুরুত্বপূর্ণ বুলেট পয়েন্ট ও সারসংক্ষেপ';
-                                })()}
-                              </SelectItem>
-                              <SelectItem value="detailed" className="font-bold text-xs">
-                                {(() => {
-                                  const cat = getSubjectCategory(aiAssistantSubject || '');
-                                  if (cat === 'bangla_2nd') return '📖 পাঠ্যবই ও প্রমিত নিয়ম অনুযায়ী বিস্তারিত আলোচনা';
-                                  if (cat === 'english_1st' || cat === 'english_2nd') return '📖 Detailed Grammar Rules & Passage Explanation';
-                                  return '📖 বিস্তারিত সহজ আলোচনা';
-                                })()}
-                              </SelectItem>
-                              <SelectItem value="qa" className="font-bold text-xs">
-                                {(() => {
-                                  const cat = getSubjectCategory(aiAssistantSubject || '');
-                                  if (cat === 'bangla_2nd') return '❓ বোর্ড ও অনুশীলনী প্রশ্নোত্তর';
-                                  if (cat === 'english_1st' || cat === 'english_2nd') return '❓ Worked Examples & Q&A Practice';
-                                  return '❓ জ্ঞান ও অনুধাবনমূলক প্রশ্নোত্তর';
-                                })()}
-                              </SelectItem>
-                              <SelectItem value="formula_examples" className="font-bold text-xs">
-                                {(() => {
-                                  const cat = getSubjectCategory(aiAssistantSubject || '');
-                                  if (cat === 'bangla_2nd') return '📐 ব্যাকরণিক কাঠামো, ছক ও পর্যাপ্ত উদাহরণ';
-                                  if (cat === 'english_1st' || cat === 'english_2nd') return '📐 Sentence Structures, Rules & Worked Examples';
-                                  return '📐 গাণিতিক সূত্র ও উদাহরণ সমস্যা';
-                                })()}
-                              </SelectItem>
-                            </SelectContent>
-                          </Select>
+                        /* লেকচার নোট ও সারসংক্ষেপের ধরণ (একসাথে একাধিক নির্বাচনযোগ্য) */
+                        <div className="space-y-1.5">
+                          <label className="text-xs font-black text-slate-700">নোট ও সারসংক্ষেপের ধরণ (একাধিক সিলেক্ট করা যাবে)</label>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 p-2.5 rounded-lg border border-purple-200 bg-slate-50">
+                            {(() => {
+                              const cat = getSubjectCategory(aiAssistantSubject || '');
+                              const opts = [
+                                {
+                                  id: 'bullet_points' as const,
+                                  label: cat === 'bangla_2nd'
+                                    ? '📌 ব্যাকরণিক মূল সূত্র ও সংক্ষিপ্ত নিয়মাবলি'
+                                    : (cat === 'english_1st' || cat === 'english_2nd')
+                                      ? '📌 Key Rules, Summary & Vocabulary Notes'
+                                      : '📌 গুরুত্বপূর্ণ বুলেট পয়েন্ট ও সারসংক্ষেপ',
+                                },
+                                {
+                                  id: 'detailed' as const,
+                                  label: cat === 'bangla_2nd'
+                                    ? '📖 পাঠ্যবই ও প্রমিত নিয়ম অনুযায়ী বিস্তারিত আলোচনা'
+                                    : (cat === 'english_1st' || cat === 'english_2nd')
+                                      ? '📖 Detailed Grammar Rules & Passage Explanation'
+                                      : '📖 বিস্তারিত সহজ আলোচনা',
+                                },
+                                {
+                                  id: 'qa' as const,
+                                  label: cat === 'bangla_2nd'
+                                    ? '❓ বোর্ড ও অনুশীলনী প্রশ্নোত্তর'
+                                    : (cat === 'english_1st' || cat === 'english_2nd')
+                                      ? '❓ Worked Examples & Q&A Practice'
+                                      : '❓ জ্ঞান ও অনুধাবনমূলক প্রশ্নোত্তর',
+                                },
+                                {
+                                  id: 'formula_examples' as const,
+                                  label: cat === 'bangla_2nd'
+                                    ? '📐 ব্যাকরণিক কাঠামো, ছক ও পর্যাপ্ত উদাহরণ'
+                                    : (cat === 'english_1st' || cat === 'english_2nd')
+                                      ? '📐 Sentence Structures, Rules & Worked Examples'
+                                      : '📐 গাণিতিক সূত্র ও উদাহরণ সমস্যা',
+                                },
+                              ];
+                              return opts.map((opt) => {
+                                const checked = aiAssistantNoteTypes.includes(opt.id);
+                                return (
+                                  <label key={opt.id} className="flex items-center gap-2 text-[11px] font-bold text-slate-800 cursor-pointer hover:bg-purple-50 px-1.5 py-1 rounded select-none">
+                                    <Checkbox
+                                      checked={checked}
+                                      onCheckedChange={(c) => {
+                                        setAiAssistantNoteTypes((prev) => {
+                                          let next: typeof prev;
+                                          if (c) next = prev.includes(opt.id) ? prev : [...prev, opt.id];
+                                          else {
+                                            const filtered = prev.filter((x) => x !== opt.id);
+                                            next = filtered.length > 0 ? filtered : [opt.id];
+                                          }
+                                          setAiAssistantType(next[0]);
+                                          return next;
+                                        });
+                                      }}
+                                    />
+                                    <span className="leading-tight">{opt.label}</span>
+                                  </label>
+                                );
+                              });
+                            })()}
+                          </div>
 
                           {/* নির্দিষ্ট টপিক (ঐচ্ছিক) */}
                           <div className="space-y-1 pt-1">
@@ -4409,7 +4474,7 @@ function CreateLectureSheetContent() {
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-xs font-bold text-slate-700">
                               <label className="flex items-center gap-2 cursor-pointer">
                                 <Checkbox checked={aiNoteOptions.includeDiagrams} onCheckedChange={(c) => setAiNoteOptions(prev => ({ ...prev, includeDiagrams: !!c }))} />
-                                <span>পাঠ্যবইয়ের অরিজিনাল চিত্র / ডায়াগ্রাম</span>
+                                <span>পাঠ্যবইয়ের অরিজিনাল চিত্র</span>
                               </label>
                               <label className="flex items-center gap-2 cursor-pointer">
                                 <Checkbox checked={aiNoteOptions.includeRealLifeExamples} onCheckedChange={(c) => setAiNoteOptions(prev => ({ ...prev, includeRealLifeExamples: !!c }))} />

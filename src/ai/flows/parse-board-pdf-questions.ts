@@ -261,7 +261,40 @@ function extractMcqStemAndOptions(rawContent: string, rawOptions?: string[]): { 
   };
 }
 
-function snapChapterToOfficial(rawChapter: string | undefined, chapters: string[]): string {
+function classifyQuestionType(
+  rawType: string,
+  rawContent: string,
+  rawOptions?: any[]
+): 'creative' | 'mcq' | 'short' {
+  const t = String(rawType || '').toLowerCase().trim();
+  const txt = String(rawContent || '');
+
+  // 1. Strong structural signals first (prevents mislabeling across thousands of formats)
+  if (Array.isArray(rawOptions) && rawOptions.filter(Boolean).length >= 2) {
+    return 'mcq';
+  }
+  const hasMcqOptions =
+    /(?:^|\n|\s)(?:\(?[কখগঘ]\)|[কখগঘ][.)])\s*\S+[\s\S]*(?:\(?খ\)|খ[.)])[\s\S]*(?:\(?গ\)|গ[.)])/.test(txt) ||
+    /(?:^|\n|\s)(?:\(?[abcd]\)|[abcd][.)])\s*\S+[\s\S]*(?:\(?b\)|b[.)])[\s\S]*(?:\(?c\)|c[.)])/i.test(txt);
+  const hasCqSubQuestions =
+    /(?:^|\n)\s*ক[.)।]\s+\S+[\s\S]*(?:^|\n)\s*খ[.)।]\s+\S+/.test(txt) &&
+    (/(?:^|\n)\s*গ[.)।]\s+\S+/.test(txt) || /\[\s*[১-৪1-4]\s*\]/.test(txt));
+
+  if (hasMcqOptions && !hasCqSubQuestions) return 'mcq';
+  if (hasCqSubQuestions) return 'creative';
+
+  // 2. Explicit type aliases (English + Bengali)
+  if (/^(mcq|multiple.?choice|objective|বহুনির্বাচনী|বহুনির্বাচনি|নৈর্ব্যক্তিক)$/.test(t)) return 'mcq';
+  if (/^(short|vsa|sa|knowledge|comprehension|fill.?in.?blanks|সংক্ষিপ্ত|জ্ঞান|অনুধাবন|শূন্যস্থান|টীকা)$/.test(t)) return 'short';
+  if (/^(cq|creative|essay|broad|সৃজনশীল|রচনামূলক|বড়)$/.test(t)) return 'creative';
+
+  // 3. Fallback based on content cues
+  if (/নিচের কোনটি|কোনটি সঠিক|i,\s*ii\s*ও\s*iii/i.test(txt)) return 'mcq';
+  if (txt.length < 220 && !/(?:^|\n)\s*ক[.)।]/.test(txt)) return 'short';
+  return 'creative';
+}
+
+function snapChapterToOfficial(rawChapter: string | undefined, chapters: string[], contentHint = ''): string {
   if (!chapters || chapters.length === 0) {
     return rawChapter?.trim() || 'সাধারণ অধ্যায়';
   }
@@ -304,6 +337,26 @@ function snapChapterToOfficial(rawChapter: string | undefined, chapters: string[
       const matched = chapters.find(c => tokens.some(t => c.toLowerCase().includes(t)));
       if (matched) return matched;
     }
+  }
+
+  // Keyword match against question content if chapter string didn't match
+  if (contentHint) {
+    const hintLower = contentHint.normalize('NFC').toLowerCase();
+    let bestChapter = '';
+    let bestScore = 0;
+    for (const ch of chapters) {
+      const chTitle = ch.replace(/^[^:ঃ]+[:ঃ]\s*/, '').trim().normalize('NFC').toLowerCase();
+      const words = chTitle.split(/[\s, ও ও,()-]+/).filter(w => w.length >= 3);
+      let score = 0;
+      for (const w of words) {
+        if (hintLower.includes(w)) score += w.length;
+      }
+      if (score > bestScore) {
+        bestScore = score;
+        bestChapter = ch;
+      }
+    }
+    if (bestChapter && bestScore >= 3) return bestChapter;
   }
 
   return chapters[0];
@@ -352,6 +405,41 @@ function extractJsonPayload(rawText: string): { detectedSubject?: string; detect
       const arr = tryParseJsonWithRepair(cleaned.slice(arrStart, arrEnd + 1));
       if (Array.isArray(arr)) return { questions: arr };
     } catch {}
+  }
+
+  // Partial recovery for truncated JSON arrays (prevents losing questions on large/dense pages)
+  const qKeyIdx = cleaned.indexOf('"questions"');
+  const searchFrom = qKeyIdx !== -1 ? cleaned.indexOf('[', qKeyIdx) : cleaned.indexOf('[');
+  if (searchFrom !== -1) {
+    const slice = cleaned.slice(searchFrom + 1);
+    const recovered: any[] = [];
+    let depth = 0;
+    let inStr = false;
+    let esc = false;
+    let objStartIdx = -1;
+    for (let k = 0; k < slice.length; k++) {
+      const ch = slice[k];
+      if (esc) { esc = false; continue; }
+      if (ch === '\\') { esc = true; continue; }
+      if (ch === '"') { inStr = !inStr; continue; }
+      if (inStr) continue;
+      if (ch === '{') {
+        if (depth === 0) objStartIdx = k;
+        depth++;
+      } else if (ch === '}') {
+        depth--;
+        if (depth === 0 && objStartIdx !== -1) {
+          try {
+            const obj = tryParseJsonWithRepair(slice.slice(objStartIdx, k + 1));
+            if (obj && obj.content) recovered.push(obj);
+          } catch {}
+          objStartIdx = -1;
+        }
+      }
+    }
+    if (recovered.length > 0) {
+      return { questions: recovered };
+    }
   }
 
   throw new Error('AI থেকে প্রাপ্ত তথ্য JSON ফরম্যাটে পার্স করা যায়নি।');
@@ -403,7 +491,8 @@ ${chaptersInstruction}
    - শুধুমাত্র পরীক্ষার শিরোনাম, বিষয় কোড, সময়, পূর্ণমান, "বিশেষ দ্রষ্টব্য", "যেকোনো ৫টি/৭টি প্রশ্নের উত্তর দাও", পৃষ্ঠা নম্বর, ওয়াটারমার্ক এবং আলাদা উত্তর/সমাধান ("উত্তর: ক", "সমাধান: ...") বাদ দিবেন।
    - **চরম সতর্কতা (ZERO QUESTION LOSS)**: অপ্রয়োজনীয় লেখা বাদ দিতে গিয়ে **কোনোক্রমেই প্রশ্নের মূল বাক্য, উদ্দীপকের কোনো লাইন, কোনো উপ-প্রশ্ন (ক, খ, গ, ঘ), কোনো MCQ অপশন বা নির্দেশনামূলক অংশ (যেমন ইংরেজি প্রশ্নের Passage, Table, Gap text বা "উত্তর" / স্কুল / সাল শব্দযুক্ত কোনো উদ্দীপক লাইন) মুছে ফেলবেন না বা কাটবেন না!** সন্দেহ হলে অংশটি রেখে দিন—কিন্তু কোনো প্রকৃত প্রশ্ন কখনোই বাদ বা অসম্পূর্ণ করবেন না।
    - প্রশ্নের ভেতরে থাকা আলাদা "[ঢাকা বোর্ড-২০২৪]" ট্যাগ ও শুরুর ক্রমিক নম্বর ("১।", "২.") শুধু বাদ দিন (উদ্দীপকের ভেতরে থাকা কোনো নাম বা সাল কখনোই কাটবেন না)।
-২. **কেবল ৩টি ধরনে ভাগ করুন**:
+২. **হাজারো ভিন্ন ফরমেট চিনে কেবল ৩টি ধরনে নিখুঁতভাবে ভাগ করুন (একটি প্রশ্নও বাদ দিবেন না)**:
+   - প্রতিটি প্রশ্নে "detectedSubject" (যদি ভিন্ন বিষয়ের হয়), "chapter" (সঠিক অধ্যায়) এবং "type" দিন।
    - \`"creative"\` (সৃজনশীল): উদ্দীপক + \`ক.\`, \`খ.\`, \`গ.\`, \`ঘ.\` (গণিত হলে ক, খ, গ) প্রতিটি উপ-প্রশ্ন নতুন লাইনে লিখুন।
    - \`"mcq"\` (বহুনির্বাচনী): মূল প্রশ্ন \`"content"\`-এ এবং **৪টি অপশনই** \`"options"\` অ্যারেতে ["অপশন ক", "অপশন খ", "অপশন গ", "অপশন ঘ"] আকারে দিন। কোনো উত্তর টিক বা হাইলাইট রাখবেন না।
    - \`"short"\` (সংক্ষিপ্ত): সংক্ষিপ্ত প্রশ্নগুলো \`"content"\`-এ লিখুন।
@@ -515,7 +604,7 @@ ${chaptersInstruction}
           prompt: promptParts,
           config: {
             responseMimeType: 'application/json',
-            maxOutputTokens: 16384,
+            maxOutputTokens: 32768,
             temperature: 0.1,
           },
         });
@@ -536,14 +625,15 @@ ${chaptersInstruction}
         for (const item of rawList) {
           if (!item || typeof item !== 'object' || !item.content) continue;
           const rawType = String(item.type || '').toLowerCase().trim();
-          const qType: 'creative' | 'mcq' | 'short' =
-            rawType === 'mcq'
-              ? 'mcq'
-              : rawType === 'short'
-              ? 'short'
-              : 'creative';
+          const qType = classifyQuestionType(rawType, String(item.content || ''), Array.isArray(item.options) ? item.options : undefined);
 
-          const chapter = fixedChapter || snapChapterToOfficial(item.chapter, targetChapters);
+          const itemSubject = fixedChapter
+            ? resolvedSubject
+            : resolveOfficialSubject(item.detectedSubject, classId, resolvedSubject);
+          const itemChapters = itemSubject === resolvedSubject
+            ? targetChapters
+            : getChaptersList(classId, itemSubject);
+          const chapter = fixedChapter || snapChapterToOfficial(item.chapter, itemChapters, String(item.content || ''));
           const diagramBox = parseDiagramBox(item.diagramBox);
           const diagramSvgDataUri = sanitizeReplicatedSvgToDataUri(item.diagramSvg);
           const itemBoard = String(item.detectedBoard || batchDetectedBoard || '').trim();
@@ -580,7 +670,7 @@ ${chaptersInstruction}
             });
           } else {
             const content = cleanQuestionBody(String(item.content))
-              .replace(/\s*[\[(]?[১-৫1-5][\]\)]?\s*$/, '')
+              .replace(/\s*[\[(]\s*[১-৫1-5]\s*[\])]\s*$/, '')
               .trim();
             if (!content) continue;
             normalized.push({

@@ -66,6 +66,7 @@ import { performAiOcr } from '@/ai/flows/ocr-flow';
 import { QuestionPrintView } from '@/components/QuestionPrintView';
 import { formatQuestionToBoardStandardHtml, stripAnswers, parseGeneratedQuestions, ensureQuestionIntegrity, convertMarkdownTablesToHtml } from '@/lib/question-formatter';
 import { repairCorruptedLatex } from '@/lib/math-formatter';
+import { fetchClassSubjectReferences } from '@/lib/book-reference';
 import { format } from 'date-fns';
 
 type Question = {
@@ -325,7 +326,10 @@ function CreateQuestionContent() {
             }))
         : undefined;
 
+      const refs = await fetchClassSubjectReferences(db, aiAssistantClassId, aiAssistantSubject, aiAssistantChapter);
       const result = await generateAssistantQuestionsStructured({
+        referencePdfUrls: refs.referencePdfUrls,
+        referenceTitles: refs.referenceTitles,
         topicPrompt: aiAssistantPrompt.trim(),
         shortStyle: aiAssistantShortStyle,
         className: aiAssistantClassId,

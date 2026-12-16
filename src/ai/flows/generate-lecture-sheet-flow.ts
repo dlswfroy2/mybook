@@ -88,6 +88,74 @@ async function generateWithTimeout(client: any, options: any, timeoutMs = 12000)
   ]);
 }
 
+function normalizeReferenceUrl(rawUrl: string): string {
+  const trimmed = String(rawUrl || '').trim();
+  const driveMatch = trimmed.match(/drive\.google\.com\/file\/d\/([^/?#]+)/i)
+    || trimmed.match(/drive\.google\.com\/open\?id=([^&#]+)/i);
+  if (driveMatch?.[1]) {
+    return `https://drive.google.com/uc?export=download&id=${driveMatch[1]}`;
+  }
+  return trimmed;
+}
+
+async function resolveReferenceMediaParts(
+  referencePdfUrls?: string[],
+  referenceTitles?: string[]
+): Promise<{
+  mediaParts: Array<{ media: { url: string; contentType?: string } }>;
+  referenceNote: string;
+}> {
+  const urls = Array.isArray(referencePdfUrls) ? referencePdfUrls.filter(Boolean).slice(0, 2) : [];
+  const titles = Array.isArray(referenceTitles) ? referenceTitles.filter(Boolean) : [];
+  const mediaParts: Array<{ media: { url: string; contentType?: string } }> = [];
+
+  await Promise.all(
+    urls.map(async (rawUrl) => {
+      try {
+        if (rawUrl.startsWith('data:application/pdf') || rawUrl.startsWith('data:image/')) {
+          if (rawUrl.length <= 8_500_000) {
+            const mime = rawUrl.slice(5, rawUrl.indexOf(';')) || 'application/pdf';
+            mediaParts.push({ media: { url: rawUrl, contentType: mime } });
+          }
+          return;
+        }
+        const fetchUrl = normalizeReferenceUrl(rawUrl);
+        if (!/^https?:\/\//i.test(fetchUrl)) return;
+
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), 5500);
+        try {
+          const resp = await fetch(fetchUrl, { signal: ctrl.signal });
+          if (!resp.ok) return;
+          const contentType = resp.headers.get('content-type') || 'application/pdf';
+          if (!/pdf|image\//i.test(contentType)) return;
+          const lenHeader = Number(resp.headers.get('content-length') || 0);
+          if (lenHeader > 6_000_000) return;
+          const buf = Buffer.from(await resp.arrayBuffer());
+          if (buf.byteLength === 0 || buf.byteLength > 6_000_000) return;
+          const cleanMime = contentType.split(';')[0].trim();
+          mediaParts.push({
+            media: {
+              url: `data:${cleanMime};base64,${buf.toString('base64')}`,
+              contentType: cleanMime,
+            },
+          });
+        } finally {
+          clearTimeout(timer);
+        }
+      } catch {
+        // Gracefully ignore unreachable or oversized reference PDFs
+      }
+    })
+  );
+
+  const referenceNote = (titles.length > 0 || mediaParts.length > 0)
+    ? `\n[বোর্ড বই / রেফারেন্স PDF তথ্য]: ${titles.length > 0 ? `সংযুক্ত বই/ফাইল: ${titles.join(', ')}। ` : ''}${mediaParts.length > 0 ? 'সংযুক্ত বোর্ড বইয়ের PDF/ছবি সরাসরি দেখে সেখানকার আসল সংজ্ঞা, অনুচ্ছেদ, উদাহরণ, প্রশ্ন ও চিত্র হুবহু অনুসরণ করো।' : 'উল্লিখিত NCTB বোর্ড বইয়ের অধ্যায় ও টপিক অনুসরণ করে নির্ভুলভাবে তৈরি করো।'}`
+    : '';
+
+  return { mediaParts, referenceNote };
+}
+
 export interface LectureTopicItem {
   topicNumber: string; // যেমন: "১.১", "১.২" ... "১.২০"
   topicTitle: string; // যেমন: "বাস্তব সংখ্যার ধারণা ও শ্রেণিবিন্যাস" বা "Present Continuous Tense"
@@ -95,7 +163,9 @@ export interface LectureTopicItem {
   realLifeExample?: string; // বাস্তব জীবনের সহজ ও বিজ্ঞানসম্মত উদাহরণ
   diagramDescription?: string; // পাঠ্যবইয়ের অরিজিনাল চিত্রের বর্ণনা
   diagramSvg?: string; // ইনলাইন SVG চিত্র
+  extraDiagramDescriptions?: string[];
   imageUrl?: string; // রেন্ডারযোগ্য চিত্র Data URI
+  imageUrls?: string[];
   keyFormulaOrStructure?: string; // সূত্র, একক ও মাত্রা অথবা Grammar Structure (Aff/Neg/Int) ও চেনার উপায়
   examples?: Array<{ question: string; solution: string } | string>; // প্রতিটি টপিকের পর্যাপ্ত উদাহরণ ও ধাপে ধাপে সমাধান
   boardTipsOrExceptions?: string; // ব্যতিক্রম, সাধারণ ভুল ও বোর্ড পরীক্ষার কৌশল
@@ -110,6 +180,8 @@ export interface GenerateLectureSheetInput {
   institutionName?: string;
   difficulty?: 'easy' | 'medium' | 'hard' | 'mixed';
   shortStyle?: 'both' | 'definition' | 'explanatory';
+  referencePdfUrls?: string[];
+  referenceTitles?: string[];
 }
 
 export interface GenerateLectureSheetOutput {
@@ -130,7 +202,8 @@ export interface GenerateLectureSheetOutput {
 function sanitizeRichLectureText(text: string): string {
   if (!text) return '';
   const mathTokens: string[] = [];
-  let protectedText = text.replace(/\$\$[\s\S]*?\$\$|\$[^$\n]+?\$/g, (m) => {
+  // Protect <svg>...</svg>, <img ...>, and $...$ math from markdown/hash (#) stripping
+  let protectedText = text.replace(/<svg\b[\s\S]*?<\/svg>|<img\b[^>]*>|\$\$[\s\S]*?\$\$|\$[^$\n]+?\$/gi, (m) => {
     const idx = mathTokens.length;
     mathTokens.push(m);
     return `\uE004MATH${idx}\uE005`;
@@ -161,7 +234,9 @@ function sanitizeGeneratedSheetOutput(parsed: GenerateLectureSheetOutput): Gener
           ...(t.realLifeExample ? { realLifeExample: sanitizeRichLectureText(t.realLifeExample) } : {}),
           ...(t.diagramDescription ? { diagramDescription: String(t.diagramDescription).trim() } : {}),
           ...(t.diagramSvg ? { diagramSvg: String(t.diagramSvg).trim() } : {}),
+          ...(Array.isArray(t.extraDiagramDescriptions) ? { extraDiagramDescriptions: t.extraDiagramDescriptions.map(d => String(d).trim()).filter(Boolean) } : {}),
           ...(t.imageUrl ? { imageUrl: String(t.imageUrl).trim() } : {}),
+          ...(Array.isArray(t.imageUrls) ? { imageUrls: t.imageUrls.map(u => String(u).trim()).filter(Boolean) } : {}),
           ...(t.keyFormulaOrStructure ? { keyFormulaOrStructure: sanitizeRichLectureText(t.keyFormulaOrStructure) } : {}),
           ...(t.boardTipsOrExceptions ? { boardTipsOrExceptions: sanitizeRichLectureText(t.boardTipsOrExceptions) } : {}),
           examples: Array.isArray(t.examples)
@@ -347,6 +422,11 @@ Output strictly in valid JSON only (no markdown code fences around the JSON, and
   "fullFormattedContent": ""
 }`;
 
+  const { mediaParts: sheetRefMedia, referenceNote: sheetRefNote } = await resolveReferenceMediaParts(input.referencePdfUrls, input.referenceTitles);
+  const sheetPromptParts: any = sheetRefMedia.length > 0
+    ? [{ text: prompt + sheetRefNote }, ...sheetRefMedia]
+    : (prompt + sheetRefNote);
+
   const availableKeys = getAvailableApiKeys();
   const candidateModels = Array.from(
     new Set([
@@ -447,24 +527,48 @@ Output strictly in valid JSON only (no markdown code fences around the JSON, and
 
   const sanitized = sanitizeGeneratedSheetOutput(parsedRaw);
 
-  // Ensure every topic has a textbook diagram (either inline SVG or auto-generated SVG)
-  if (Array.isArray(sanitized.topics) && sanitized.topics.length > 0) {
+  const sheetCategory = getSubjectCategory(input.subject || '');
+  const isBanglaOrEnglishSheet = ['bangla_1st', 'bangla_2nd', 'english_1st', 'english_2nd'].includes(sheetCategory);
+
+  // For non-language subjects, ensure every topic has 1+ authentic textbook figures; Bangla & English follow their own syllabus & marks rules
+  if (!isBanglaOrEnglishSheet && Array.isArray(sanitized.topics) && sanitized.topics.length > 0) {
     await Promise.all(
       sanitized.topics.map(async (t) => {
-        if (t.imageUrl) return;
+        const urls: string[] = [];
+        if (t.imageUrl) urls.push(t.imageUrl);
         const rawInlineSvg = typeof t.diagramSvg === 'string' ? (t.diagramSvg.match(/<svg[\s\S]*?<\/svg>/i)?.[0] || '') : '';
-        if (rawInlineSvg && isDetailedDiagramSvg(rawInlineSvg)) {
-          t.imageUrl = svgToDataUri(rawInlineSvg);
-          return;
+        if (!t.imageUrl && rawInlineSvg && isDetailedDiagramSvg(rawInlineSvg)) {
+          const uri = svgToDataUri(rawInlineSvg);
+          t.imageUrl = uri;
+          urls.push(uri);
         }
-        const desc = (t.diagramDescription || t.topicTitle || '').trim();
-        if (desc) {
-          try {
-            const genSvg = await generateAuthenticExamDiagramSvg(desc, input.subject || '');
-            if (genSvg) {
-              t.imageUrl = svgToDataUri(genSvg);
-            }
-          } catch {}
+        if (!t.imageUrl) {
+          const desc = (t.diagramDescription || t.topicTitle || '').trim();
+          if (desc) {
+            try {
+              const genSvg = await generateAuthenticExamDiagramSvg(desc, input.subject || '', 'lecture');
+              if (genSvg) {
+                const uri = svgToDataUri(genSvg);
+                t.imageUrl = uri;
+                urls.push(uri);
+              }
+            } catch {}
+          }
+        }
+        // Generate any additional topic diagrams specified in extraDiagramDescriptions
+        if (Array.isArray(t.extraDiagramDescriptions) && t.extraDiagramDescriptions.length > 0) {
+          for (const extraDesc of t.extraDiagramDescriptions.slice(0, 2)) {
+            if (!extraDesc) continue;
+            try {
+              const extraSvg = await generateAuthenticExamDiagramSvg(extraDesc, input.subject || '', 'lecture');
+              if (extraSvg) {
+                urls.push(svgToDataUri(extraSvg));
+              }
+            } catch {}
+          }
+        }
+        if (urls.length > 0) {
+          t.imageUrls = Array.from(new Set(urls));
         }
       })
     );
@@ -488,12 +592,16 @@ export interface ExpandLectureContentInput {
   chapter?: string;
   difficulty?: 'easy' | 'medium' | 'hard' | 'mixed';
   shortStyle?: 'both' | 'definition' | 'explanatory';
+  referencePdfUrls?: string[];
+  referenceTitles?: string[];
   mode?: 'questions' | 'notes';
   questionCounts?: QuestionTypeCounts;
   totalQuestions?: number;
   type?: 'bullet_points' | 'detailed' | 'qa' | 'formula_examples';
   noteOptions?: {
     focusTopic?: string;
+    sheetFocuses?: Array<'easy' | 'medium' | 'hard' | 'mixed'>;
+    noteTypes?: Array<'bullet_points' | 'detailed' | 'qa' | 'formula_examples'>;
     length?: 'short' | 'standard' | 'detailed';
     tone?: 'simple' | 'academic';
     includeDiagrams?: boolean;
@@ -664,6 +772,10 @@ async function generateCategoryBatch(
   avoidQuestions: string[] = []
 ): Promise<AssistantQuestionItem[]> {
   const prompt = buildCategoryPrompt(subCat, batchCount, batchIndex, input, diffDesc, avoidQuestions);
+  const { mediaParts: batchRefMedia, referenceNote: batchRefNote } = await resolveReferenceMediaParts(input.referencePdfUrls, input.referenceTitles);
+  const batchPromptParts: any = batchRefMedia.length > 0
+    ? [{ text: prompt + batchRefNote }, ...batchRefMedia]
+    : (prompt + batchRefNote);
   const availableKeys = getAvailableApiKeys();
   const candidateModels = Array.from(
     new Set([
@@ -692,7 +804,7 @@ async function generateCategoryBatch(
           client,
           {
             model,
-            prompt,
+            prompt: batchPromptParts,
             config: {
               responseMimeType: 'application/json',
               maxOutputTokens: 16384,
@@ -894,7 +1006,10 @@ export async function expandLectureContent(
 • প্রশ্ন সবসময় সহজমান ২০%, মধ্যমান ৩০% এবং কঠিনমান ৫০% বজায় রাখতে হবে এবং তৈরিকৃত প্রশ্ন বোর্ড পরীক্ষায় আসার সম্ভাবনা ১০০% নিশ্চিত করতে হবে।`,
   };
 
-  const styleDesc = typeDescriptions[input.type || 'bullet_points'] || 'সংক্ষিপ্ত ও সাজানো পয়েন্ট';
+  const selectedNoteTypes = (input.noteOptions?.noteTypes && input.noteOptions.noteTypes.length > 0)
+    ? input.noteOptions.noteTypes
+    : [input.type || 'bullet_points'];
+  const styleDesc = selectedNoteTypes.map(t => typeDescriptions[t]).filter(Boolean).join(' + ') || 'সংক্ষিপ্ত ও সাজানো পয়েন্ট';
   const diffDesc = difficultyInstructions[input.difficulty || 'medium'] || difficultyInstructions.medium;
 
   const category = getSubjectCategory(input.subject || '');
@@ -1191,14 +1306,26 @@ ${questionsRequirement}
       detailed: 'বিস্তারিত সেলফ-স্টাডি গাইড (৬+ পাতার উপযোগী, অধ্যায়ের শুরু থেকে শেষ পর্যন্ত প্রতিটি উপ-টপিকের গভীর ব্যাখ্যা)।',
     };
     const lengthLine = lengthMap[nOpts?.length || 'standard'];
+    const sheetFocusMap: Record<string, string> = {
+      easy: 'লেকচার শিটের লক্ষ্য (প্রাথমিক ও মৌলিক ধারণা): একদম সহজ ও প্রাঞ্জল ভাষায় অধ্যায়ের মৌলিক সংজ্ঞা, সূত্র ও বাস্তব উদাহরণ বোঝাও, যাতে দুর্বল শিক্ষার্থীও শিক্ষকের সাহায্য ছাড়াই সহজে বুঝতে পারে।',
+      medium: 'লেকচার শিটের লক্ষ্য (ক্লাস ও বোর্ড স্ট্যান্ডার্ড): NCTB পাঠ্যবইয়ের সব গুরুত্বপূর্ণ টপিক, সংজ্ঞা, নিয়ম, একক-মাত্রা ও বোর্ড-মানের উদাহরণগুলো ধারাবাহিকভাবে সাজাও।',
+      hard: 'লেকচার শিটের লক্ষ্য (গভীর বিশ্লেষণ ও সৃজনশীল দক্ষতা): প্রতিটি তত্ত্বের গভীর কারণ, গাণিতিক প্রতিপাদন, জটিল অনুধাবন ও সৃজনশীল-উপযোগী বিশ্লেষণধর্মী উদাহরণসহ ব্যাখ্যা করো।',
+      mixed: 'লেকচার শিটের লক্ষ্য (পূর্ণাঙ্গ বোর্ড প্রস্তুতি): সহজবোধ্য ব্যাখ্যা, পাঠ্যবইয়ের অরিজিনাল চিত্র, বোর্ডের গুরুত্বপূর্ণ টপিক ও প্রশ্ন এবং পরীক্ষায় নম্বর বাড়ানোর বিশেষ টিপস—সবকিছুর সুষম সমন্বয়ে পূর্ণাঙ্গ শিট তৈরি করো।',
+    };
+    const selectedFocusKeys = (nOpts?.sheetFocuses && nOpts.sheetFocuses.length > 0)
+      ? nOpts.sheetFocuses
+      : [input.difficulty || 'mixed'];
+    const sheetFocusLine = selectedFocusKeys.map(k => sheetFocusMap[k]).filter(Boolean).join('\n') || sheetFocusMap.mixed;
     const toneLine = nOpts?.tone === 'academic'
       ? 'ভাষার ধরন: প্রমিত একাডেমিক ও বোর্ড পরীক্ষার সৃজনশীল/অনুধাবনমূলক উত্তরের উপযোগী মানসম্মত ভাষা।'
       : 'ভাষার ধরন: একদম সহজ, প্রাঞ্জল ও শিক্ষার্থী-বান্ধব ভাষা, যেন দুর্বল শিক্ষার্থীও শিক্ষকের সাহায্য ছাড়াই সহজে বুঝতে পারে।';
 
     const includedSections: string[] = [];
     const isStemOrDiagramSubject = !['bangla_1st', 'bangla_2nd', 'english_1st', 'english_2nd'].includes(category);
-    if ((!nOpts || nOpts.includeDiagrams !== false) && isStemOrDiagramSubject) {
-      includedSections.push('• প্রতিটি উপযুক্ত টপিকে পাঠ্যবইয়ের অরিজিনাল পরিচ্ছন্ন সাদা ব্যাকগ্রাউন্ডযুক্ত SVG চিত্র (<svg viewBox="0 0 360 220" width="300" fill="none" style="background:#ffffff;">...</svg>) ও নিচে চিত্রের ক্যাপশন যুক্ত করবে। অবশ্যই প্রথম ব্যাকগ্রাউন্ড <rect x="0" y="0" width="360" height="220" fill="#ffffff"/> দিবে এবং প্রতিটি <rect>/<path>/<circle>/<polygon>-এ অবশ্যই fill="none" বা fill="#ffffff" এবং stroke="#1e293b" stroke-width="1.8" দিবে—কোনোভাবেই কালো fill দিবে না।');
+    if (!isStemOrDiagramSubject) {
+      includedSections.push('• বাংলা ও ইংরেজি বিষয়ের ক্ষেত্রে তাদের নিজস্ব NCTB সিলেবাস, গদ্য/পদ্য/ব্যাকরণ/Grammar কাঠামো ও বোর্ড মানবন্টন শতভাগ অনুসরণ করে লেকচার শিট তৈরি করবে (অপ্রয়োজনীয় বিজ্ঞান চিত্র দেবে না)।');
+    } else if (!nOpts || nOpts.includeDiagrams !== false) {
+      includedSections.push('• প্রতিটি টপিকে অবশ্যই এক বা একাধিক পাঠ্যবইয়ের অরিজিনাল সাদা ব্যাকগ্রাউন্ডযুক্ত SVG চিত্র (<svg viewBox="0 0 380 230" width="320" fill="none" style="background:#ffffff;">...</svg>) অথবা [চিত্র: পাঠ্যবইয়ের চিত্রের স্পষ্ট বিবরণ] যুক্ত করবে এবং বিভিন্ন অংশ তীর-দাগ (pointer line) দিয়ে সঠিকভাবে নির্দেশ করে নিচে ক্যাপশন দেবে। কোনো কাল্পনিক বা অপ্রয়োজনীয় ডায়াগ্রাম কখনোই আঁকবে না। প্রথম এলিমেন্ট অবশ্যই <rect x="0" y="0" width="380" height="230" fill="#ffffff"/> হবে এবং ভেতরের কোনো শেপে কালো fill দেবে না।');
     }
     if (!nOpts || nOpts.includeRealLifeExamples !== false) {
       includedSections.push('• প্রতিটি মূল ধারণার সাথে বাস্তব জীবনের ও বিজ্ঞানসম্মত উদাহরণ পরিষ্কার অনুচ্ছেদ বা সবুজ বর্ডার বক্সে যুক্ত করবে।');
@@ -1217,7 +1344,7 @@ ${questionsRequirement}
     }
 
     prompt = `তুমি বাংলাদেশের জাতীয় শিক্ষাক্রম ও পাঠ্যপুস্তক বোর্ড (NCTB)-এর একজন শীর্ষস্থানীয় অভিজ্ঞ শ্রেণিশিক্ষক ও খ্যাতনামা পাঠ্যবই সম্পাদক।
-শিক্ষার্থীরা যেন এই লেকচার শিট পড়েই সম্পূর্ণ বিষয়টি স্পষ্টভাবে বুঝে যায় এবং আর কোনো বই বা শিক্ষকের দ্বারস্থ হতে না হয়—সেভাবে একটি মানব-লিখিত মানসম্পন্ন, স্বয়ংসম্পূর্ণ ও প্রিন্ট-উপযোগী লেকচার শিট রচনা করো।
+শিক্ষার্থীরা যেন এই লেকচার শিট পড়েই সম্পূর্ণ বিষয়টি স্পষ্টভাবে বুঝে যায় এবং আর কোনো বই বা শিক্ষকের দ্বারস্থ হতে না হয়—সেভাবে বোর্ড পরীক্ষার সবচেয়ে গুরুত্বপূর্ণ টপিক, প্রশ্ন ও পাঠ্যবইয়ের অরিজিনাল চিত্রকে সর্বোচ্চ গুরুত্ব দিয়ে একটি মানব-লিখিত মানসম্পন্ন, স্বয়ংসম্পূর্ণ ও প্রিন্ট-উপযোগী লেকচার শিট রচনা করো।
 প্রতিষ্ঠান: "টপ গ্রেড টিউটোরিয়ালস"
 শ্রেণি: ${input.className || 'সাধারণ'} শ্রেণি
 বিষয়: ${input.subject || 'সাধারণ'}
@@ -1226,6 +1353,7 @@ ${focusLine}
 ${input.topicPrompt ? `শিক্ষকের বিশেষ নির্দেশনা: "${input.topicPrompt}"` : ''}
 কন্টেন্টের ধরণ: ${styleDesc}
 নোটের ব্যাপ্তি: ${lengthLine}
+${sheetFocusLine}
 ${toneLine}
 
 অবশ্যই অন্তর্ভুক্ত করতে হবে:
@@ -1249,7 +1377,11 @@ ${notesRuleBySubject}
       })
     : getSheetStandardsPrompt(input.subject);
 
-  prompt = `${prompt}\n\n${appendedStandards}`;
+  const { mediaParts: expandRefMedia, referenceNote: expandRefNote } = await resolveReferenceMediaParts(input.referencePdfUrls, input.referenceTitles);
+  prompt = `${prompt}${expandRefNote}\n\n${appendedStandards}`;
+  const expandPromptParts: any = expandRefMedia.length > 0
+    ? [{ text: prompt }, ...expandRefMedia]
+    : prompt;
 
   const availableKeys = getAvailableApiKeys();
   const candidateModels = Array.from(
@@ -1269,7 +1401,7 @@ ${notesRuleBySubject}
           client,
           {
             model,
-            prompt,
+            prompt: expandPromptParts,
             config: {
               maxOutputTokens: isQuestionsMode ? 12288 : 24576,
               temperature: isQuestionsMode ? 0.15 : 0.25,
@@ -1290,18 +1422,16 @@ ${notesRuleBySubject}
 
   if (!isQuestionsMode) {
     let cleanedNotes = sanitizeRichLectureText(rawText);
-    cleanedNotes = cleanedNotes.replace(/<svg\b[\s\S]*?<\/svg>/gi, (svgBlock) => {
+    const fixInlineSvg = (svgBlock: string): string => {
       let fixedSvg = svgBlock;
       if (!/viewBox=/i.test(fixedSvg)) {
-        fixedSvg = fixedSvg.replace(/<svg\b/i, '<svg viewBox="0 0 360 220"');
+        fixedSvg = fixedSvg.replace(/<svg\b/i, '<svg viewBox="0 0 380 230"');
       }
-      // Force root <svg> fill="none" so child shapes never inherit solid black fill
       if (/\bfill\s*=/i.test(fixedSvg.match(/<svg[^>]*>/i)?.[0] || '')) {
         fixedSvg = fixedSvg.replace(/(<svg[^>]*?)\bfill\s*=\s*["'][^"']*["']/i, '$1fill="none"');
       } else {
         fixedSvg = fixedSvg.replace(/<svg\b/i, '<svg fill="none"');
       }
-      // Fix ALL <rect> elements: replace black/currentColor/missing fill with #ffffff and ensure stroke
       fixedSvg = fixedSvg.replace(/<rect\b([^>]*?)(\/?>)/gi, (m, attrs, close) => {
         let nextAttrs = attrs;
         if (/\bfill\s*=\s*["']\s*(?:#000|#000000|#111|#0f172a|black|currentColor)\s*["']/i.test(nextAttrs)) {
@@ -1314,7 +1444,6 @@ ${notesRuleBySubject}
         }
         return `<rect${nextAttrs}${close}`;
       });
-      // Fix ALL <path>, <polygon>, <ellipse>, <circle> elements: never allow solid black box fill
       fixedSvg = fixedSvg.replace(/<(path|polygon|ellipse|circle)\b([^>]*?)(\/?>)/gi, (m, tag, attrs, close) => {
         let nextAttrs = attrs;
         const isSmallDot = tag.toLowerCase() === 'circle' && /\br\s*=\s*["']?[1-5](?:\.\d+)?["']?/i.test(nextAttrs);
@@ -1330,23 +1459,72 @@ ${notesRuleBySubject}
         }
         return `<${tag}${nextAttrs}${close}`;
       });
-      // Fix <text> elements so text stays readable dark color (not invisible due to root fill="none")
       fixedSvg = fixedSvg.replace(/<text\b([^>]*?)>/gi, (m, attrs) => {
         if (!/\bfill\s*=/i.test(attrs)) {
           return `<text${attrs} fill="#0f172a">`;
         }
         return m;
       });
-      // Ensure clean white background rect at start of SVG
-      fixedSvg = fixedSvg.replace(/(<svg[^>]*>)/i, '$1<rect x="0" y="0" width="100%" height="100%" fill="#ffffff"/>');
-      // Drop empty/trivial SVGs that have fewer than 2 visible drawing/text elements
-      const shapeCount = (fixedSvg.match(/<(?:line|path|circle|ellipse|polygon|text)\b/gi) || []).length;
-      if (shapeCount < 2) {
-        return '';
+      if (!/<rect[^>]*width=["'](?:100%|380|360)["'][^>]*fill=["']#ffffff["']/i.test(fixedSvg)) {
+        fixedSvg = fixedSvg.replace(/(<svg[^>]*>)/i, '$1<rect x="0" y="0" width="100%" height="100%" fill="#ffffff"/>');
       }
-      const dataUri = svgToDataUri(fixedSvg);
-      return `<div class="lecture-diagram-card" style="margin: 8px auto; text-align: center;"><img src="${dataUri}" alt="পাঠ্যবইয়ের চিত্র" style="max-width: 320px; width: 100%; height: auto; display: inline-block; border: 1px solid #cbd5e1; border-radius: 6px; padding: 4px; background: #ffffff;" /></div>`;
+      return fixedSvg;
+    };
+
+    // Replace inline SVGs; if an inline SVG is trivial/empty, regenerate via dedicated textbook illustrator
+    const regenJobs: Array<{ placeholder: string; desc: string }> = [];
+    let jobIdx = 0;
+
+    cleanedNotes = cleanedNotes.replace(/<svg\b[\s\S]*?<\/svg>/gi, (svgBlock, offset) => {
+      const fixedSvg = fixInlineSvg(svgBlock);
+      if (isDetailedDiagramSvg(fixedSvg)) {
+        const dataUri = svgToDataUri(fixedSvg);
+        return `<div class="lecture-diagram-card" style="margin: 8px auto; text-align: center;"><img src="${dataUri}" alt="পাঠ্যবইয়ের চিত্র" style="max-width: 340px; width: 100%; height: auto; display: inline-block; border: 1px solid #cbd5e1; border-radius: 6px; padding: 4px; background: #ffffff;" /></div>`;
+      }
+      const afterText = cleanedNotes.slice(offset + svgBlock.length, offset + svgBlock.length + 220).replace(/<[^>]+>/g, ' ');
+      const capMatch = afterText.match(/চিত্র[^:\n]*:\s*([^\n।]+)/i);
+      const desc = (capMatch?.[1] || input.chapter || input.subject || '').trim();
+      if (!desc) return '';
+      const placeholder = `__DIAG_REGEN_${jobIdx++}__`;
+      regenJobs.push({ placeholder, desc });
+      return placeholder;
     });
+
+    const allowDiagramSubject = !['bangla_1st', 'bangla_2nd', 'english_1st', 'english_2nd'].includes(category);
+    if (allowDiagramSubject && (!input.noteOptions || input.noteOptions.includeDiagrams !== false)) {
+      cleanedNotes = cleanedNotes.replace(/\[\s*চিত্র\s*[:ঃ-]\s*([^\]]+)\]/gi, (_, desc) => {
+        const cleanDesc = String(desc || '').trim();
+        if (!cleanDesc) return '';
+        const placeholder = `__DIAG_REGEN_${jobIdx++}__`;
+        regenJobs.push({ placeholder, desc: cleanDesc });
+        return placeholder;
+      });
+    }
+
+    if (regenJobs.length > 0 && (!input.noteOptions || input.noteOptions.includeDiagrams !== false)) {
+      await Promise.all(
+        regenJobs.slice(0, 6).map(async (job) => {
+          try {
+            const genSvg = await generateAuthenticExamDiagramSvg(job.desc, input.subject || '', 'lecture');
+            if (genSvg && isDetailedDiagramSvg(genSvg)) {
+              const dataUri = svgToDataUri(genSvg);
+              cleanedNotes = cleanedNotes.replace(
+                job.placeholder,
+                `<div class="lecture-diagram-card" style="margin: 8px auto; text-align: center;"><img src="${dataUri}" alt="${job.desc}" style="max-width: 340px; width: 100%; height: auto; display: inline-block; border: 1px solid #cbd5e1; border-radius: 6px; padding: 4px; background: #ffffff;" /></div>`
+              );
+            } else {
+              cleanedNotes = cleanedNotes.replace(job.placeholder, '');
+            }
+          } catch {
+            cleanedNotes = cleanedNotes.replace(job.placeholder, '');
+          }
+        })
+      );
+    }
+    regenJobs.forEach((job) => {
+      cleanedNotes = cleanedNotes.replace(job.placeholder, '');
+    });
+
     return cleanedNotes;
   }
 
