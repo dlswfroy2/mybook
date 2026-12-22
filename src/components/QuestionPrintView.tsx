@@ -1138,6 +1138,7 @@ function EditableContentArea({
   const ref = useRef<HTMLDivElement>(null);
   const isLoadedRef = useRef(false);
   const isReflowingRef = useRef(false);
+  const lastEnterTimeRef = useRef(0);
   const inputTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const offsetsRef = useRef<QuestionIntegrityOffsets | undefined>(questionStartOffsets);
   offsetsRef.current = questionStartOffsets;
@@ -1216,6 +1217,16 @@ function EditableContentArea({
         }
 
         if (overflowNodes.length > 0) {
+          // Check if the user's cursor was inside one of the overflowing nodes
+          const sel = window.getSelection();
+          const wasFocusedHere = document.activeElement === el || (sel && sel.anchorNode && el.contains(sel.anchorNode));
+          let cursorMovedToOverflow = false;
+          if (wasFocusedHere && sel && sel.rangeCount > 0 && sel.anchorNode) {
+            cursorMovedToOverflow = overflowNodes.some(
+              (n) => n === sel.anchorNode || n.contains(sel.anchorNode)
+            );
+          }
+
           const tempDiv = document.createElement('div');
           overflowNodes.forEach((node) => tempDiv.appendChild(node));
           const overflowHtml = tempDiv.innerHTML;
@@ -1231,12 +1242,18 @@ function EditableContentArea({
             onSyncPageContent(pageIndex, el.innerHTML);
             onSyncPageContent(pageIndex + 1, nextEl.innerHTML);
             onRenumberPages?.();
+            if (cursorMovedToOverflow) {
+              onFocusPage(pageIndex + 1, 'start');
+            }
             setTimeout(() => {
-              window.dispatchEvent(new CustomEvent('reflow-page', { detail: { pageIndex: pageIndex + 1, allowUnderflow: true } }));
+              window.dispatchEvent(new CustomEvent('reflow-page', { detail: { pageIndex: pageIndex + 1, allowUnderflow: false } }));
             }, 30);
           } else {
             onSyncPageContent(pageIndex, el.innerHTML);
             onAddNextPage(overflowHtml);
+            if (cursorMovedToOverflow) {
+              setTimeout(() => onFocusPage(pageIndex + 1, 'start'), 80);
+            }
             setTimeout(() => onRenumberPages?.(), 50);
           }
         }
@@ -1390,8 +1407,9 @@ function EditableContentArea({
 
   const handleInput = () => {
     if (inputTimerRef.current) clearTimeout(inputTimerRef.current);
+    const recentlyPressedEnter = Date.now() - lastEnterTimeRef.current < 300;
     inputTimerRef.current = setTimeout(() => {
-      checkAndReflow(true);
+      checkAndReflow(!recentlyPressedEnter);
       if (onSyncPageContent && ref.current) {
         onSyncPageContent(pageIndex, ref.current.innerHTML);
       }
@@ -1568,10 +1586,43 @@ function EditableContentArea({
       }
     }
 
-    // 2. Enter at bottom of page -> transition to next page
+    // 2. Ctrl+Enter -> MS Word Page Break (move everything after cursor to next page)
+    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+      e.preventDefault();
+      lastEnterTimeRef.current = Date.now();
+      const sel = window.getSelection();
+      if (sel && sel.rangeCount > 0) {
+        const range = sel.getRangeAt(0);
+        const postRange = document.createRange();
+        postRange.selectNodeContents(el);
+        postRange.setStart(range.endContainer, range.endOffset);
+        const frag = postRange.extractContents();
+        const tempDiv = document.createElement('div');
+        tempDiv.appendChild(frag);
+        const movedHtml = tempDiv.innerHTML.trim() || '<p><br/></p>';
+        const nextEl = document.querySelector(`.paper-idx-${pageIndex + 1} .content-area`) as HTMLDivElement | null;
+        if (nextEl) {
+          const insertFrag = document.createRange().createContextualFragment(movedHtml);
+          if (nextEl.firstChild) nextEl.insertBefore(insertFrag, nextEl.firstChild);
+          else nextEl.appendChild(insertFrag);
+          onSyncPageContent(pageIndex, el.innerHTML);
+          onSyncPageContent(pageIndex + 1, nextEl.innerHTML);
+          onFocusPage(pageIndex + 1, 'start');
+        } else {
+          onSyncPageContent(pageIndex, el.innerHTML);
+          onAddNextPage(movedHtml);
+          setTimeout(() => onFocusPage(pageIndex + 1, 'start'), 80);
+        }
+      }
+      return;
+    }
+
+    // 2b. Enter at bottom of page -> transition to next page; anywhere else -> push overflow without underflow pull-back
     if (e.key === 'Enter') {
+      lastEnterTimeRef.current = Date.now();
       const isEnd = isCursorAtEnd(el);
-      const isFull = el.scrollHeight >= el.clientHeight - 10;
+      const contentBottom = getContentBottom(el);
+      const isFull = contentBottom >= el.clientHeight - 28 || el.scrollHeight >= el.clientHeight - 10;
       if (isEnd && isFull) {
         e.preventDefault();
         if (pageIndex < totalPages - 1) {
@@ -1620,8 +1671,8 @@ function EditableContentArea({
       return;
     }
 
-    // 3. ArrowDown at bottom of page -> move cursor to next page
-    if (e.key === 'ArrowDown') {
+    // 3. ArrowDown / ArrowRight at bottom of page -> move cursor to next page
+    if (e.key === 'ArrowDown' || e.key === 'ArrowRight') {
       if (isCursorAtEnd(el) && pageIndex < totalPages - 1) {
         e.preventDefault();
         onFocusPage(pageIndex + 1, 'start');
@@ -1629,8 +1680,8 @@ function EditableContentArea({
       }
     }
 
-    // 4. ArrowUp at top of page -> move cursor to previous page
-    if (e.key === 'ArrowUp') {
+    // 4. ArrowUp / ArrowLeft at top of page -> move cursor to previous page
+    if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') {
       if (isCursorAtStart(el) && pageIndex > 0) {
         e.preventDefault();
         onFocusPage(pageIndex - 1, 'end');
@@ -2702,12 +2753,13 @@ export function QuestionPrintView({
   };
 
   const handleAddNextPage = (initialContent = "") => {
-    setPaginatedPages(prev => [...prev, initialContent]);
-    const nextIdx = paginatedPages.length;
-    setManualPages(prev => ({ ...prev, [nextIdx]: initialContent }));
-    const baseStyle = pageStyles[0] || {};
-    setPageStyles(prev => ({ ...prev, [nextIdx]: { ...baseStyle } }));
-    setActiveEditIdx(nextIdx);
+    setPaginatedPages(prev => {
+      const nextIdx = prev.length;
+      setManualPages(mp => ({ ...mp, [nextIdx]: initialContent }));
+      setPageStyles(ps => ({ ...ps, [nextIdx]: { ...(ps[0] || {}) } }));
+      setActiveEditIdx(nextIdx);
+      return [...prev, initialContent];
+    });
   };
 
   const handleRemoveEmptyPage = (pageIndex: number) => {
@@ -4001,7 +4053,11 @@ export function QuestionPrintView({
                     {/* Word-like Editable Content Area with Draggable Tables */}
                     <EditableContentArea
                       key={`editable-${idx}-v${repaginateVersion}`}
-                      initialHtml={formatMath(manualPages[idx] !== undefined ? manualPages[idx] : pageHtml)}
+                      initialHtml={formatMath(
+                        (manualPages[idx] !== undefined ? manualPages[idx] : pageHtml)
+                          .replace(/border-left:\s*3px\s*solid\s*(?:#16a34a|rgb\(22,\s*163,\s*74\));?\s*/gi, '')
+                          .replace(/background(?:-color)?:\s*(?:#f8fafc|rgb\(248,\s*250,\s*252\));?\s*/gi, '')
+                      )}
                       style={style}
                       cols={cols}
                       hasRule={hasRule}
@@ -4591,6 +4647,13 @@ export function QuestionPrintView({
           .math-sup { font-size: 0.7em; vertical-align: super; }
           .math-sub { font-size: 0.7em; vertical-align: sub; }
           .paper { color: black !important; }
+          .content-area .question-answer-box,
+          .paper .question-answer-box {
+            background: transparent !important;
+            background-color: transparent !important;
+            border-left: none !important;
+            border-radius: 0 !important;
+          }
           .content-area .q-num,
           .content-area strong[contenteditable="false"] {
             display: inline !important;
@@ -4757,6 +4820,13 @@ export function QuestionPrintView({
           .paper img {
             -webkit-print-color-adjust: exact !important;
             print-color-adjust: exact !important;
+          }
+          .paper .question-answer-box,
+          .content-area .question-answer-box {
+            background: transparent !important;
+            background-color: transparent !important;
+            border-left: none !important;
+            border-radius: 0 !important;
           }
           .paper .mcq-item,
           .paper .cq-item,

@@ -33,7 +33,7 @@ export function trimEmptyLeadingNodes(container: HTMLElement): void {
 }
 
 const INDIVISIBLE_CLASS_REGEX =
-  /\b(custom-table-container|question-diagram|mcq-options-row|lecture-diagram-card|lecture-example-box)\b/;
+  /\b(custom-table-container|question-diagram|mcq-options-row|lecture-diagram-card|lecture-example-box|question-answer-box)\b/;
 
 function canUnwrapElementForFlow(node: Node | null): node is HTMLElement {
   if (!node || node.nodeType !== Node.ELEMENT_NODE) return false;
@@ -46,8 +46,7 @@ function canUnwrapElementForFlow(node: Node | null): node is HTMLElement {
     const isQuestionWrap =
       elem.classList.contains('cq-item') ||
       elem.classList.contains('short-item') ||
-      elem.classList.contains('mcq-item') ||
-      elem.classList.contains('question-answer-box');
+      elem.classList.contains('mcq-item');
     if (!isQuestionWrap) return false;
   }
   // Must have at least 1 child element (or 2+ child nodes) to unwrap usefully
@@ -71,9 +70,7 @@ function unwrapIntoParentBefore(parent: HTMLElement, wrapper: HTMLElement): void
       p.style.margin = '0';
       if (isAnswerBox) {
         p.style.marginLeft = '12px';
-        p.style.padding = '3px 8px';
-        p.style.borderLeft = '3px solid #16a34a';
-        p.style.background = '#f8fafc';
+        p.style.padding = '2px 0';
       }
       p.textContent = child.textContent || '';
       frag.appendChild(p);
@@ -94,10 +91,8 @@ function unwrapIntoParentBefore(parent: HTMLElement, wrapper: HTMLElement): void
         childEl.style.paddingLeft = parentPaddingLeft;
       }
       if (isAnswerBox) {
-        if (!childEl.style.borderLeft) childEl.style.borderLeft = '3px solid #16a34a';
         if (!childEl.style.marginLeft) childEl.style.marginLeft = '12px';
-        if (!childEl.style.background) childEl.style.background = '#f8fafc';
-        if (!childEl.style.padding) childEl.style.padding = '3px 8px';
+        if (!childEl.style.padding) childEl.style.padding = '2px 0';
       }
       frag.appendChild(childEl);
     }
