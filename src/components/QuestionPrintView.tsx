@@ -2283,15 +2283,23 @@ export function QuestionPrintView({
     };
     const handleSelectionSave = () => {
       const sel = window.getSelection();
-      if (!sel || sel.rangeCount === 0 || sel.isCollapsed || !sel.toString().trim()) return;
+      if (!sel || sel.rangeCount === 0) return;
       const range = sel.getRangeAt(0);
       let node: Node | null = range.commonAncestorContainer;
+      let inContentArea = false;
       while (node) {
         if (node.nodeType === Node.ELEMENT_NODE && (node as HTMLElement).classList?.contains('content-area')) {
-          savedSelectionRangeRef.current = range.cloneRange();
+          inContentArea = true;
           break;
         }
         node = node.parentNode;
+      }
+      if (inContentArea) {
+        if (sel.isCollapsed || !sel.toString().trim()) {
+          savedSelectionRangeRef.current = null;
+        } else {
+          savedSelectionRangeRef.current = range.cloneRange();
+        }
       }
     };
     window.addEventListener('active-cursor-font-detected', handleCursorFontDetected);
@@ -2511,8 +2519,10 @@ export function QuestionPrintView({
             } else {
               blocks.push(el.outerHTML);
             }
-          } else {
-            extractBlocks(el);
+          } else if (tag === 'IMG' || tag === 'SVG') {
+            blocks.push(el.outerHTML);
+          } else if (tag !== 'BR') {
+            blocks.push(`<p style="margin: 0;">${el.outerHTML}</p>`);
           }
         } else if (node.textContent && node.textContent.trim()) {
           blocks.push(`<p style="margin: 0;">${node.textContent.trim()}</p>`);
@@ -2643,10 +2653,14 @@ export function QuestionPrintView({
   const handleGlobalFontSizeChange = (sizeStr: string) => {
     const size = parseFloat(sizeStr);
     if (isNaN(size) || size < 6 || size > 72) return;
-    // ✅ Feature 3: Immutable State — ফন্ট সাইজ বদলানোর আগে লাইভ DOM থেকে সব কন্টেন্ট সংরক্ষণ
     if (typeof document !== 'undefined') {
       const contentAreas = document.querySelectorAll('.content-area');
       if (contentAreas && contentAreas.length > 0) {
+        contentAreas.forEach((ca) => {
+          (ca as HTMLElement).querySelectorAll<HTMLElement>('[style]').forEach((el) => {
+            if (el.style.fontSize) el.style.fontSize = '';
+          });
+        });
         setManualPages(prev => {
           const updated = { ...prev };
           contentAreas.forEach((ca, idx) => {
@@ -2658,7 +2672,8 @@ export function QuestionPrintView({
       }
     }
     setGlobalFontSize(size);
-    setFontSizeDraft(sizeStr);
+    setCursorFontSize(size);
+    setFontSizeDraft(String(size));
     repaginateDocument({ newFontSize: size });
   };
 
@@ -2719,28 +2734,68 @@ export function QuestionPrintView({
 
       if (isInContentArea) {
         try {
-          const span = document.createElement('span');
-          span.style.fontSize = `${pt}pt`;
-          const frag = activeRange.extractContents();
-          // Clear nested inline font-size so the new size always takes effect
-          frag.querySelectorAll<HTMLElement>('[style]').forEach((el) => {
-            if (el.style.fontSize) el.style.fontSize = '';
-          });
-          span.appendChild(frag);
-          activeRange.insertNode(span);
-
-          const newRange = document.createRange();
-          newRange.selectNodeContents(span);
-          if (sel) {
-            sel.removeAllRanges();
-            sel.addRange(newRange);
+          const rootContentArea = (container as HTMLElement);
+          const textNodes: Text[] = [];
+          const walker = document.createTreeWalker(
+            activeRange.commonAncestorContainer.nodeType === Node.TEXT_NODE
+              ? activeRange.commonAncestorContainer.parentNode || rootContentArea
+              : activeRange.commonAncestorContainer,
+            NodeFilter.SHOW_TEXT
+          );
+          let cur: Node | null = walker.nextNode();
+          while (cur) {
+            const t = cur as Text;
+            if (t.nodeValue && t.nodeValue.length > 0 && activeRange.intersectsNode(t)) {
+              textNodes.push(t);
+            }
+            cur = walker.nextNode();
           }
-          savedSelectionRangeRef.current = newRange.cloneRange();
-          setCursorFontSize(pt);
-          setFontSizeDraft(String(pt));
 
-          span.closest('.content-area')?.dispatchEvent(new Event('input', { bubbles: true }));
-          return;
+          if (textNodes.length > 0) {
+            const wrappedSpans: HTMLElement[] = [];
+            const startContainer = activeRange.startContainer;
+            const startOffset = activeRange.startOffset;
+            const endContainer = activeRange.endContainer;
+            const endOffset = activeRange.endOffset;
+
+            textNodes.forEach((t) => {
+              let target: Text = t;
+              if (target === endContainer && endOffset < target.length) {
+                target.splitText(endOffset);
+              }
+              if (target === startContainer && startOffset > 0 && startOffset < target.length) {
+                target = target.splitText(startOffset);
+              }
+              if (!target.nodeValue || target.nodeValue.trim() === '') return;
+
+              const parent = target.parentElement;
+              if (parent && parent.tagName === 'SPAN' && parent.childNodes.length === 1) {
+                parent.style.fontSize = `${pt}pt`;
+                wrappedSpans.push(parent);
+              } else {
+                const span = document.createElement('span');
+                span.style.fontSize = `${pt}pt`;
+                target.parentNode?.insertBefore(span, target);
+                span.appendChild(target);
+                wrappedSpans.push(span);
+              }
+            });
+
+            if (wrappedSpans.length > 0) {
+              const newRange = document.createRange();
+              newRange.setStartBefore(wrappedSpans[0]);
+              newRange.setEndAfter(wrappedSpans[wrappedSpans.length - 1]);
+              if (sel) {
+                sel.removeAllRanges();
+                sel.addRange(newRange);
+              }
+              savedSelectionRangeRef.current = newRange.cloneRange();
+              setCursorFontSize(pt);
+              setFontSizeDraft(String(pt));
+              rootContentArea.dispatchEvent(new Event('input', { bubbles: true }));
+              return;
+            }
+          }
         } catch (e) {
           console.warn('Smart font size error:', e);
         }
