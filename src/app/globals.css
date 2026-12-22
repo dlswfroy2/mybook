@@ -1,5 +1,23 @@
 @import 'katex/dist/katex.min.css';
 
+@font-face {
+  font-family: 'Kalpurush';
+  src: url('/fonts/kalpurush.ttf') format('truetype');
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+.font-kalpurush {
+  font-family: 'Kalpurush', 'Noto Sans Bengali', 'Inter', sans-serif;
+}
+
+.question-answer-box {
+  background: transparent !important;
+  border-left: none !important;
+  border-radius: 0 !important;
+}
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
@@ -92,6 +110,7 @@ body[data-scroll-locked] {
     max-width: 100% !important;
     height: auto !important;
     overflow: visible !important;
+    font-family: 'Kalpurush', 'Noto Sans Bengali', 'Inter', sans-serif;
     -webkit-print-color-adjust: exact !important;
     print-color-adjust: exact !important;
   }

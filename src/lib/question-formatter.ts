@@ -311,7 +311,7 @@ export function formatQuestionToBoardStandardHtml(
     ? `<div class="question-diagram" style="margin: 4px auto; text-align: center; page-break-inside: avoid;"><img src="${imageUrl}" alt="প্রশ্নের চিত্র" style="max-width: 240px; max-height: 150px; display: inline-block; object-fit: contain;" /></div>`
     : '';
   const answerBoxHtml = answerText && answerText.trim()
-    ? `<div class="question-answer-box" style="margin: 0 0 0 12px; padding: 4px 8px; background: #f8fafc; border-left: 3px solid #16a34a; border-radius: 4px; font-size: 0.94em; line-height: 1.55; page-break-inside: avoid;"><strong>${isEnglish ? 'Answer:' : 'উত্তর:'}</strong> ${formatMultilineText(answerText.trim())}</div>`
+    ? `<div class="question-answer-box" style="margin: 0 0 0 12px; padding: 2px 0; font-size: 0.94em; line-height: 1.55; page-break-inside: avoid;"><strong>${isEnglish ? 'Answer:' : 'উত্তর:'}</strong> ${formatMultilineText(answerText.trim())}</div>`
     : '';
 
   const hasK = /(?:^|[\n\r\s>]|<br\s*\/?>|<p[^>]*>)(?:\(?ক[.)\]]|\(ক\))/i.test(clean);

@@ -1778,6 +1778,29 @@ function EditableContentArea({
     if (!el) return;
 
     try {
+      // Real-time font size detection at cursor (always runs even without blockNode):
+      let detectedFontSize = style.fontSize || 10.5;
+      if (sel.anchorNode) {
+        let elNode: HTMLElement | null = null;
+        if (sel.anchorNode.nodeType === Node.ELEMENT_NODE) {
+          elNode = sel.anchorNode as HTMLElement;
+        } else {
+          elNode = sel.anchorNode.parentElement;
+        }
+        if (elNode) {
+          const compStyle = window.getComputedStyle(elNode);
+          const pxSize = parseFloat(compStyle.fontSize);
+          if (pxSize > 0) {
+            detectedFontSize = Math.round((pxSize * 0.75) * 10) / 10;
+          }
+        }
+      }
+      window.dispatchEvent(
+        new CustomEvent('active-cursor-font-detected', {
+          detail: { fontSize: detectedFontSize, pageIndex },
+        })
+      );
+
       // Find the innermost block element containing the cursor
       let blockNode: HTMLElement | null = null;
       let curr: Node | null = sel.anchorNode;
@@ -1847,34 +1870,9 @@ function EditableContentArea({
         }
       }
 
-      // Real-time font size detection at cursor:
-      let detectedFontSize = style.fontSize || 10.5;
-      if (sel.anchorNode) {
-        let elNode: HTMLElement | null = null;
-        if (sel.anchorNode.nodeType === Node.ELEMENT_NODE) {
-          elNode = sel.anchorNode as HTMLElement;
-        } else {
-          elNode = sel.anchorNode.parentElement;
-        }
-        if (elNode) {
-          const compStyle = window.getComputedStyle(elNode);
-          const pxSize = parseFloat(compStyle.fontSize);
-          if (pxSize > 0) {
-            // 1pt = 1.333px in 96 DPI CSS
-            const ptSize = Math.round((pxSize * 0.75) * 10) / 10;
-            detectedFontSize = ptSize;
-          }
-        }
-      }
-
       window.dispatchEvent(
         new CustomEvent('active-line-indent-detected', {
           detail: { indentInches, rulerPosInches: rulerPos, pageIndex },
-        })
-      );
-      window.dispatchEvent(
-        new CustomEvent('active-cursor-font-detected', {
-          detail: { fontSize: detectedFontSize, pageIndex },
         })
       );
     } catch (err) {
@@ -2060,6 +2058,7 @@ function EditableContentArea({
           isActive && "bg-blue-50/15 ring-1 ring-blue-300 rounded"
         )}
         style={{
+          fontFamily: style.fontFamily || "'Kalpurush', sans-serif",
           lineHeight: String(style.lineHeight),
           fontSize: `${style.fontSize}pt`,
           fontWeight: style.bold ? 'bold' : 'normal',
@@ -2180,6 +2179,7 @@ export function QuestionPrintView({
   const [manualPages, setManualPages] = useState<Record<number, string>>({});
   const [pageStyles, setPageStyles] = useState<Record<number, any>>({
     0: {
+      fontFamily: "'Kalpurush', sans-serif",
       fontSize: 10.5,
       lineHeight: 1.2,
       bold: false,
@@ -2212,9 +2212,44 @@ export function QuestionPrintView({
   const [activeRulerPos, setActiveRulerPos] = useState<number | undefined>(undefined);
   const watermarkInputRef = useRef<HTMLInputElement>(null);
 
+  const [globalFontFamily, setGlobalFontFamily] = useState("'Kalpurush', sans-serif");
   const [globalFontSize, setGlobalFontSize] = useState(10.5);
   const [globalLineHeight, setGlobalLineHeight] = useState(1.2);
   const [fontSizeDraft, setFontSizeDraft] = useState("");
+  const [cursorFontSize, setCursorFontSize] = useState<number | null>(null);
+  const isEditingFontSizeRef = useRef(false);
+  const savedSelectionRangeRef = useRef<Range | null>(null);
+
+  useEffect(() => {
+    const handleCursorFontDetected = (e: Event) => {
+      const detail = (e as CustomEvent).detail;
+      if (detail?.fontSize) {
+        setCursorFontSize(detail.fontSize);
+        if (!isEditingFontSizeRef.current) {
+          setFontSizeDraft(String(detail.fontSize));
+        }
+      }
+    };
+    const handleSelectionSave = () => {
+      const sel = window.getSelection();
+      if (!sel || sel.rangeCount === 0 || sel.isCollapsed || !sel.toString().trim()) return;
+      const range = sel.getRangeAt(0);
+      let node: Node | null = range.commonAncestorContainer;
+      while (node) {
+        if (node.nodeType === Node.ELEMENT_NODE && (node as HTMLElement).classList?.contains('content-area')) {
+          savedSelectionRangeRef.current = range.cloneRange();
+          break;
+        }
+        node = node.parentNode;
+      }
+    };
+    window.addEventListener('active-cursor-font-detected', handleCursorFontDetected);
+    document.addEventListener('selectionchange', handleSelectionSave);
+    return () => {
+      window.removeEventListener('active-cursor-font-detected', handleCursorFontDetected);
+      document.removeEventListener('selectionchange', handleSelectionSave);
+    };
+  }, []);
 
   const [printSettings, setPrintSettings] = useState<any>({
     marginTop: 0.5,
@@ -2329,12 +2364,13 @@ export function QuestionPrintView({
 
   const updatePageStyle = useCallback((idx: number, key: string, val: any) => { 
     setPageStyles(prev => {
-      const current = prev[idx] || { fontSize: globalFontSize, lineHeight: globalLineHeight, bold: false, italic: false, underline: false, color: '#000000', align: 'justify', mT: 0.5, mB: 0.5, mL: 0.5, mR: 0.5, columns: 1, columnRule: false, orientation: 'portrait', border: 'none' };
+      const current = prev[idx] || { fontFamily: globalFontFamily, fontSize: globalFontSize, lineHeight: globalLineHeight, bold: false, italic: false, underline: false, color: '#000000', align: 'justify', mT: 0.5, mB: 0.5, mL: 0.5, mR: 0.5, columns: 1, columnRule: false, orientation: 'portrait', border: 'none' };
       return { ...prev, [idx]: { ...current, [key]: val } };
     }); 
-  }, [globalFontSize, globalLineHeight]);
+  }, [globalFontFamily, globalFontSize, globalLineHeight]);
 
   const repaginateDocument = useCallback((opts?: {
+    newFontFamily?: string;
     newFontSize?: number;
     newLineHeight?: number;
     newCols?: number;
@@ -2348,6 +2384,7 @@ export function QuestionPrintView({
     const currentFontSize = opts?.newFontSize ?? globalFontSize;
     const currentLineHeight = opts?.newLineHeight ?? globalLineHeight;
     const firstStyle = pageStyles[0] || pageStyles[activeEditIdx !== null ? activeEditIdx : 0] || {};
+    const currentFontFamily = opts?.newFontFamily ?? firstStyle.fontFamily ?? globalFontFamily;
     const currentCols = opts?.newCols ?? firstStyle.columns ?? 1;
     const currentOrientation = opts?.newOrientation ?? firstStyle.orientation ?? 'portrait';
     const isLandscape = currentOrientation === 'landscape';
@@ -2368,6 +2405,7 @@ export function QuestionPrintView({
 
     const container = measurementRef.current;
     container.style.width = colWidthInches + 'in';
+    container.style.fontFamily = currentFontFamily;
     container.style.fontSize = currentFontSize + 'pt';
     container.style.lineHeight = String(currentLineHeight);
 
@@ -2495,6 +2533,7 @@ export function QuestionPrintView({
     pagesToRender.forEach((p, i) => {
       initialStyles[i] = {
         ...(pageStyles[i] || pageStyles[0] || {}),
+        fontFamily: currentFontFamily,
         fontSize: currentFontSize,
         lineHeight: currentLineHeight,
         columns: currentCols,
@@ -2512,7 +2551,7 @@ export function QuestionPrintView({
     setManualPages(initialManual);
     setDocumentContent(sourceText);
     setRepaginateVersion(v => v + 1);
-  }, [globalFontSize, globalLineHeight, pageStyles, activeEditIdx, documentContent, initialContent, manualPages]);
+  }, [globalFontFamily, globalFontSize, globalLineHeight, pageStyles, activeEditIdx, documentContent, initialContent, manualPages]);
 
   // Initial pagination & sync with loaded meta
   useEffect(() => {
@@ -2603,11 +2642,21 @@ export function QuestionPrintView({
     const pt = parseFloat(String(sizeVal));
     if (isNaN(pt) || pt < 6 || pt > 72) return;
 
-    // 1. Try applying to user-selected text / letter / word / line
+    // 1. Try applying to user-selected text (or saved selection if input stole focus)
     const sel = window.getSelection();
+    let activeRange: Range | null = null;
     if (sel && sel.rangeCount > 0 && !sel.isCollapsed && sel.toString().trim()) {
-      const range = sel.getRangeAt(0);
-      let container: Node | null = range.commonAncestorContainer;
+      activeRange = sel.getRangeAt(0);
+    } else if (
+      savedSelectionRangeRef.current &&
+      !savedSelectionRangeRef.current.collapsed &&
+      savedSelectionRangeRef.current.commonAncestorContainer.isConnected
+    ) {
+      activeRange = savedSelectionRangeRef.current;
+    }
+
+    if (activeRange) {
+      let container: Node | null = activeRange.commonAncestorContainer;
       let isInContentArea = false;
       while (container) {
         if (container.nodeType === Node.ELEMENT_NODE && (container as HTMLElement).classList?.contains('content-area')) {
@@ -2621,14 +2670,23 @@ export function QuestionPrintView({
         try {
           const span = document.createElement('span');
           span.style.fontSize = `${pt}pt`;
-          const frag = range.extractContents();
+          const frag = activeRange.extractContents();
+          // Clear nested inline font-size so the new size always takes effect
+          frag.querySelectorAll<HTMLElement>('[style]').forEach((el) => {
+            if (el.style.fontSize) el.style.fontSize = '';
+          });
           span.appendChild(frag);
-          range.insertNode(span);
+          activeRange.insertNode(span);
 
           const newRange = document.createRange();
           newRange.selectNodeContents(span);
-          sel.removeAllRanges();
-          sel.addRange(newRange);
+          if (sel) {
+            sel.removeAllRanges();
+            sel.addRange(newRange);
+          }
+          savedSelectionRangeRef.current = newRange.cloneRange();
+          setCursorFontSize(pt);
+          setFontSizeDraft(String(pt));
 
           span.closest('.content-area')?.dispatchEvent(new Event('input', { bubbles: true }));
           return;
@@ -2639,6 +2697,7 @@ export function QuestionPrintView({
     }
 
     // 2. Fallback: if no text selected, change global font size
+    setCursorFontSize(pt);
     handleGlobalFontSizeChange(String(pt));
   };
 
@@ -3160,7 +3219,8 @@ export function QuestionPrintView({
                 type="button"
                 onMouseDown={e => e.preventDefault()}
                 onClick={() => {
-                  const newSize = Math.max(6, (parseFloat(fontSizeDraft) || globalFontSize) - 0.5);
+                  const base = parseFloat(fontSizeDraft) || cursorFontSize || globalFontSize;
+                  const newSize = Math.max(6, Math.round((base - 0.5) * 10) / 10);
                   setFontSizeDraft(String(newSize));
                   handleSmartFontSizeChange(newSize);
                 }}
@@ -3170,11 +3230,16 @@ export function QuestionPrintView({
               <input
                 type="number"
                 min={6} max={72} step={0.5}
-                value={fontSizeDraft || globalFontSize}
+                value={fontSizeDraft || (cursorFontSize ?? globalFontSize)}
+                onFocus={() => { isEditingFontSizeRef.current = true; }}
                 onChange={e => setFontSizeDraft(e.target.value)}
-                onBlur={e => { if (e.target.value) handleSmartFontSizeChange(e.target.value); }}
+                onBlur={e => {
+                  isEditingFontSizeRef.current = false;
+                  if (e.target.value) handleSmartFontSizeChange(e.target.value);
+                }}
                 onKeyDown={e => {
                   if (e.key === 'Enter' && (e.target as HTMLInputElement).value) {
+                    isEditingFontSizeRef.current = false;
                     handleSmartFontSizeChange((e.target as HTMLInputElement).value);
                   }
                 }}
@@ -3186,7 +3251,8 @@ export function QuestionPrintView({
                 type="button"
                 onMouseDown={e => e.preventDefault()}
                 onClick={() => {
-                  const newSize = Math.min(72, (parseFloat(fontSizeDraft) || globalFontSize) + 0.5);
+                  const base = parseFloat(fontSizeDraft) || cursorFontSize || globalFontSize;
+                  const newSize = Math.min(72, Math.round((base + 0.5) * 10) / 10);
                   setFontSizeDraft(String(newSize));
                   handleSmartFontSizeChange(newSize);
                 }}
@@ -3294,7 +3360,8 @@ export function QuestionPrintView({
               type="button"
               onMouseDown={e => e.preventDefault()}
               onClick={() => {
-                const newSize = Math.max(6, (parseFloat(fontSizeDraft) || globalFontSize) - 0.5);
+                const base = parseFloat(fontSizeDraft) || cursorFontSize || globalFontSize;
+                const newSize = Math.max(6, Math.round((base - 0.5) * 10) / 10);
                 setFontSizeDraft(String(newSize));
                 handleSmartFontSizeChange(newSize);
               }}
@@ -3304,9 +3371,13 @@ export function QuestionPrintView({
             <input
               type="number"
               min={6} max={72} step={0.5}
-              value={fontSizeDraft || globalFontSize}
+              value={fontSizeDraft || (cursorFontSize ?? globalFontSize)}
+              onFocus={() => { isEditingFontSizeRef.current = true; }}
               onChange={e => setFontSizeDraft(e.target.value)}
-              onBlur={e => { if (e.target.value) handleSmartFontSizeChange(e.target.value); }}
+              onBlur={e => {
+                isEditingFontSizeRef.current = false;
+                if (e.target.value) handleSmartFontSizeChange(e.target.value);
+              }}
               className="w-8 text-center text-[11px] font-bold bg-transparent border-none outline-none text-slate-800 no-arrows"
               title="ফন্ট সাইজ (pt)"
             />
@@ -3315,7 +3386,8 @@ export function QuestionPrintView({
               type="button"
               onMouseDown={e => e.preventDefault()}
               onClick={() => {
-                const newSize = Math.min(72, (parseFloat(fontSizeDraft) || globalFontSize) + 0.5);
+                const base = parseFloat(fontSizeDraft) || cursorFontSize || globalFontSize;
+                const newSize = Math.min(72, Math.round((base + 0.5) * 10) / 10);
                 setFontSizeDraft(String(newSize));
                 handleSmartFontSizeChange(newSize);
               }}
@@ -3749,8 +3821,28 @@ export function QuestionPrintView({
                   updatePageStyle(activeEditIdx, 'pageSize', size);
                 }
               }}
-              currentFontSize={globalFontSize}
-              onFontSizeChange={(size) => handleGlobalFontSizeChange(String(size))}
+              currentFontFamily={pageStyles[activeEditIdx !== null ? activeEditIdx : 0]?.fontFamily || globalFontFamily}
+              onFontFamilyChange={(fontFamily) => {
+                setGlobalFontFamily(fontFamily);
+                if (applyScope === 'single' && activeEditIdx !== null) {
+                  updatePageStyle(activeEditIdx, 'fontFamily', fontFamily);
+                  const activeCa = document.querySelector(`.paper-idx-${activeEditIdx} .content-area`) as HTMLElement | null;
+                  if (activeCa) {
+                    activeCa.querySelectorAll('[style]').forEach(el => { (el as HTMLElement).style.fontFamily = ''; });
+                  }
+                } else {
+                  paginatedPages.forEach((_, i) => {
+                    updatePageStyle(i, 'fontFamily', fontFamily);
+                    const ca = document.querySelector(`.paper-idx-${i} .content-area`) as HTMLElement | null;
+                    if (ca) {
+                      ca.querySelectorAll('[style]').forEach(el => { (el as HTMLElement).style.fontFamily = ''; });
+                    }
+                  });
+                }
+                repaginateDocument({ newFontFamily: fontFamily });
+              }}
+              currentFontSize={cursorFontSize ?? globalFontSize}
+              onFontSizeChange={(size) => handleSmartFontSizeChange(size)}
               currentLineHeight={pageStyles[activeEditIdx !== null ? activeEditIdx : 0]?.lineHeight || globalLineHeight}
               onLineHeightChange={(lh) => handleGlobalLineHeightChange(String(lh))}
 
@@ -3827,6 +3919,7 @@ export function QuestionPrintView({
                     width: pWidth,
                     height: pHeight,
                     padding: `${marginT}in ${marginR}in ${marginB}in ${marginL}in`,
+                    fontFamily: style.fontFamily || globalFontFamily,
                     lineHeight: String(style.lineHeight || globalLineHeight),
                     boxSizing: 'border-box',
                     border: borderCss,
@@ -4649,8 +4742,6 @@ export function QuestionPrintView({
             overflow: hidden !important;
           }
           .paper * {
-            color: #000000 !important;
-            border-color: #000000 !important;
             text-shadow: none !important;
             box-shadow: none !important;
             -webkit-print-color-adjust: exact !important;
@@ -4663,27 +4754,9 @@ export function QuestionPrintView({
             margin-top: 0 !important;
             margin-bottom: 0 !important;
           }
-          .paper svg path,
-          .paper svg line,
-          .paper svg circle,
-          .paper svg rect,
-          .paper svg polygon,
-          .paper svg polyline {
-            stroke: #000000 !important;
-            stroke-width: 1.65 !important;
-          }
-          .paper svg text {
-            fill: #000000 !important;
-            font-weight: 700 !important;
-          }
           .paper img {
-            filter: grayscale(100%) contrast(1.75) brightness(0.92) !important;
             -webkit-print-color-adjust: exact !important;
             print-color-adjust: exact !important;
-          }
-          .paper .katex, .paper .katex * {
-            color: #000000 !important;
-            border-color: #000000 !important;
           }
           .paper .mcq-item,
           .paper .cq-item,

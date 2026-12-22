@@ -10,8 +10,9 @@ export default {
   theme: {
     extend: {
       fontFamily: {
-        body: ['Inter', 'sans-serif'],
-        headline: ['Inter', 'sans-serif'],
+        body: ['Kalpurush', 'Noto Sans Bengali', 'Inter', 'sans-serif'],
+        kalpurush: ['Kalpurush', 'Noto Sans Bengali', 'Inter', 'sans-serif'],
+        headline: ['Kalpurush', 'Noto Sans Bengali', 'Inter', 'sans-serif'],
         code: ['monospace'],
       },
       colors: {

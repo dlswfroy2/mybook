@@ -1214,7 +1214,7 @@ export async function expandLectureContent(
           ? `\n<img src="${q.imageUrl}" alt="চিত্র" style="display:block;max-width:260px;max-height:170px;margin:6px auto;" />`
           : '';
         const ansHtml = input.includeAnswers && q.answer
-          ? `\n<div class="question-answer-box" style="margin: 4px 0 6px 12px; padding: 5px 9px; background: #f8fafc; border-left: 3px solid #16a34a; border-radius: 4px; font-size: 0.94em;"><strong>${isEngSubj ? 'Answer:' : 'উত্তর:'}</strong> ${q.answer.replace(/\n/g, '<br/>')}</div>`
+          ? `\n<div class="question-answer-box" style="margin: 4px 0 6px 12px; padding: 2px 0; font-size: 0.94em;"><strong>${isEngSubj ? 'Answer:' : 'উত্তর:'}</strong> ${q.answer.replace(/\n/g, '<br/>')}</div>`
           : '';
         if (q.type === 'creative' && imgTag) {
           const subIdx = q.content.search(/\n\s*(?:ক|a)\s*[.)।]/i);
