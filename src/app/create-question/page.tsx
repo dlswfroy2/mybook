@@ -64,7 +64,7 @@ import { generateAssistantQuestionsStructured, expandLectureContent, generateLec
 import { addQuestionsToBank } from '@/lib/question-bank-storage';
 import { performAiOcr } from '@/ai/flows/ocr-flow';
 import { QuestionPrintView } from '@/components/QuestionPrintView';
-import { formatQuestionToBoardStandardHtml, stripAnswers, parseGeneratedQuestions, ensureQuestionIntegrity, convertMarkdownTablesToHtml } from '@/lib/question-formatter';
+import { formatQuestionToBoardStandardHtml, stripAnswers, stripQuestionAnswersComplete, parseGeneratedQuestions, convertMarkdownTablesToHtml } from '@/lib/question-formatter';
 import { repairCorruptedLatex } from '@/lib/math-formatter';
 import { fetchClassSubjectReferences } from '@/lib/book-reference';
 import { format } from 'date-fns';
@@ -73,6 +73,7 @@ type Question = {
   id: string;
   type: 'creative' | 'short' | 'mcq';
   content: string;
+  answer?: string;
   imageUrl?: string;
   isFromBank?: boolean;
   section?: string;
@@ -204,7 +205,7 @@ function CreateQuestionContent() {
         if (typeCounters[t] === undefined) typeCounters[t] = 0;
         const idx = typeCounters[t];
         typeCounters[t]++;
-        parts.push(formatQuestionToBoardStandardHtml(q.content || '', idx, Boolean(isEng), q.type, q.imageUrl));
+        parts.push(formatQuestionToBoardStandardHtml(q.content || '', idx, Boolean(isEng), q.type, q.imageUrl, q.answer));
       });
     }
     if (qbList.length > 0) {
@@ -216,7 +217,7 @@ function CreateQuestionContent() {
         if (typeCountersB[t] === undefined) typeCountersB[t] = 0;
         const idx = typeCountersB[t];
         typeCountersB[t]++;
-        parts.push(formatQuestionToBoardStandardHtml(q.content || '', idx, Boolean(isEng), q.type, q.imageUrl));
+        parts.push(formatQuestionToBoardStandardHtml(q.content || '', idx, Boolean(isEng), q.type, q.imageUrl, q.answer));
       });
     }
     const res = parts.join('\n');
@@ -241,6 +242,7 @@ function CreateQuestionContent() {
   const [aiTopic, setAiTopic] = useState('');
   const [aiDifficulty, setAiDifficulty] = useState<'easy' | 'medium' | 'hard' | 'mixed'>('medium');
   const [aiIncludeDiagrams, setAiIncludeDiagrams] = useState<boolean>(false);
+  const [aiIncludeAnswers, setAiIncludeAnswers] = useState<boolean>(false);
   const [aiDiagramTypes, setAiDiagramTypes] = useState<Array<'creative' | 'short' | 'mcq'>>(['creative', 'mcq', 'short']);
   const [aiBoardSelection, setAiBoardSelection] = useState<Record<string, number>>({});
 
@@ -253,6 +255,7 @@ function CreateQuestionContent() {
   const [aiAssistantDifficulty, setAiAssistantDifficulty] = useState<'easy' | 'medium' | 'hard' | 'mixed'>('mixed');
   const [aiAssistantShortStyle, setAiAssistantShortStyle] = useState<'both' | 'definition' | 'explanatory'>('both');
   const [aiAssistantIncludeDiagrams, setAiAssistantIncludeDiagrams] = useState<boolean>(false);
+  const [aiAssistantIncludeAnswers, setAiAssistantIncludeAnswers] = useState<boolean>(false);
   const [aiAssistantDiagramTypes, setAiAssistantDiagramTypes] = useState<Array<'creative' | 'short' | 'mcq'>>(['creative', 'mcq', 'short']);
   const [aiAssistantBoardSelection, setAiAssistantBoardSelection] = useState<Record<string, number>>({});
   const [isAiExpanding, setIsAiExpanding] = useState(false);
@@ -337,6 +340,7 @@ function CreateQuestionContent() {
         chapter: aiAssistantChapter,
         difficulty: aiAssistantDifficulty,
         includeDiagrams: aiAssistantIncludeDiagrams,
+        includeAnswers: aiAssistantIncludeAnswers,
         diagramQuestionTypes: aiAssistantIncludeDiagrams ? aiAssistantDiagramTypes : undefined,
         mode: 'questions',
         questionCounts: {
@@ -356,6 +360,7 @@ function CreateQuestionContent() {
           id: Math.random().toString(36).substr(2, 9),
           type: pq.type,
           content: pq.content,
+          ...(pq.answer ? { answer: pq.answer } : {}),
           imageUrl: pq.imageUrl || '',
           section: meta.currentSection
         }));
@@ -386,6 +391,7 @@ function CreateQuestionContent() {
     aiAssistantChapter,
     aiAssistantDifficulty,
     aiAssistantIncludeDiagrams,
+    aiAssistantIncludeAnswers,
     aiAssistantDiagramTypes,
     assistantBoardSpecs,
     aiAssistantBoardSelection,
@@ -620,6 +626,7 @@ function CreateQuestionContent() {
         institutionName: meta.institution,
         difficulty: aiDifficulty,
         includeDiagrams: aiIncludeDiagrams,
+        includeAnswers: aiIncludeAnswers,
         diagramQuestionTypes: aiIncludeDiagrams ? aiDiagramTypes : undefined,
         focusInstruction: aiTopic.trim(),
         selectedBoardItems: chosenMainItems && chosenMainItems.length > 0 ? chosenMainItems : undefined,
@@ -633,6 +640,7 @@ function CreateQuestionContent() {
         id: Math.random().toString(36).substr(2, 9),
         type: q.type,
         content: q.formattedText,
+        ...(q.answer ? { answer: q.answer } : {}),
         imageUrl: q.imageUrl || '',
         isFromBank: false,
         section: meta.currentSection,
@@ -765,6 +773,7 @@ function CreateQuestionContent() {
     const baseChapter = explicitSelectedChapters[0] || subjectChapters[0] || '১ম অধ্যায়';
     let autoRoutedCount = 0;
     const itemsToSave = list.map(q => {
+      const cleanQuestionContent = stripQuestionAnswersComplete(q.content || '');
       const opts = (q as any).options || [];
       let targetChapter = baseChapter;
       if (explicitSelectedChapters.length === 1) {
@@ -772,11 +781,11 @@ function CreateQuestionContent() {
         targetChapter = explicitSelectedChapters[0];
       } else if (explicitSelectedChapters.length > 1) {
         // Strict lock: user selected multiple chapters -> classify ONLY among those selected chapters
-        const detected = detectBestChapterForQuestion(q.content, opts, explicitSelectedChapters, explicitSelectedChapters[0]);
+        const detected = detectBestChapterForQuestion(cleanQuestionContent, opts, explicitSelectedChapters, explicitSelectedChapters[0]);
         targetChapter = detected.chapter;
       } else {
         // No chapter selected -> auto-route to best matching chapter of the subject
-        const detected = detectBestChapterForQuestion(q.content, opts, subjectChapters, baseChapter);
+        const detected = detectBestChapterForQuestion(cleanQuestionContent, opts, subjectChapters, baseChapter);
         targetChapter = detected.chapter;
         if (detected.autoCorrected) autoRoutedCount++;
       }
@@ -786,13 +795,13 @@ function CreateQuestionContent() {
         subject: meta.subject.trim(),
         chapter: targetChapter,
         type: (q.type === 'mcq' ? 'mcq' : q.type === 'short' ? 'short' : 'creative') as 'creative' | 'short' | 'mcq',
-        content: q.content,
+        content: cleanQuestionContent,
         options: opts,
         ...(q.imageUrl ? { imageUrl: q.imageUrl } : {}),
         ...(qDiff ? { difficulty: qDiff } : {}),
         source: 'create-question'
       };
-    });
+    }).filter(item => item.content.length > 0);
 
     const result = addQuestionsToBank(itemsToSave, db);
     const syncRes = await result.syncPromise;
@@ -1042,7 +1051,6 @@ function CreateQuestionContent() {
   const handleGoToPrint = useCallback(() => {
     let contentToUse = meta.content || documentContent || '';
     if (contentEditableRef.current) {
-      ensureQuestionIntegrity(contentEditableRef.current, Boolean(isEnglish));
       const currentHtml = contentEditableRef.current.innerHTML?.trim() || '';
       if (currentHtml && !currentHtml.includes('এখানে আপনার প্রশ্নপত্রের কন্টেন্ট সরাসরি লিখুন')) {
         contentToUse = currentHtml;
@@ -1078,157 +1086,10 @@ function CreateQuestionContent() {
     router.push(`${window.location.pathname}?${p.toString()}`);
   }, [questions, questionsB, syncQuestionsToContent, isEnglish, editId, router, meta, documentContent, appName]);
 
-  const handleEditorKeyDown = useCallback((e: React.KeyboardEvent<HTMLDivElement>) => {
-    const el = contentEditableRef.current;
-    if (!el) return;
-
-    // 1. Enter key: protect CQ sub-questions and marks
-    if (e.key === 'Enter') {
-      const sel = window.getSelection();
-      if (sel && sel.rangeCount > 0) {
-        let cqSubNode: HTMLElement | null = null;
-        let scanNode: Node | null = sel.anchorNode;
-        while (scanNode && scanNode !== el) {
-          if (scanNode.nodeType === Node.ELEMENT_NODE && (scanNode as HTMLElement).classList?.contains('cq-sub')) {
-            cqSubNode = scanNode as HTMLElement;
-            break;
-          }
-          scanNode = scanNode.parentNode;
-        }
-
-        if (cqSubNode) {
-          e.preventDefault();
-          const range = sel.getRangeAt(0);
-
-          const afterRange = document.createRange();
-          afterRange.setStart(range.startContainer, range.startOffset);
-          afterRange.setEnd(cqSubNode, cqSubNode.childNodes.length);
-          const afterFrag = afterRange.extractContents();
-
-          const newP = document.createElement('p');
-          newP.style.margin = '0 0 4px 0';
-          newP.style.lineHeight = '1.5';
-          newP.appendChild(afterFrag);
-          if (!newP.textContent?.trim() && !newP.querySelector('img,table')) {
-            newP.innerHTML = '<br/>';
-          }
-          cqSubNode.parentNode?.insertBefore(newP, cqSubNode.nextSibling);
-
-          const newRange = document.createRange();
-          newRange.selectNodeContents(newP);
-          newRange.collapse(true);
-          sel.removeAllRanges();
-          sel.addRange(newRange);
-
-          ensureQuestionIntegrity(el, Boolean(isEnglish));
-          return;
-        }
-      }
-    }
-
-    // 2. Backspace key: protect .q-num and .cq-sub mark/label
-    if (e.key === 'Backspace') {
-      const sel = window.getSelection();
-      if (sel && sel.rangeCount > 0 && sel.isCollapsed) {
-        const range = sel.getRangeAt(0);
-        const sc = range.startContainer;
-        const so = range.startOffset;
-
-        const isQNum = (node: Node | null) => {
-          if (!node) return false;
-          if (node.nodeType === Node.ELEMENT_NODE) {
-            const elem = node as HTMLElement;
-            return (
-              elem.classList?.contains('q-num') ||
-              elem.getAttribute?.('contenteditable') === 'false' ||
-              (elem.nodeName === 'STRONG' && /^[০-৯\d]+[।.)]/.test(elem.textContent || ''))
-            );
-          }
-          return false;
-        };
-
-        let currNode: Node | null = sc;
-        let currOffset = so;
-        let precededByQNum = false;
-
-        while (currNode && currNode !== el) {
-          if (currOffset === 0) {
-            if (isQNum(currNode.previousSibling)) {
-              precededByQNum = true;
-              break;
-            }
-            const parent: Node | null = currNode.parentNode;
-            if (parent && parent !== el) {
-              currOffset = Array.prototype.indexOf.call(parent.childNodes, currNode);
-              currNode = parent;
-              continue;
-            }
-          } else if (currNode.nodeType === Node.ELEMENT_NODE && currOffset > 0) {
-            const child = currNode.childNodes[currOffset - 1];
-            if (isQNum(child)) {
-              precededByQNum = true;
-              break;
-            }
-          }
-          break;
-        }
-
-        if (precededByQNum) {
-          e.preventDefault();
-          return;
-        }
-
-        let cqSubNode: HTMLElement | null = null;
-        let scanNode: Node | null = sel.anchorNode;
-        while (scanNode && scanNode !== el) {
-          if (scanNode.nodeType === Node.ELEMENT_NODE && (
-            (scanNode as HTMLElement).classList?.contains('cq-sub') ||
-            /(?:^|\s)(?:ক\.|খ\.|গ\.|ঘ\.)/.test((scanNode as HTMLElement).textContent || '')
-          )) {
-            cqSubNode = scanNode as HTMLElement;
-            break;
-          }
-          scanNode = scanNode.parentNode;
-        }
-
-        if (cqSubNode) {
-          const labelEl = cqSubNode.querySelector('strong');
-          let isAtOrBeforeLabel = false;
-          if (labelEl) {
-            try {
-              const cmp = range.comparePoint(labelEl, 0);
-              if (cmp <= 0) {
-                isAtOrBeforeLabel = true;
-              } else if (range.startContainer === labelEl.firstChild && range.startOffset === 0) {
-                isAtOrBeforeLabel = true;
-              } else if (range.startContainer.previousSibling === labelEl && range.startOffset === 0) {
-                isAtOrBeforeLabel = true;
-              }
-            } catch {}
-          } else {
-            const preRange = document.createRange();
-            preRange.setStart(cqSubNode, 0);
-            preRange.setEnd(range.startContainer, range.startOffset);
-            const textBefore = preRange.toString().replace(/[\u00A0\s১-৪1-4]/g, '');
-            if (textBefore.length <= 2) isAtOrBeforeLabel = true;
-          }
-
-          if (isAtOrBeforeLabel) {
-            e.preventDefault();
-            const prevSib = cqSubNode.previousElementSibling as HTMLElement | null;
-            if (prevSib) {
-              const newRange = document.createRange();
-              newRange.selectNodeContents(prevSib);
-              newRange.collapse(false);
-              sel.removeAllRanges();
-              sel.addRange(newRange);
-            }
-            return;
-          }
-        }
-      }
-    }
-  }, [isEnglish]);
+  // Free MS Word-like editing in the main editor without auto-numbering or auto-marks locking
+  const handleEditorKeyDown = useCallback((_e: React.KeyboardEvent<HTMLDivElement>) => {
+    // Allow normal MS Word Enter, Backspace, Delete, and free editing
+  }, []);
 
   if (!userLoading && !canViewCreateQuestions) {
     return <PermissionNotice title="প্রশ্নপত্র তৈরি সেকশন দেখার অনুমতি নেই" />;
@@ -1646,9 +1507,6 @@ function CreateQuestionContent() {
                           setMeta(prev => ({ ...prev, content: newHtml }));
                         }}
                         onBlur={(e) => {
-                          if (contentEditableRef.current) {
-                            ensureQuestionIntegrity(contentEditableRef.current, Boolean(isEnglish));
-                          }
                           const newHtml = e.currentTarget.innerHTML;
                           setDocumentContent(newHtml);
                           setMeta(prev => ({ ...prev, content: newHtml }));
@@ -2035,6 +1893,12 @@ function CreateQuestionContent() {
                   )}
                 </div>
               )}
+              <label className="flex items-center gap-2 p-2.5 rounded-lg border border-emerald-200 bg-emerald-50/50 cursor-pointer select-none">
+                <Checkbox checked={aiIncludeAnswers} onCheckedChange={(c) => setAiIncludeAnswers(!!c)} />
+                <span className="text-xs font-black text-emerald-950">
+                  ✅ উত্তরসহ তৈরি করুন (সহজ ভাষায় ও পূর্ণ নম্বর উপযোগী সংক্ষিপ্ত উত্তর)
+                </span>
+              </label>
               <div className="space-y-2">
                 <label className="text-xs font-bold text-slate-700">নির্দিষ্ট টপিক বা ফোকাস এরিয়া (ঐচ্ছিক)</label>
                 <Input
@@ -2470,6 +2334,25 @@ function CreateQuestionContent() {
                 )}
               </div>
 
+              {/* Include Answers Toggle */}
+              <div className="p-2.5 rounded-xl border border-emerald-300 bg-emerald-50/60">
+                <label className="flex items-start gap-2.5 cursor-pointer select-none">
+                  <Checkbox
+                    checked={aiAssistantIncludeAnswers}
+                    onCheckedChange={(c) => setAiAssistantIncludeAnswers(!!c)}
+                    className="mt-0.5"
+                  />
+                  <div>
+                    <span className="text-xs font-black text-emerald-950 block">
+                      ✅ উত্তরসহ তৈরি করুন (প্রশ্ন + সহজ ও পূর্ণ-নম্বর উপযোগী উত্তর)
+                    </span>
+                    <span className="text-[11px] font-bold text-emerald-800">
+                      টিক দিলে শুধু তৈরিকৃত প্রশ্নগুলোর উত্তর সহজ সরল ভাষায় (অযথা বড় না করে ক=১, খ=২, গ=৩, ঘ=৪ ও গণিতে পূর্ণ নম্বর পাওয়ার মতো করে) সাথে যুক্ত হবে।
+                    </span>
+                  </div>
+                </label>
+              </div>
+
               {/* Custom Topic Input */}
               <div className="space-y-1">
                 <label className="text-xs font-black text-slate-700">📌 নির্দিষ্ট টপিক বা ফোকাস এরিয়া (ঐচ্ছিক)</label>
@@ -2598,6 +2481,7 @@ function CreateQuestionContent() {
           questionsB={questionsB}
           appName={appName}
           softwareConfig={softwareConfig}
+          onMetaChange={(updates) => setMeta(prev => ({ ...prev, ...updates }))}
           onSave={async (updatedContent, styles, extra) => {
             if (!user || !db) return;
             const docId = editId || doc(collection(db, 'questions')).id;

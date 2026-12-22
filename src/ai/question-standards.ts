@@ -30,6 +30,7 @@ export interface QuestionStandardsOptions {
   requestedTypes?: RequestedQuestionBreakdown;
   singleTypeOnly?: 'creative' | 'short' | 'mcq' | 'mixed';
   focusInstruction?: string;
+  includeAnswers?: boolean;
 }
 
 function buildStrictCountDirective(opts: QuestionStandardsOptions): string {
@@ -114,6 +115,7 @@ export function getQuestionStandardsPrompt(opts: QuestionStandardsOptions = {}):
     isEnglish = false,
     subject = '',
     focusInstruction = '',
+    includeAnswers = false,
   } = opts;
 
   const category = getSubjectCategory(subject);
@@ -166,6 +168,16 @@ export function getQuestionStandardsPrompt(opts: QuestionStandardsOptions = {}):
       : `মিশ্র মান: কঠোরভাবে সহজমান ২০%, মধ্যমমান ৩০% এবং কঠিনমান ৫০% বজায় রাখবে।`;
   };
 
+  const answerRuleEn = includeAnswers
+    ? `INCLUDE SIMPLE FULL-MARK ANSWERS (HIGHEST PRIORITY): For EVERY generated item, include its "answer" field in very simple, clear, natural English—strictly concise (no unnecessary bloat) and strictly matching ONLY that question so a student earns 100% full marks in the board exam.`
+    : `ZERO guesswork, fabrication, or answers unless requested.`;
+
+  const answerRuleBn = includeAnswers
+    ? `উত্তরসহ তৈরি (সর্বোচ্চ অগ্রাধিকার — সহজ ভাষা ও পূর্ণ-নম্বর মান):
+   - ব্যবহারকারী "উত্তরসহ" চেয়েছেন: যে প্রশ্ন তৈরি করবে ঠিক তারই নির্ভুল উত্তর আলাদা "answer" ফিল্ডে দেবে (মূল প্রশ্নের সাথে মেশাবে না)।
+   - ভাষা হবে **খুবই সহজ, সরল ও প্রাঞ্জল**; অযথা বড় বা জটিল করবে না—কিন্তু পরীক্ষায় লিখলে যেন ক=১, খ=২, গ=৩, ঘ=৪ (গণিতে ক=২, খ=৪, গ=৪ / সংক্ষিপ্ত=২) পূর্ণ নম্বর পাওয়া যায় সেভাবে সাজাবে (ক: ১-২ বাক্যে, খ: ৩-৪ সহজ বাক্যে, গ ও ঘ: প্রয়োজনীয় মূল পয়েন্ট/গণিতের পরিচ্ছন্ন ধাপসহ সংক্ষিপ্ত, সংক্ষিপ্ত: ২-৪ সহজ বাক্যে, MCQ: সঠিক অপশন ও ১ লাইনে সহজ কারণ)।`
+    : `কোনো উত্তর বা সমাধানমালা দিবে না — শুধুমাত্র নির্ভুল প্রশ্ন তৈরি করবে।`;
+
   if (isEnglish) {
     return `
 MANDATORY NCTB / BOARD / NTRCA QUALITY STANDARDS (HIGHEST PRIORITY):
@@ -173,7 +185,7 @@ ${strictCountRule ? `0. ${strictCountRule}\n` : ''}${focusBlock}1. STRICT NCTB S
 2. ${getDiffDirective(true)}
 3. 100% BOARD EXAM RELEVANCE & STRICT ACCURACY:
    - Ensure high board-exam probability, verifying every item against reliable NCTB/Board/NTRCA sources.
-   - ZERO guesswork, fabrication, or answers unless requested.`;
+   - ${answerRuleEn}`;
   }
 
   if (isLanguageSubject) {
@@ -184,7 +196,8 @@ ${strictCountRule ? `০. ${strictCountRule}\n` : ''}${focusBlock}১. সিল
    - ভাষা বিষয়ে কোনো বিজ্ঞান বা জ্যামিতির কৃত্রিম চিত্র (SVG) যুক্ত করবে না।
 ২. ${getDiffDirective(false)}
 ৩. ১০০% নির্ভুল প্রমিত বাংলা ও NCTB মূল পাঠ্যবই ভিত্তিক তথ্য:
-   - মূল পাঠ্যবইয়ের তথ্য, বানান, ব্যাকরণ সূত্র, সংজ্ঞা ও উদ্ধৃতি শতভাগ নির্ভুল রাখবে; কোনো মনগড়া তথ্য দেবে না।`;
+   - মূল পাঠ্যবইয়ের তথ্য, বানান, ব্যাকরণ সূত্র, সংজ্ঞা ও উদ্ধৃতি শতভাগ নির্ভুল রাখবে; কোনো মনগড়া তথ্য দেবে না।
+   - ${answerRuleBn}`;
   }
 
   if (!enableDiagrams) {
@@ -195,7 +208,7 @@ ${strictCountRule ? `০. ${strictCountRule}\n` : ''}${focusBlock}১. চিত
 ২. ${getDiffDirective(false)}
 ৩. সংক্ষিপ্ত, বহুনির্বাচনী ও সৃজনশীল স্বতন্ত্র কাঠামো:
    - সংক্ষিপ্ত প্রশ্ন হলে অবশ্যই মূল পাঠ্যবইয়ের সংজ্ঞা, সূত্র, একক-মাত্রা, বৈশিষ্ট্য, কারণ-ব্যাখ্যা ও অনুশীলনীর ধরণ (গণিত হলে সংক্ষিপ্ত মান নির্ণয়/সূত্র প্রয়োগ) অনুসরণ করবে।
-   - ১০০% বোর্ড পরীক্ষায় আসার উপযোগী, যাচাইকৃত নির্ভুল প্রশ্ন দেবে — কোনো উত্তর নয়।`;
+   - ${answerRuleBn}`;
   }
 
   return `
@@ -210,7 +223,7 @@ ${strictCountRule ? `০. ${strictCountRule}\n` : ''}${focusBlock}১. ৪০% �
 ৩. ${getDiffDirective(false)}
 ৪. সংক্ষিপ্ত, বহুনির্বাচনী ও সৃজনশীল স্বতন্ত্র কাঠামো (গণিতসহ):
    - সংক্ষিপ্ত প্রশ্ন হলে মূল পাঠ্যবইয়ের প্রামাণিক সংজ্ঞা, একক, সূত্র, কারণ-ব্যাখ্যা ও সংক্ষিপ্ত গাণিতিক সমস্যা অনুসরণ করবে।
-   - তৈরিকৃত প্রতিটি প্রশ্ন বোর্ড মান (১০০%) অনুযায়ী নির্ভুল হবে এবং কোনো উত্তর থাকবে না।`;
+   - ${answerRuleBn}`;
 }
 
 export function getSheetStandardsPrompt(subject = ''): string {

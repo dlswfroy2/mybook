@@ -9,6 +9,7 @@ import Link from 'next/link';
 import { CLASSES, getSubjectsForClass, getChaptersForSubject } from '@/lib/constants';
 import { getSubjectCategory } from '@/lib/subject-utils';
 import { repairCorruptedLatex } from '@/lib/math-formatter';
+import { pullUpContentFromNextPage, trimEmptyTrailingNodes, trimEmptyLeadingNodes } from '@/lib/editor-reflow';
 import { fetchClassSubjectReferences } from '@/lib/book-reference';
 import { generatePdfDataUriFromElements } from '@/lib/dom-to-pdf';
 import { Button } from '@/components/ui/button';
@@ -567,7 +568,9 @@ function isCursorAtStart(el: HTMLElement): boolean {
     const preRange = document.createRange();
     preRange.selectNodeContents(el);
     preRange.setEnd(range.startContainer, range.startOffset);
-    return preRange.toString().trim().length === 0;
+    const frag = preRange.cloneContents();
+    if (frag.querySelector('img, svg, table, hr')) return false;
+    return (frag.textContent || '').replace(/[\s\u00A0\u200B\uFEFF]/g, '').length === 0;
   } catch {
     return false;
   }
@@ -582,7 +585,9 @@ function isCursorAtEnd(el: HTMLElement): boolean {
     const postRange = document.createRange();
     postRange.selectNodeContents(el);
     postRange.setStart(range.endContainer, range.endOffset);
-    return postRange.toString().trim().length === 0;
+    const frag = postRange.cloneContents();
+    if (frag.querySelector('img, svg, table, hr')) return false;
+    return (frag.textContent || '').replace(/[\s\u00A0\u200B\uFEFF]/g, '').length === 0;
   } catch {
     return false;
   }
@@ -1121,7 +1126,7 @@ function EditableContentArea({
   const inputTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Dynamic Word-like auto-reflow (overflow to next page & pull-up on underflow)
-  const checkAndReflow = useCallback((allowUnderflow = false) => {
+  const checkAndReflow = useCallback((allowUnderflow = false, forceSplit = false) => {
     if (isReflowingRef.current) return;
     const el = ref.current;
     if (!el) return;
@@ -1172,14 +1177,14 @@ function EditableContentArea({
       const isColumnMode = cols > 1;
       const isElOverflowing = () => {
         if (isColumnMode) {
-          if (el.scrollWidth > el.clientWidth + 4) return true;
-          if (el.scrollHeight > maxH + 3) return true;
+          if (el.scrollWidth > el.clientWidth + 10) return true;
+          if (el.scrollHeight > maxH + 4) return true;
           const maxR = getContentRight(el);
-          if (maxR > el.clientWidth + 4) return true;
+          if (maxR > el.clientWidth + 10) return true;
           return false;
         }
-        if (el.scrollHeight > maxH + 2) return true;
-        return getContentBottom(el) > maxH + 2;
+        if (el.scrollHeight > maxH + 3) return true;
+        return getContentBottom(el) > maxH + 3;
       };
 
       // 1. OVERFLOW: content exceeds available page clientHeight or column capacity
@@ -1242,73 +1247,25 @@ function EditableContentArea({
       else if (allowUnderflow) {
         const nextEl = document.querySelector(`.paper-idx-${pageIndex + 1} .content-area`) as HTMLDivElement | null;
         if (nextEl && nextEl.childNodes.length > 0) {
-          const canUnwrapContainer = (node: Node | null): node is HTMLElement => {
-            if (!node || node.nodeType !== Node.ELEMENT_NODE) return false;
-            const elem = node as HTMLElement;
-            if (!/^(DIV|SECTION|ARTICLE)$/.test(elem.tagName)) return false;
-            if (elem.classList.contains('lecture-diagram-card') || elem.classList.contains('lecture-example-box') || elem.classList.contains('custom-table-container')) return false;
-            if (elem.querySelectorAll('table, svg, img').length > 0 && elem.childElementCount <= 2 && !elem.classList.contains('lecture-topic-section') && !elem.classList.contains('lecture-summary-section')) return false;
-            return elem.childNodes.length > 1;
-          };
-
-          if (canUnwrapContainer(nextEl.firstChild)) {
-            const wrapper = nextEl.firstChild as HTMLElement;
-            while (wrapper.firstChild) {
-              nextEl.insertBefore(wrapper.firstChild, wrapper);
-            }
-            nextEl.removeChild(wrapper);
-          }
-
-          let movedCount = 0;
-          let underflowGuard = 0;
-          while (nextEl.childNodes.length > 0 && underflowGuard++ < 200) {
-            const firstNode = nextEl.firstChild!;
-            if (canUnwrapContainer(firstNode)) {
-              while (firstNode.firstChild) {
-                nextEl.insertBefore(firstNode.firstChild, firstNode);
-              }
-              nextEl.removeChild(firstNode);
-              continue;
-            }
-            el.appendChild(firstNode);
-            if (isElOverflowing()) {
-              // Exceeded page capacity, put back to nextEl
-              nextEl.insertBefore(firstNode, nextEl.firstChild);
-              // If firstNode is a <p> with <br/> (e.g. question + solution), split into lines so upper part can fill the page
-              if (firstNode.nodeType === Node.ELEMENT_NODE) {
-                const fEl = firstNode as HTMLElement;
-                if (fEl.tagName === 'P' && fEl.querySelector('br') && !fEl.querySelector('table, svg, img')) {
-                  const parts = fEl.innerHTML.split(/<br\s*\/?>/i).map(x => x.trim()).filter(Boolean);
-                  if (parts.length > 1) {
-                    const frag = document.createDocumentFragment();
-                    parts.forEach(pt => {
-                      const pLine = document.createElement('p');
-                      pLine.style.margin = '0 0 4px 0';
-                      pLine.innerHTML = pt;
-                      frag.appendChild(pLine);
-                    });
-                    nextEl.replaceChild(frag, fEl);
-                    continue;
-                  }
-                }
-              }
-              break;
-            }
-            movedCount++;
-          }
+          const movedCount = pullUpContentFromNextPage({
+            el,
+            nextEl,
+            isOverflowing: isElOverflowing,
+            forceSplit,
+          });
 
           if (movedCount > 0) {
             onSyncPageContent(pageIndex, el.innerHTML);
             onSyncPageContent(pageIndex + 1, nextEl.innerHTML);
-            const nextText = nextEl.innerText?.trim() || '';
-            const nextHtmlClean = nextEl.innerHTML.replace(/<[^>]*>/g, '').trim();
-            if (nextText === '' && nextHtmlClean === '' && nextEl.querySelectorAll('img, table').length === 0) {
+            const nextText = nextEl.innerText?.replace(/[\s\u00A0\u200B\uFEFF]/g, '') || '';
+            const nextHtmlClean = nextEl.innerHTML.replace(/<[^>]*>/g, '').replace(/[\s\u00A0\u200B\uFEFF]/g, '');
+            if (nextText === '' && nextHtmlClean === '' && nextEl.querySelectorAll('img, table, svg').length === 0) {
               if (totalPages > 1) {
                 onRemoveEmptyPage(pageIndex + 1);
               }
             } else {
               setTimeout(() => {
-                window.dispatchEvent(new CustomEvent('reflow-page', { detail: { pageIndex: pageIndex + 1, allowUnderflow: true } }));
+                window.dispatchEvent(new CustomEvent('reflow-page', { detail: { pageIndex: pageIndex + 1, allowUnderflow: true, forceSplit } }));
               }, 30);
             }
           }
@@ -1323,7 +1280,7 @@ function EditableContentArea({
   useEffect(() => {
     const handleReflowEvent = (e: any) => {
       if (e.detail?.pageIndex === pageIndex) {
-        checkAndReflow(e.detail?.allowUnderflow || false);
+        checkAndReflow(e.detail?.allowUnderflow || false, Boolean(e.detail?.forceSplit));
       }
     };
     window.addEventListener('reflow-page', handleReflowEvent);
@@ -1722,13 +1679,21 @@ function EditableContentArea({
 
       if (isCursorAtStart(el) && pageIndex > 0) {
         e.preventDefault();
-        onFocusPage(pageIndex - 1, 'end');
-        if (el.innerText.trim() === '' && el.querySelectorAll('img, table').length === 0) {
+        const prevEl = document.querySelector(`.paper-idx-${pageIndex - 1} .content-area`) as HTMLElement | null;
+        trimEmptyLeadingNodes(el);
+        if (el.innerText.replace(/[\s\u00A0\u200B\uFEFF]/g, '') === '' && el.querySelectorAll('img, table, svg').length === 0) {
+          onFocusPage(pageIndex - 1, 'end');
           onRemoveEmptyPage(pageIndex);
         } else {
+          if (prevEl) {
+            trimEmptyTrailingNodes(prevEl);
+            onSyncPageContent(pageIndex - 1, prevEl.innerHTML);
+          }
+          onSyncPageContent(pageIndex, el.innerHTML);
+          onFocusPage(pageIndex - 1, 'end');
           setTimeout(() => {
-            window.dispatchEvent(new CustomEvent('reflow-page', { detail: { pageIndex: pageIndex - 1, allowUnderflow: true } }));
-          }, 50);
+            window.dispatchEvent(new CustomEvent('reflow-page', { detail: { pageIndex: pageIndex - 1, allowUnderflow: true, forceSplit: true } }));
+          }, 40);
         }
         return;
       }
@@ -1743,7 +1708,10 @@ function EditableContentArea({
     if (e.key === 'Delete') {
       if (isCursorAtEnd(el) && pageIndex < totalPages - 1) {
         e.preventDefault();
-        checkAndReflow(true);
+        trimEmptyTrailingNodes(el);
+        const nextEl = document.querySelector(`.paper-idx-${pageIndex + 1} .content-area`) as HTMLElement | null;
+        if (nextEl) trimEmptyLeadingNodes(nextEl);
+        checkAndReflow(true, true);
         return;
       }
       setTimeout(() => checkAndReflow(true), 60);
@@ -2022,7 +1990,8 @@ function EditableContentArea({
           maxHeight: '100%',
           columnCount: cols > 1 ? cols : undefined,
           columnGap: cols > 1 ? '0.35in' : undefined,
-          columnRule: (cols > 1 && hasRule) ? '1.5px solid #000' : undefined
+          columnRule: (cols > 1 && hasRule) ? '1.5px solid #000' : undefined,
+          columnFill: cols > 1 ? 'auto' : undefined,
         }}
       />
       {/* লাইন/অনুচ্ছেদ সরানোর হ্যান্ডেল — শুধু সক্রিয় পাতায় দেখা যাবে */}
@@ -2286,6 +2255,7 @@ function CreateLectureSheetContent() {
   const [aiAssistantSubject, setAiAssistantSubject] = useState<string>('সাধারণ গণিত');
   const [aiAssistantChapter, setAiAssistantChapter] = useState<string>('');
   const [aiAssistantDifficulty, setAiAssistantDifficulty] = useState<'easy' | 'medium' | 'hard' | 'mixed'>('mixed');
+  const [aiAssistantIncludeAnswers, setAiAssistantIncludeAnswers] = useState<boolean>(false);
   const [aiSheetFocuses, setAiSheetFocuses] = useState<Array<'easy' | 'medium' | 'hard' | 'mixed'>>(['mixed']);
   const [aiAssistantNoteTypes, setAiAssistantNoteTypes] = useState<Array<'bullet_points' | 'detailed' | 'qa' | 'formula_examples'>>(['bullet_points']);
   const [aiNoteOptions, setAiNoteOptions] = useState({
@@ -2462,6 +2432,7 @@ function CreateLectureSheetContent() {
         subject: aiAssistantSubject,
         chapter: aiAssistantChapter,
         difficulty: aiAssistantDifficulty,
+        includeAnswers: aiAssistantIncludeAnswers,
         mode: aiAssistantMode,
         questionCounts: aiAssistantMode === 'questions' ? {
           creative: aiQuestionTypes.creative ? aiQuestionTypes.creativeCount : 0,
@@ -2514,6 +2485,7 @@ function CreateLectureSheetContent() {
     aiAssistantSubject,
     aiAssistantChapter,
     aiAssistantDifficulty,
+    aiAssistantIncludeAnswers,
     aiAssistantMode,
     aiQuestionTypes,
     totalAiQuestionsCount,
@@ -3743,8 +3715,25 @@ function CreateLectureSheetContent() {
   };
   const handleGlobalLineHeightChange = (val: string) => {
     const num = parseFloat(val);
-    if (!isNaN(num)) {
+    if (isNaN(num) || num < 0.8 || num > 4) return;
+    if (typeof document !== 'undefined') {
+      const contentAreas = document.querySelectorAll('.content-area');
+      if (contentAreas && contentAreas.length > 0) {
+        setManualPages(prev => {
+          const updated = { ...prev };
+          contentAreas.forEach((ca, idx) => {
+            const html = (ca as HTMLElement).innerHTML?.trim();
+            if (html) updated[idx] = html;
+          });
+          return updated;
+        });
+      }
+    }
+    if (applyScope === 'single' && activeEditIdx !== null) {
+      updatePageStyle(activeEditIdx, 'lineHeight', num);
+    } else {
       setGlobalLineHeight(num);
+      paginatedPages.forEach((_, i) => updatePageStyle(i, 'lineHeight', num));
       repaginateDocument({ newLineHeight: num });
     }
   };
@@ -4353,6 +4342,23 @@ function CreateLectureSheetContent() {
                                 </div>
                               )}
                             </div>
+                          </div>
+                          <div className="pt-1">
+                            <label className="flex items-start gap-2.5 p-2.5 rounded-lg border border-emerald-300 bg-emerald-50/60 cursor-pointer select-none">
+                              <Checkbox
+                                checked={aiAssistantIncludeAnswers}
+                                onCheckedChange={(c) => setAiAssistantIncludeAnswers(!!c)}
+                                className="mt-0.5"
+                              />
+                              <div>
+                                <span className="text-xs font-black text-emerald-950 block">
+                                  ✅ উত্তরসহ তৈরি করুন (সহজ ভাষায় ও পূর্ণ-নম্বর উপযোগী উত্তর)
+                                </span>
+                                <span className="text-[11px] font-bold text-emerald-800">
+                                  টিক দিলে শুধু তৈরিকৃত প্রশ্নগুলোর সংক্ষিপ্ত ও সহজ উত্তর (ক=১, খ=২, গ=৩, ঘ=৪ ও গণিতে পূর্ণ নম্বর মান অনুযায়ী) সাথে যুক্ত হবে।
+                                </span>
+                              </div>
+                            </label>
                           </div>
                         </div>
                       ) : (
@@ -5544,6 +5550,8 @@ function CreateLectureSheetContent() {
                       repaginateDocument({ newFontFamily: fontFamily });
                     }}
                     onIndentChange={(_dir, delta) => handleLineIndentChange(Math.max(0, activeLineIndent + delta))}
+                    currentLineHeight={pageStyles[activeEditIdx !== null ? activeEditIdx : 0]?.lineHeight || globalLineHeight}
+                    onLineHeightChange={(lh) => handleGlobalLineHeightChange(String(lh))}
                   />
                 )}
               </div>
@@ -5613,7 +5621,7 @@ function CreateLectureSheetContent() {
                  const cols = style.columns || 1;
                  const hasRule = style.columnRule || false;
                  return (
-                 <div key={`paper-${idx}-v${repaginateVersion}`} className={cn(`paper paper-idx-${idx} shadow-2xl bg-white relative overflow-hidden shrink-0 group transition-all`, activeEditIdx === idx && "ring-4 ring-blue-500 shadow-blue-200")} style={{ width: pWidth, height: pHeight, padding: `${marginT}in ${marginR}in ${marginB}in ${marginL}in`, fontFamily: pageFontFamily, lineHeight: '1.2', boxSizing: 'border-box', border: borderCss }}>
+                 <div key={`paper-${idx}-v${repaginateVersion}`} className={cn(`paper paper-idx-${idx} shadow-2xl bg-white relative overflow-hidden shrink-0 group transition-all`, activeEditIdx === idx && "ring-4 ring-blue-500 shadow-blue-200")} style={{ width: pWidth, height: pHeight, padding: `${marginT}in ${marginR}in ${marginB}in ${marginL}in`, fontFamily: pageFontFamily, lineHeight: String(style.lineHeight || globalLineHeight), boxSizing: 'border-box', border: borderCss }}>
                     <div className="no-print absolute top-2 right-2 opacity-0 group-hover:opacity-100 transition-opacity z-50 flex gap-2"><Button size="sm" variant={activeEditIdx === idx ? 'default' : 'secondary'} className="gap-2 font-bold shadow-lg" onClick={() => setActiveEditIdx(idx)}><Edit3 className="w-3.5 h-3.5" /> এডিট করুন</Button><Button size="sm" variant="destructive" className="gap-2 font-bold shadow-lg" onClick={() => { if(!confirm("মুছে ফেলবেন?")) return; const newP = paginatedPages.filter((_, i) => i !== idx); setPaginatedPages(newP); }}><Trash2 className="w-3.5 h-3.5" /> মুছে ফেলুন</Button></div>
                     <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-0 overflow-hidden" style={{ opacity: (printSettings.watermarkOpacity || 0) / 100, transform: `rotate(${printSettings.watermarkRotation || 0}deg)`, whiteSpace: 'nowrap' }}>
                       {printSettings.watermarkType === 'image' && printSettings.watermarkImageUrl ? (<img src={printSettings.watermarkImageUrl} alt="Watermark" style={{ width: `${printSettings.watermarkImageSize || 70}%`, height: 'auto', objectFit: 'contain' }} />) : (<span className="font-black text-black" style={{ fontSize: `${(printSettings.watermarkImageSize || 80) * 1.2}pt` }}>{printSettings.watermarkText || data.institution || softwareConfig?.appName || 'টপ গ্রেড'}</span>)}

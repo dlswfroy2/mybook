@@ -32,6 +32,7 @@ export interface GeneratedQuestionItem {
   diagramDescription?: string;
   diagramSvg?: string;
   imageUrl?: string;
+  answer?: string;
   formattedText: string;
 }
 
@@ -57,6 +58,7 @@ export interface GeneratePracticeQuestionsInput {
   includeDiagrams?: boolean;
   diagramQuestionTypes?: Array<'creative' | 'short' | 'mcq'>;
   focusInstruction?: string;
+  includeAnswers?: boolean;
   selectedBoardItems?: SelectedBoardItemInput[];
 }
 
@@ -79,6 +81,14 @@ export async function generatePracticeQuestions(
     ? boardItems.reduce((sum, it) => sum + Math.max(1, Number(it.count) || 1), 0)
     : input.count;
   const shouldIncludeDiagrams = input.includeDiagrams !== false;
+  const shouldIncludeAnswers = Boolean(input.includeAnswers);
+  const answerRuleEnPrompt = shouldIncludeAnswers
+    ? '3. HANDNOTE FULL-MARK ANSWERS REQUIRED: For EVERY item, include an `"answer"` field in simple, clear English; short answers stay brief (1-4 sentences), while analytical/long/3-4 mark items MUST be written in complete, well-structured step-by-step handnote form so students earn 100% full marks.'
+    : '3. STRICT PROHIBITION: DO NOT WRITE ANY ANSWERS, SOLUTIONS, OR ANSWER KEYS. ONLY the question paper items!';
+  const answerRuleBnPrompt = shouldIncludeAnswers
+    ? '৪. হ্যান্ডনোট-মানের পূর্ণ-নম্বর উত্তরসহ: যে প্রশ্নটি তৈরি করবে ঠিক তারই উত্তর `"answer"` ফিল্ডে দেবে। সহজ ও প্রাঞ্জল ভাষায় লিখবে: ক (১ নম্বর) ১-২ বাক্যে, খ (২ নম্বর) ৩-৪ বাক্যে; কিন্তু **গ (৩ নম্বর) ও ঘ (৪ নম্বর) বা গণিতের বড় অঙ্ক কখনোই ২-৩ লাইনের শর্টকাট করবে না** — ৩ প্যারা/৪ প্যারা ও পূর্ণ ধাপে ("দেওয়া আছে → একক রূপান্তর → সূত্র → ধাপে ধাপে প্রতিটি হিসাব/বিশ্লেষণ → সিদ্ধান্ত") সুন্দর হ্যান্ডনোট আকারে লিখবে যেন ৩-এ ৩ ও ৪-এ ৪ পূর্ণ নম্বর পাওয়া যায়!'
+    : '৪. কোনো অবস্থাতেই প্রশ্নের উত্তর বা উত্তরমালা লিখবে না!';
+  const answerJsonField = shouldIncludeAnswers ? ',\n      "answer": "সহজ সরল ও পূর্ণাঙ্গ হ্যান্ডনোট মানের উত্তর (গ ও ঘ শর্টকাট নয়, পূর্ণ ধাপে যাতে ৩-এ ৩ ও ৪-এ ৪ পাওয়া যায়)..."' : '';
 
   let prompt = '';
 
@@ -102,7 +112,7 @@ ${itemsSpecText}
 
 STRICT RULES:
 1. 100% authentic NCTB English Board format & flawless English. Include question numbers/headers (like "1. ...", "4. ...") clearly at the top of each item's "formattedText"/"shortText".
-2. NEVER write any answers, hints, or solutions!
+2. ${shouldIncludeAnswers ? 'For every item, include a simple, concise, full-mark `"answer"` field strictly answering that question only.' : 'NEVER write any answers, hints, or solutions!'}
 3. Produce the EXACT requested count for each item above.
 
 Output strictly in JSON format:
@@ -111,7 +121,7 @@ Output strictly in JSON format:
     {
       "type": "short",
       "shortText": "Item text in exact board format...",
-      "formattedText": "Item text in exact board format..."
+      "formattedText": "Item text in exact board format..."${shouldIncludeAnswers ? ',\n      "answer": "Concise simple full-mark answer..."' : ''}
     }
   ]
 }`
@@ -127,7 +137,7 @@ ${itemsSpecText}
 ১. সৃজনশীল (type: "creative") হলে উদ্দীপক + আলাদা লাইনে ক, খ, গ, ঘ (গণিতে ক, খ, গ) রাখবে।
 ২. বহুনির্বাচনি (type: "mcq") হলে স্পষ্ট প্রশ্ন + ৪টি অপশন (ক), (খ), (গ), (ঘ) রাখবে।
 ৩. নির্মিতি / সংক্ষিপ্ত (type: "short") হলে বোর্ডমানের নির্মিতি নির্দেশনা বা পাঠ্যবইভিত্তিক সংজ্ঞা ও সংক্ষিপ্ত প্রশ্ন রাখবে।
-৪. কোনো অবস্থাতেই প্রশ্নের উত্তর বা উত্তরমালা লিখবে না!
+${answerRuleBnPrompt}
 
 Output strictly in valid JSON format:
 {
@@ -138,7 +148,7 @@ Output strictly in valid JSON format:
       "qA": "...", "qB": "...", "qC": "...", "qD": "...",
       "mcqQuestion": "...", "optA": "...", "optB": "...", "optC": "...", "optD": "...",
       "shortText": "...",
-      "formattedText": "পূর্ণাঙ্গ সাজানো প্রশ্ন এখানে..."
+      "formattedText": "পূর্ণাঙ্গ সাজানো প্রশ্ন এখানে..."${answerJsonField}
     }
   ]
 }`;
@@ -170,7 +180,7 @@ CRITICAL NCTB BOARD QUESTION GUIDELINES (100% STRICT COMPLIANCE):
      * Item 9: Complete the story following the beginning lines [10 marks].
      * Item 10: Describing a graph/chart OR writing an informal letter/email [10 marks].
      * Item 11: Dialogue writing between two friends [10 marks].
-3. STRICT PROHIBITION: DO NOT WRITE ANY ANSWERS, SOLUTIONS, OR ANSWER KEYS. ONLY the question paper items!
+${answerRuleEnPrompt}
 
 Output strictly in JSON format (no markdown backticks):
 {
@@ -181,7 +191,7 @@ Output strictly in JSON format (no markdown backticks):
       "qA": "1. Choose the correct answer from the following alternatives:\\n(a) ... (i) ... (ii) ... (iii) ... (iv) ...\\n(b) ... (i) ... (ii) ... (iii) ... (iv) ...\\n(c) ...",
       "qB": "2. Answer the following questions in 2-3 sentences each:\\n(a) ... [2]\\n(b) ... [2]\\n(c) ... [2]\\n(d) ... [2]\\n(e) ... [2]",
       "qC": "3. Fill in the blanks with suitable words based on the passage: [1 x 5 = 5]\\nPassage with (a) ... (b) ... (c) ... (d) ... (e) ...",
-      "formattedText": "Read the following passage carefully and answer the questions following it:\\n\\n[Passage text]\\n\\n1. Choose the correct answer from the following alternatives:\\n(a) ...\\n(b) ...\\n\\n2. Answer the following questions:\\n(a) ... [2]\\n(b) ... [2]\\n(c) ... [2]\\n(d) ... [2]\\n(e) ... [2]"
+      "formattedText": "Read the following passage carefully and answer the questions following it:\\n\\n[Passage text]\\n\\n1. Choose the correct answer from the following alternatives:\\n(a) ...\\n(b) ...\\n\\n2. Answer the following questions:\\n(a) ... [2]\\n(b) ... [2]\\n(c) ... [2]\\n(d) ... [2]\\n(e) ... [2]"${shouldIncludeAnswers ? ',\n      "answer": "Simple full-mark answers for 1, 2, 3..."' : ''}
     }
   ]
 }`;
@@ -213,7 +223,7 @@ CRITICAL NCTB BOARD QUESTION GUIDELINES (100% STRICT COMPLIANCE):
    - Item 12: Write a CV with cover letter for the post of ... OR a formal application to the Headmaster/Principal [8 or 10 marks]
    - Item 13: Write a Paragraph on ... [10 marks]
    - Item 14: Write a Composition on ... [12 marks]
-3. STRICT PROHIBITION: DO NOT WRITE ANY ANSWERS, SOLUTIONS, OR ANSWER KEYS. ONLY the question paper items!
+${answerRuleEnPrompt}
 
 Output strictly in JSON format (no markdown backticks):
 {
@@ -221,7 +231,7 @@ Output strictly in JSON format (no markdown backticks):
     {
       "type": "short",
       "shortText": "1. Complete the following text with right forms of the verbs given in the box: [0.5 x 10 = 5]\\n\\n[ box: take | be | work | succeed | call | do | follow | see | know | rise ]\\n\\nText with (a) ---- (b) ---- (c) ---- (d) ---- (e) ---- (f) ---- (g) ---- (h) ---- (i) ---- (j) ----",
-      "formattedText": "1. Complete the following text with right forms of the verbs given in the box: [0.5 x 10 = 5]\\n\\n[ box: take | be | work | succeed | call | do | follow | see | know | rise ]\\n\\nText with (a) ---- (b) ---- (c) ---- (d) ---- (e) ---- (f) ---- (g) ---- (h) ---- (i) ---- (j) ----"
+      "formattedText": "1. Complete the following text with right forms of the verbs given in the box: [0.5 x 10 = 5]\\n\\n[ box: take | be | work | succeed | call | do | follow | see | know | rise ]\\n\\nText with (a) ---- (b) ---- (c) ---- (d) ---- (e) ---- (f) ---- (g) ---- (h) ---- (i) ---- (j) ----"${shouldIncludeAnswers ? ',\n      "answer": "Simple full-mark answers (a) to (j)..."' : ''}
     }
   ]
 }`;
@@ -253,7 +263,7 @@ ${chapterText}
      নিচের কোনটি সঠিক?
      (ক) i ও ii   (খ) i ও iii   (গ) ii ও iii   (ঘ) i, ii ও iii
    - অভিন্ন তথ্যভিত্তিক বহুনির্বাচনি (একটি উদ্দীপকের ভিত্তিতে দুটি প্রশ্ন)।
-৩. কঠোর নিষেধাজ্ঞা: কোনো অবস্থাতেই সঠিক উত্তর বা সমাধানমালা লেখা যাবে না!
+${shouldIncludeAnswers ? '৩. হ্যান্ডনোট-মানের পূর্ণাঙ্গ সমাধান: প্রতিটি প্রশ্নের উত্তর `"answer"` ফিল্ডে সহজ বাংলায় কোনোরূপ ধাপ লাফ না দিয়ে পূর্ণাঙ্গ বোর্ড-খাতার হ্যান্ডনোট ধাপে (`দেওয়া আছে (একক ও শর্তসহ) → আমরা জানি / সূত্র → প্রতিটি গাণিতিক ধাপ বিস্তারিতভাবে → প্রমাণিত/নির্ণেয় উত্তর`) লিখবে যেন ক=২, খ=৪, গ=৪ পূর্ণ নম্বর পাওয়া যায় (কখনো ২-৩ লাইনে শর্টকাট করবে না!)। MCQ হলে শুধু সঠিক অপশন ও ১-২ লাইন পরিষ্কার হিসাব।' : '৩. কঠোর নিষেধাজ্ঞা: কোনো অবস্থাতেই সঠিক উত্তর বা সমাধানমালা লেখা যাবে না!'}
 
 Output strictly in JSON format (no markdown backticks):
 {
@@ -264,7 +274,7 @@ Output strictly in JSON format (no markdown backticks):
       "qA": "ক. জ্ঞানমূলক বা সংক্ষিপ্ত মান নির্ণয় করো। [২]",
       "qB": "খ. প্রমাণ করো যে, ...। [৪]",
       "qC": "গ. উচ্চতর গাণিতিক বিশ্লেষণ বা মান নির্ণয় করো। [৪]",
-      "formattedText": "উদ্দীপকের গাণিতিক রাশি বা সমীকরণ...\\nক. জ্ঞানমূলক বা সংক্ষিপ্ত মান নির্ণয় করো। [২]\\nখ. প্রমাণ করো যে, ...। [৪]\\nগ. উচ্চতর গাণিতিক বিশ্লেষণ বা মান নির্ণয় করো। [৪]"
+      "formattedText": "উদ্দীপকের গাণিতিক রাশি বা সমীকরণ...\\nক. জ্ঞানমূলক বা সংক্ষিপ্ত মান নির্ণয় করো। [২]\\nখ. প্রমাণ করো যে, ...। [৪]\\nগ. উচ্চতর গাণিতিক বিশ্লেষণ বা মান নির্ণয় করো। [৪]"${answerJsonField}
     },
     {
       "type": "mcq",
@@ -273,7 +283,7 @@ Output strictly in JSON format (no markdown backticks):
       "optB": "অপশন ২",
       "optC": "অপশন ৩",
       "optD": "অপশন ৪",
-      "formattedText": "প্রশ্ন বাক্য?\\n(ক) অপশন ১  (খ) অপশন ২\\n(গ) অপশন ৩  (ঘ) অপশন ৪"
+      "formattedText": "প্রশ্ন বাক্য?\\n(ক) অপশন ১  (খ) অপশন ২\\n(গ) অপশন ৩  (ঘ) অপশন ৪"${answerJsonField}
     }
   ]
 }`;
@@ -301,7 +311,7 @@ ${chapterText}
    - বহুনির্বাচনি (MCQ) হলে: নির্বাচিত পরিচ্ছেদ/অধ্যায়ের (যেমন ধ্বনি, সন্ধি, সমাস, উপসর্গ, প্রত্যয়, কারক, বাচ্য, উক্তি, যতিচিহ্ন, বাগধারা, প্রতিশব্দ, বিপরীত শব্দ ইত্যাদি) ব্যাকরণিক নিয়ম ও উদাহরণ থেকে স্পষ্ট MCQ প্রশ্ন ও ৪টি অপশন (ক), (খ), (গ), (ঘ) দেবে। ("type": "mcq")
    - নির্মিতি / রচনামূলক হলে: নির্বাচিত অধ্যায়ের সিলেবাস অনুযায়ী সারাংশ, সারমর্ম, ভাব-সম্প্রসারণ, অনুচ্ছেদ, ব্যক্তিগত পত্র / আবেদনপত্র, সংবাদ প্রতিবেদন বা প্রবন্ধ রচনার বোর্ড-মানের প্রশ্ন দেবে (পূর্ণমান উল্লেখসহ)। কোনো উত্তর বা রচনা লিখে দেবে না, শুধু প্রশ্ন দেবে! ("type": "short")
    - ব্যাকরণিক সংক্ষিপ্ত প্রশ্ন হলে: সংজ্ঞা, শ্রেণিবিভাগ, ব্যাসবাক্যসহ সমাস নির্ণয়, সন্ধি বিচ্ছেদ, বাক্য রূপান্তর, বানান শুদ্ধিকরণ, এককথায় প্রকাশ বা বাগধারার প্রয়োগমূলক প্রশ্ন দেবে। ("type": "short")
-৩. কঠোর নিষেধাজ্ঞা: কোনো অবস্থাতেই প্রশ্নের উত্তর, সঠিক উত্তর বা সমাধানমালা লেখা যাবে না!
+${shouldIncludeAnswers ? '৩. হ্যান্ডনোট-মানের পূর্ণ-নম্বর উত্তরসহ: শুধু তৈরি করা প্রশ্নের উত্তর `"answer"` ফিল্ডে খুব সহজ, প্রাঞ্জল বাংলায় বোর্ডমানের হ্যান্ডনোট আকারে লিখবে (যাতে সম্পূর্ণ নম্বর পাওয়া যায়)।' : '৩. কঠোর নিষেধাজ্ঞা: কোনো অবস্থাতেই প্রশ্নের উত্তর, সঠিক উত্তর বা সমাধানমালা লেখা যাবে না!'}
 ৪. ভাষা হবে শতভাগ নির্ভুল প্রমিত বাংলা। কোনো চিত্র বা SVG দেবে না।
 
 Output strictly in JSON format (no markdown backticks):
@@ -314,11 +324,11 @@ Output strictly in JSON format (no markdown backticks):
       "optB": "অপশন খ",
       "optC": "অপশন গ",
       "optD": "অপশন ঘ",
-      "formattedText": "ব্যাকরণ বিষয়ক প্রশ্ন বাক্য?\\n(ক) অপশন ক  (খ) অপশন খ\\n(গ) অপশন গ  (ঘ) অপশন ঘ"
+      "formattedText": "ব্যাকরণ বিষয়ক প্রশ্ন বাক্য?\\n(ক) অপশন ক  (খ) অপশন খ\\n(গ) অপশন গ  (ঘ) অপশন ঘ"${answerJsonField}
     }` : `{
       "type": "short",
       "shortText": "প্রশ্ন বা নির্মিতি নির্দেশনা... [মান]",
-      "formattedText": "প্রশ্ন বা নির্মিতি নির্দেশনা... [মান]"
+      "formattedText": "প্রশ্ন বা নির্মিতি নির্দেশনা... [মান]"${answerJsonField}
     }`}
   ]
 }`;
@@ -341,7 +351,7 @@ ${chapterText}
      * ঘ. [৪]: উদ্দীপক ও পাঠ্য রচনার মূল চেতনার তুলনামূলক বিশ্লেষণ ও যথার্থতা মূল্যায়নমূলক প্রশ্ন।
 ২. বহুনির্বাচনি (MCQ) কাঠামো:
    - পাঠ্যবইয়ের গদ্য, পদ্য, লেখক/কবি পরিচিতি, শব্দার্থ-টীকা ও পাঠ-পরিচিতি থেকে সাধারণ MCQ, বহুপদী সমাপ্তিসূচক (i, ii, iii) ও অভিন্ন তথ্যভিত্তিক প্রশ্ন তৈরি করবে। ৪টি অপশন (ক), (খ), (গ), (ঘ) সহ।
-৩. কোনো বিজ্ঞান/গণিতের চিত্র বা SVG তৈরি করবে না। কোনো প্রশ্নের উত্তর বা উত্তরমালা লিখবে না।
+৩. কোনো বিজ্ঞান/গণিতের চিত্র বা SVG তৈরি করবে না। ${shouldIncludeAnswers ? 'উত্তরসহ তৈরি: প্রতিটি প্রশ্নের সহজ, প্রাঞ্জল ও পূর্ণ-নম্বর হ্যান্ডনোট উত্তর `"answer"` ফিল্ডে দেবে — ক: ১-২ বাক্য, খ: ৩-৪ বাক্য, গ (৩ নম্বর): ৩টি স্পষ্ট অনুচ্ছেদে উদ্দীপক ও পাঠ্যবই মিলিয়ে পূর্ণাঙ্গ প্রয়োগ (৮-১২ বাক্য), ঘ (৪ নম্বর): ৪টি স্পষ্ট অনুচ্ছেদে তুলনামূলক মূল্যায়ন, যুক্তি ও সিদ্ধান্তসহ পূর্ণাঙ্গ বিশ্লেষণ (১২-১৬ বাক্য — শর্টকাট নয়)।' : 'কোনো প্রশ্নের উত্তর বা উত্তরমালা লিখবে না।'}
 
 Output strictly in JSON format (no markdown backticks):
 {
@@ -353,7 +363,7 @@ Output strictly in JSON format (no markdown backticks):
       "qB": "‘উদ্ধৃত চরণ/উক্তি’ — ব্যাখ্যা করো।",
       "qC": "উদ্দীপকের সাথে পাঠ্য রচনার সাদৃশ্য ব্যাখ্যা করো।",
       "qD": "উদ্দীপক ও পাঠ্য রচনার আলোকে মন্তব্যটি বিশ্লেষণ করো।",
-      "formattedText": "উদ্দীপকের দৃশ্যকল্প...\\nক. জ্ঞানমূলক প্রশ্ন? [১]\\nখ. ‘উদ্ধৃত চরণ’ — ব্যাখ্যা করো। [২]\\nগ. সাদৃশ্য ব্যাখ্যা করো। [৩]\\nঘ. বিশ্লেষণ করো। [৪]"
+      "formattedText": "উদ্দীপকের দৃশ্যকল্প...\\nক. জ্ঞানমূলক প্রশ্ন? [১]\\nখ. ‘উদ্ধৃত চরণ’ — ব্যাখ্যা করো। [২]\\nগ. সাদৃশ্য ব্যাখ্যা করো। [৩]\\nঘ. বিশ্লেষণ করো। [৪]"${answerJsonField}
     }
   ]
 }`;
@@ -369,7 +379,7 @@ ${focusText}
 মোট প্রশ্নের সংখ্যা: ${input.count} টি
 
 কঠোর ও অলঙ্ঘনীয় নিয়মাবলী:
-১. কোনো অবস্থাতেই প্রশ্নের উত্তর বা সমাধান দেওয়া যাবে না!
+১. ${shouldIncludeAnswers ? 'বোর্ড-মান হ্যান্ডনোট ও পূর্ণ-নম্বর উত্তরসহ: প্রতিটি প্রশ্নের উত্তর `"answer"` ফিল্ডে খুব সহজ ও সরল ভাষায় লিখবে যেন পরীক্ষক পূর্ণ নম্বর দেন: ক (১ নম্বর) ১–২ বাক্য, খ (২ নম্বর) ২ প্যারা / ৩–৪ বাক্য; কিন্তু **গ (৩ নম্বর) ও ঘ (৪ নম্বর) কখনোই ২–৩ লাইনের শর্টকাট করবে না** — তত্ত্বীয় প্রশ্নে যথাক্রমে ৩ প্যারা (৮–১২ বাক্য) ও ৪ প্যারা (১২–১৬ বাক্য) এবং গাণিতিক/বিজ্ঞান অঙ্কে শর্টকাট বাদ দিয়ে "দেওয়া আছে (একক রূপান্তরসহ) → সূত্র → মান বসিয়ে ধাপে ধাপে পূর্ণ হিসাব → তুলনা ও স্পষ্ট বাংলা সিদ্ধান্ত (ঘ নং-এ)" হ্যান্ডনোট আকারে লিখবে যেন ৩-এ ৩ ও ৪-এ ৪ পাওয়া যায়!' : 'কোনো অবস্থাতেই প্রশ্নের উত্তর বা সমাধান দেওয়া যাবে না!'}
 ২. সৃজনশীল প্রশ্নের ক্ষেত্রে উদ্দীপক এবং ৪টি উপ-প্রশ্ন আলাদা আলাদা লাইনে থাকবে: ক. [১], খ. [২], গ. [৩], ঘ. [৪]।
 ৩. বহুনির্বাচনির ক্ষেত্রে ৪টি স্পষ্ট অপশন (ক, খ, গ, ঘ) এবং প্রয়োজনে বহুপদী (i, ii, iii) প্রশ্ন থাকবে।
 ৪. সংক্ষিপ্ত প্রশ্ন হলে অবশ্যই মূল পাঠ্যবই অনুসরণ করে সংজ্ঞা, সূত্র, একক-মাত্রা, বৈশিষ্ট্য, কারণ-ব্যাখ্যা ও অনুশীলনীর ধরণ (গণিত হলে ছোট মান নির্ণয়/সূত্র প্রয়োগ) বজায় রাখবে।
@@ -386,7 +396,7 @@ Output strictly in JSON format (no markdown backticks):
       "qC": "প্রয়োগমূলক প্রশ্ন...",
       "qD": "উচ্চতর দক্ষতামূলক প্রশ্ন...",
       "shortText": "সংক্ষিপ্ত প্রশ্ন (যদি সংক্ষিপ্ত হয়)...",
-      "formattedText": "উদ্দীপক...\\nক. জ্ঞানমূলক প্রশ্ন... [১]\\nখ. অনুধাবনমূলক প্রশ্ন... [২]\\nগ. প্রয়োগমূলক প্রশ্ন... [৩]\\nঘ. উচ্চতর দক্ষতামূলক প্রশ্ন... [৪]"
+      "formattedText": "উদ্দীপক...\\nক. জ্ঞানমূলক প্রশ্ন... [১]\\nখ. অনুধাবনমূলক প্রশ্ন... [২]\\nগ. প্রয়োগমূলক প্রশ্ন... [৩]\\nঘ. উচ্চতর দক্ষতামূলক প্রশ্ন... [৪]"${answerJsonField}
     }
   ]
 }`;
@@ -403,6 +413,7 @@ Output strictly in JSON format (no markdown backticks):
     isEnglish: isEng,
     singleTypeOnly: boardItems ? 'mixed' : input.type,
     focusInstruction: input.focusInstruction || '',
+    includeAnswers: shouldIncludeAnswers,
   });
 
   prompt = `${prompt}\n\n${standardsBlock}`;
@@ -506,12 +517,17 @@ Output strictly in JSON format (no markdown backticks):
         : '';
       const validInlineUri = allowsDiagForType && isDetailedDiagramSvg(rawInlineSvg) ? svgToDataUri(rawInlineSvg) : '';
 
+      const cleanAns = shouldIncludeAnswers && typeof q.answer === 'string'
+        ? q.answer.replace(/```(?:html|json|markdown)?|```/gi, '').replace(/\*\*/g, '').replace(/^\s*(?:উত্তর|সমাধান|Answer)\s*[:：\-]?\s*/i, '').trim()
+        : undefined;
+
       return {
         ...q,
         type: normalizedType,
         correctOpt: undefined,
         imageUrl: validInlineUri,
         diagramDescription: allowsDiagForType && typeof q.diagramDescription === 'string' ? q.diagramDescription.trim() : '',
+        ...(cleanAns ? { answer: cleanAns } : {}),
         formattedText: stripAnswers(extractedFromText.text),
         stimulus: stripAnswers(q.stimulus || '').replace(/<svg[\s\S]*?<\/svg>/gi, '').trim(),
         mcqQuestion: stripAnswers(q.mcqQuestion || '').replace(/<svg[\s\S]*?<\/svg>/gi, '').trim(),

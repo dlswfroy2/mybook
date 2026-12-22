@@ -78,6 +78,11 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { cn } from '@/lib/utils';
+import {
+  applyWordLineSpacing,
+  applyParagraphSpacingAfter,
+  detectLineSpacingFromNode,
+} from '@/lib/line-spacing';
 
 export interface WordToolbarProps {
   mode?: 'ribbon' | 'sidebar';
@@ -116,6 +121,8 @@ export interface WordToolbarProps {
   onFontSizeChange?: (size: number) => void;
   currentFontFamily?: string;
   onFontFamilyChange?: (fontFamily: string) => void;
+  currentLineHeight?: number | string;
+  onLineHeightChange?: (lineHeight: number) => void;
   className?: string;
 }
 
@@ -155,6 +162,8 @@ export function WordToolbar({
   onFontSizeChange,
   currentFontFamily = "'Kalpurush', sans-serif",
   onFontFamilyChange,
+  currentLineHeight = 1.2,
+  onLineHeightChange,
   className
 }: WordToolbarProps) {
   const [internalTab, setInternalTab] = useState<'home' | 'insert' | 'layout'>('home');
@@ -174,6 +183,17 @@ export function WordToolbar({
   const imageFileInputRef = useRef<HTMLInputElement>(null);
   const savedRangeRef = useRef<Range | null>(null);
   const savedTargetAreaRef = useRef<HTMLElement | null>(null);
+  const [activeLineHeight, setActiveLineHeight] = useState<string>(String(currentLineHeight || '1.2'));
+  const [customLineHeight, setCustomLineHeight] = useState<string>('');
+
+  useEffect(() => {
+    if (currentLineHeight !== undefined && currentLineHeight !== null) {
+      const n = parseFloat(String(currentLineHeight));
+      if (!isNaN(n)) {
+        setActiveLineHeight(n === 1 ? '1.0' : n === 2 ? '2.0' : String(n));
+      }
+    }
+  }, [currentLineHeight]);
 
   // Continuously capture cursor position inside content-area
   const captureCurrentSelection = useCallback(() => {
@@ -184,6 +204,10 @@ export function WordToolbar({
       if (node.nodeType === Node.ELEMENT_NODE && (node as HTMLElement).classList.contains('content-area')) {
         savedRangeRef.current = sel.getRangeAt(0).cloneRange();
         savedTargetAreaRef.current = node as HTMLElement;
+        const detectedLh = detectLineSpacingFromNode(sel.anchorNode);
+        if (detectedLh) {
+          setActiveLineHeight(detectedLh);
+        }
         break;
       }
       node = node.parentNode;
@@ -814,13 +838,72 @@ export function WordToolbar({
     }
   };
 
-  // Change Line Spacing
-  const handleLineHeight = (val: string) => {
-    const activeEl = document.querySelector('.content-area:focus') || 
-                     document.querySelector('.paper.ring-4 .content-area');
-    if (activeEl instanceof HTMLElement) {
-      activeEl.style.lineHeight = val;
+  // Change Line Spacing (MS Word-style: selected lines/paragraphs, caret paragraph, or whole page/doc)
+  const getTargetFallbackAreas = (): HTMLElement[] => {
+    if (typeof document === 'undefined') return [];
+    if (applyScope === 'all' || activePageIndex === null || activePageIndex === undefined) {
+      return Array.from(document.querySelectorAll<HTMLElement>('.content-area'));
     }
+    const single = (
+      document.querySelector(`.paper-idx-${activePageIndex} .content-area`) ||
+      document.querySelector('.paper.ring-4 .content-area') ||
+      document.querySelector('.content-area')
+    ) as HTMLElement | null;
+    return single ? [single] : [];
+  };
+
+  const handleLineHeight = (val: string) => {
+    const parsed = parseFloat(val);
+    if (isNaN(parsed) || parsed < 0.8 || parsed > 4.0) return;
+    const normalizedVal = parsed === 1 ? '1.0' : parsed === 2 ? '2.0' : parsed === 3 ? '3.0' : String(parsed);
+
+    // Check whether user is actively selecting/editing inside a page or released editing to adjust page/doc scope
+    const sel = typeof window !== 'undefined' ? window.getSelection() : null;
+    const hasLiveAreaSelection = Boolean(
+      sel &&
+      sel.rangeCount > 0 &&
+      sel.anchorNode &&
+      (sel.anchorNode.nodeType === Node.ELEMENT_NODE
+        ? (sel.anchorNode as HTMLElement).closest('.content-area')
+        : sel.anchorNode.parentElement?.closest('.content-area'))
+    );
+    const hasSavedNonCollapsedSelection = Boolean(
+      savedRangeRef.current &&
+      !savedRangeRef.current.collapsed &&
+      savedTargetAreaRef.current &&
+      document.body.contains(savedTargetAreaRef.current)
+    );
+    const hasFocusedPageCaret = Boolean(
+      activePageIndex !== null &&
+      activePageIndex !== undefined &&
+      savedRangeRef.current &&
+      savedTargetAreaRef.current &&
+      document.body.contains(savedTargetAreaRef.current)
+    );
+
+    const useSelectionScope = hasLiveAreaSelection || hasSavedNonCollapsedSelection || hasFocusedPageCaret;
+    const result = applyWordLineSpacing({
+      value: normalizedVal,
+      savedRange: useSelectionScope ? savedRangeRef.current : null,
+      savedArea: useSelectionScope ? savedTargetAreaRef.current : null,
+      fallbackAreas: getTargetFallbackAreas(),
+    });
+
+    setActiveLineHeight(normalizedVal);
+
+    if (result.mode === 'area' && onLineHeightChange) {
+      onLineHeightChange(parsed);
+    }
+  };
+
+  const handleParagraphGap = (marginBottomPx: string) => {
+    const hasPageTarget = activePageIndex !== null && activePageIndex !== undefined;
+    applyParagraphSpacingAfter({
+      marginBottomPx,
+      savedRange: hasPageTarget || (savedRangeRef.current && !savedRangeRef.current.collapsed) ? savedRangeRef.current : null,
+      savedArea: hasPageTarget || (savedRangeRef.current && !savedRangeRef.current.collapsed) ? savedTargetAreaRef.current : null,
+      fallbackAreas: getTargetFallbackAreas(),
+    });
   };
 
   // Format Heading (H1, H2, H3, P)
@@ -965,24 +1048,110 @@ export function WordToolbar({
                   <button type="button" onMouseDown={e => e.preventDefault()} onClick={() => exec('justifyFull')} className="flex-1 h-7 rounded flex items-center justify-center hover:bg-slate-100" title="সমান (Justify)"><AlignJustify className="w-3.5 h-3.5" /></button>
                 </div>
 
-                {/* Line Spacing */}
-                <div className="space-y-1">
-                  <label className="text-[10px] font-bold text-slate-500">লাইন স্পেসিং</label>
+                {/* Line Spacing (MS Word style) */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <label className="text-[10px] font-bold text-slate-500 flex items-center gap-1">
+                      <ArrowUpDown className="w-3 h-3 text-indigo-600" /> লাইন স্পেসিং
+                    </label>
+                    <span className="text-[10px] font-black text-indigo-700 bg-indigo-50 px-1.5 py-0.5 rounded">
+                      {activeLineHeight}
+                    </span>
+                  </div>
                   <div className="grid grid-cols-5 gap-1">
-                    {LINE_SPACINGS.map(sp => (
+                    {LINE_SPACINGS.map(sp => {
+                      const isActive = activeLineHeight === sp.value;
+                      return (
+                        <button
+                          key={sp.value}
+                          type="button"
+                          onMouseDown={e => e.preventDefault()}
+                          onClick={() => handleLineHeight(sp.value)}
+                          title={sp.label}
+                          className={cn(
+                            "h-7 text-[10px] font-bold rounded border transition-colors",
+                            isActive
+                              ? "bg-indigo-600 text-white border-indigo-600 shadow-xs"
+                              : "bg-white text-slate-700 border-slate-200 hover:border-indigo-400"
+                          )}
+                        >
+                          {sp.value}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div className="flex items-center gap-1 pt-0.5">
+                    {['2.5', '3.0'].map(extraVal => (
                       <button
-                        key={sp.value}
+                        key={extraVal}
                         type="button"
                         onMouseDown={e => e.preventDefault()}
-                        onClick={() => {
-                          const activeEl = document.querySelector('.content-area:focus') || document.querySelector('.paper.ring-4 .content-area');
-                          if (activeEl instanceof HTMLElement) activeEl.style.lineHeight = sp.value;
-                        }}
-                        className="h-7 text-[10px] font-bold rounded border bg-white text-slate-700 border-slate-200 hover:border-indigo-400"
+                        onClick={() => handleLineHeight(extraVal)}
+                        className={cn(
+                          "h-6 px-2 text-[10px] font-bold rounded border transition-colors",
+                          activeLineHeight === extraVal
+                            ? "bg-indigo-600 text-white border-indigo-600"
+                            : "bg-white text-slate-600 border-slate-200 hover:border-indigo-400"
+                        )}
                       >
-                        {sp.value}
+                        {extraVal}
                       </button>
                     ))}
+                    <input
+                      type="number"
+                      step="0.05"
+                      min="0.8"
+                      max="4"
+                      value={customLineHeight}
+                      onChange={e => setCustomLineHeight(e.target.value)}
+                      onKeyDown={e => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          if (customLineHeight.trim()) handleLineHeight(customLineHeight.trim());
+                        }
+                      }}
+                      placeholder="কাস্টম"
+                      className="h-6 w-14 text-[10px] font-bold text-center rounded border border-slate-200 bg-white px-1 focus:outline-none focus:border-indigo-500"
+                    />
+                    <button
+                      type="button"
+                      onMouseDown={e => e.preventDefault()}
+                      onClick={() => { if (customLineHeight.trim()) handleLineHeight(customLineHeight.trim()); }}
+                      className="h-6 px-2 text-[10px] font-bold rounded border border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100"
+                      title="কাস্টম লাইন স্পেসিং প্রয়োগ করুন"
+                    >
+                      সেট
+                    </button>
+                  </div>
+                  <div className="flex items-center gap-1 pt-0.5">
+                    <span className="text-[9px] font-bold text-slate-400 mr-0.5">প্যারা ফাঁক:</span>
+                    <button
+                      type="button"
+                      onMouseDown={e => e.preventDefault()}
+                      onClick={() => handleParagraphGap('0px')}
+                      className="flex-1 h-6 text-[9px] font-bold rounded border border-slate-200 bg-white text-slate-600 hover:border-indigo-400"
+                      title="প্যারাগ্রাফের নিচের ফাঁক বাদ দিন"
+                    >
+                      আঁটসাঁট
+                    </button>
+                    <button
+                      type="button"
+                      onMouseDown={e => e.preventDefault()}
+                      onClick={() => handleParagraphGap('6px')}
+                      className="flex-1 h-6 text-[9px] font-bold rounded border border-slate-200 bg-white text-slate-600 hover:border-indigo-400"
+                      title="সাধারণ প্যারাগ্রাফ ফাঁক (6px)"
+                    >
+                      মাঝারি
+                    </button>
+                    <button
+                      type="button"
+                      onMouseDown={e => e.preventDefault()}
+                      onClick={() => handleParagraphGap('12px')}
+                      className="flex-1 h-6 text-[9px] font-bold rounded border border-slate-200 bg-white text-slate-600 hover:border-indigo-400"
+                      title="প্যারাগ্রাফের পরে বাড়তি ফাঁক (12px)"
+                    >
+                      বেশি ফাঁক
+                    </button>
                   </div>
                 </div>
 
@@ -1777,16 +1946,27 @@ export function WordToolbar({
                 </button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="start" className="font-kalpurush bg-white border border-slate-200">
-                {LINE_SPACINGS.map(ls => (
+                {[...LINE_SPACINGS, { label: '2.5', value: '2.5' }, { label: '3.0 (তিন গুণ)', value: '3.0' }].map(ls => (
                   <DropdownMenuItem
                     key={ls.value}
                     onMouseDown={e => e.preventDefault()}
                     onClick={() => handleLineHeight(ls.value)}
-                    className="text-xs font-bold cursor-pointer hover:bg-indigo-50"
+                    className={cn(
+                      "text-xs font-bold cursor-pointer hover:bg-indigo-50 flex items-center justify-between gap-2",
+                      activeLineHeight === ls.value && "bg-indigo-50 text-indigo-700"
+                    )}
                   >
-                    {ls.label}
+                    <span>{ls.label}</span>
+                    {activeLineHeight === ls.value && <Check className="w-3.5 h-3.5 text-indigo-600" />}
                   </DropdownMenuItem>
                 ))}
+                <DropdownMenuSeparator />
+                <DropdownMenuItem onMouseDown={e => e.preventDefault()} onClick={() => handleParagraphGap('0px')} className="text-xs font-bold cursor-pointer hover:bg-indigo-50">
+                  প্যারাগ্রাফের নিচে ফাঁক বাদ দিন
+                </DropdownMenuItem>
+                <DropdownMenuItem onMouseDown={e => e.preventDefault()} onClick={() => handleParagraphGap('10px')} className="text-xs font-bold cursor-pointer hover:bg-indigo-50">
+                  প্যারাগ্রাফের নিচে ফাঁক যোগ করুন
+                </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
           </>

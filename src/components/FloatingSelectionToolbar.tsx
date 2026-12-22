@@ -20,9 +20,15 @@ import {
   Outdent, 
   Square, 
   RemoveFormatting, 
-  ChevronDown 
+  ChevronDown,
+  ArrowUpDown
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import {
+  applyWordLineSpacing,
+  LINE_SPACING_PRESETS,
+  detectLineSpacingFromNode,
+} from '@/lib/line-spacing';
 
 export interface FloatingSelectionToolbarProps {
   onSync?: () => void;
@@ -60,6 +66,8 @@ export function FloatingSelectionToolbar({ onSync }: FloatingSelectionToolbarPro
   const [showColorPicker, setShowColorPicker] = useState(false);
   const [showHighlightPicker, setShowHighlightPicker] = useState(false);
   const [showFontPicker, setShowFontPicker] = useState(false);
+  const [showLineSpacingPicker, setShowLineSpacingPicker] = useState(false);
+  const [activeLineSpacing, setActiveLineSpacing] = useState<string>('1.2');
   const toolbarRef = useRef<HTMLDivElement>(null);
   const savedRangeRef = useRef<Range | null>(null);
 
@@ -530,6 +538,51 @@ export function FloatingSelectionToolbar({ onSync }: FloatingSelectionToolbarPro
       >
         <Indent className="w-3.5 h-3.5" />
       </button>
+
+      {/* Line Spacing Picker */}
+      <div className="relative">
+        <button
+          type="button"
+          onClick={() => {
+            const detected = detectLineSpacingFromNode(savedRangeRef.current?.startContainer || null);
+            if (detected) setActiveLineSpacing(detected);
+            setShowLineSpacingPicker(!showLineSpacingPicker);
+            setShowColorPicker(false);
+            setShowHighlightPicker(false);
+            setShowFontPicker(false);
+          }}
+          className="h-7 px-1.5 hover:bg-slate-800 rounded flex items-center gap-0.5 text-slate-200 hover:text-white text-[11px] font-bold"
+          title="লাইন স্পেসিং"
+        >
+          <ArrowUpDown className="w-3.5 h-3.5 text-indigo-400" />
+          <ChevronDown className="w-3 h-3 opacity-60" />
+        </button>
+
+        {showLineSpacingPicker && (
+          <div className="absolute top-8 left-0 bg-slate-900 border border-slate-700 rounded-lg shadow-xl p-1 w-36 z-50 flex flex-col gap-0.5">
+            {LINE_SPACING_PRESETS.map(sp => (
+              <button
+                key={sp.value}
+                type="button"
+                onClick={() => {
+                  applyWordLineSpacing({ value: sp.value, savedRange: savedRangeRef.current });
+                  setActiveLineSpacing(sp.value);
+                  setShowLineSpacingPicker(false);
+                  if (onSync) onSync();
+                }}
+                className={cn(
+                  "text-left px-2 py-1 text-[11px] rounded font-bold flex items-center justify-between",
+                  activeLineSpacing === sp.value
+                    ? "bg-indigo-600 text-white"
+                    : "text-slate-200 hover:bg-slate-800"
+                )}
+              >
+                <span>{sp.label}</span>
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
 
       {/* Box Border Toggle */}
       <button

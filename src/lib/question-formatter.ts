@@ -39,6 +39,51 @@ export function stripAnswers(text: string): string {
     .trim();
 }
 
+/**
+ * Completely strips answer boxes (`question-answer-box`), multi-line answer blocks
+ * (`উত্তর: ...`, `সমাধান: ...`, `Answer: ...`), and inline answer markers from a question
+ * while preserving the question stem, sub-questions (ক, খ, গ, ঘ), and MCQ options.
+ */
+export function stripQuestionAnswersComplete(rawTextOrHtml: string): string {
+  if (!rawTextOrHtml) return '';
+  let text = rawTextOrHtml;
+
+  if (typeof document !== 'undefined' && /<[a-z][\s\S]*>/i.test(text)) {
+    const tmp = document.createElement('div');
+    tmp.innerHTML = text;
+    tmp.querySelectorAll('.question-answer-box, .answer-box, .q-num, .cq-mark, .short-mark').forEach((el) => el.remove());
+
+    const blockEls = Array.from(tmp.querySelectorAll('p, div, li'));
+    let inAnswerSection = false;
+    for (const el of blockEls) {
+      if (el.querySelector('p, div') && !el.classList.contains('mcq-question')) continue;
+      const t = (el.textContent || '').trim();
+      if (/^(?:সঠিক\s*উত্তর|উত্তরঃ?|উত্তর|সমাধান|Answer)\s*[:=：\-]/i.test(t)) {
+        inAnswerSection = true;
+        el.remove();
+        continue;
+      }
+      if (inAnswerSection) {
+        if (/^(?:\(?[ক-ঘa-d][.)\]]|ক\.|খ\.|গ\.|ঘ\.)/i.test(t)) {
+          inAnswerSection = false;
+        } else {
+          el.remove();
+        }
+      }
+    }
+
+    text = tmp.innerText || tmp.textContent || '';
+  }
+
+  const answerStartRegex = /(?:^|\n)\s*(?:সঠিক\s*উত্তর|উত্তরঃ?|উত্তর|সমাধান|Answer)\s*[:=：\-][\s\S]*$/i;
+  text = text.replace(answerStartRegex, '');
+
+  return stripAnswers(text)
+    .replace(/<\/?[^>]+>/g, '')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
 export function cleanQuestionNumbering(text: string): string {
   if (!text) return '';
   return text.replace(/^[০-৯\d]+\s*[।.)]\s*(?:[০-৯\d]+\s*[।.)]\s*)?/, '').trim();
@@ -249,14 +294,24 @@ export function formatMultilineText(text: string): string {
       return formatMath(trimmed);
     }).filter(Boolean);
     return lines.join('<br/>');
-  }).join('</p><p style="margin: 6px 0; line-height: 1.6; text-align: justify; display: block;">');
+  }).join('</p><p style="margin: 0; line-height: 1.6; text-align: justify; display: block;">');
 }
 
-export function formatQuestionToBoardStandardHtml(rawText: string, idx: number, isEnglish: boolean, type?: string, imageUrl?: string): string {
+export function formatQuestionToBoardStandardHtml(
+  rawText: string,
+  idx: number,
+  isEnglish: boolean,
+  type?: string,
+  imageUrl?: string,
+  answerText?: string
+): string {
   const clean = cleanQuestionNumbering(stripAnswers(rawText));
   const qNum = isEnglish ? `${idx + 1}.` : `${toBengaliNumber(idx + 1)}।`;
   const diagramHtml = imageUrl
-    ? `<div class="question-diagram" style="margin: 6px auto; text-align: center; page-break-inside: avoid;"><img src="${imageUrl}" alt="প্রশ্নের চিত্র" style="max-width: 240px; max-height: 150px; display: inline-block; object-fit: contain;" /></div>`
+    ? `<div class="question-diagram" style="margin: 4px auto; text-align: center; page-break-inside: avoid;"><img src="${imageUrl}" alt="প্রশ্নের চিত্র" style="max-width: 240px; max-height: 150px; display: inline-block; object-fit: contain;" /></div>`
+    : '';
+  const answerBoxHtml = answerText && answerText.trim()
+    ? `<div class="question-answer-box" style="margin: 0 0 0 12px; padding: 4px 8px; background: #f8fafc; border-left: 3px solid #16a34a; border-radius: 4px; font-size: 0.94em; line-height: 1.55; page-break-inside: avoid;"><strong>${isEnglish ? 'Answer:' : 'উত্তর:'}</strong> ${formatMultilineText(answerText.trim())}</div>`
     : '';
 
   const hasK = /(?:^|[\n\r\s>]|<br\s*\/?>|<p[^>]*>)(?:\(?ক[.)\]]|\(ক\))/i.test(clean);
@@ -321,8 +376,8 @@ export function formatQuestionToBoardStandardHtml(rawText: string, idx: number, 
 
     const gridCols = chooseMcqGridCols([optA, optB, optC, optD]);
 
-    return `<div class="mcq-item my-2 font-kalpurush" style="margin: 6px 0 10px 0; break-inside: avoid; -webkit-column-break-inside: avoid; page-break-inside: avoid; display: block;">
-  <p class="mcq-question" style="margin: 0 0 4px 0; font-weight: bold; line-height: 1.5; text-align: justify; display: block;">
+    return `<div class="mcq-item font-kalpurush" style="margin: 0; break-inside: avoid; -webkit-column-break-inside: avoid; page-break-inside: avoid; display: block;">
+  <p class="mcq-question" style="margin: 0; font-weight: bold; line-height: 1.5; text-align: justify; display: block;">
     <strong class="q-num" style="display: inline; font-weight: bold; margin-right: 6px;">${qNum}</strong>${formatMultilineText(qLine)}
   </p>
   ${diagramHtml}
@@ -333,6 +388,7 @@ export function formatQuestionToBoardStandardHtml(rawText: string, idx: number, 
     <div style="text-align: left; min-width: 0; overflow-wrap: break-word;"><strong>(গ)</strong> ${formatMath(optC)}</div>
     <div style="text-align: left; min-width: 0; overflow-wrap: break-word;"><strong>(ঘ)</strong> ${formatMath(optD)}</div>
   </div>` : ''}
+  ${answerBoxHtml}
 </div>`;
   }
 
@@ -356,8 +412,8 @@ export function formatQuestionToBoardStandardHtml(rawText: string, idx: number, 
 
     const gridCols = chooseMcqGridCols([optA, optB, optC, optD]);
 
-    return `<div class="mcq-item my-2 font-kalpurush" style="margin: 6px 0 10px 0; break-inside: avoid; -webkit-column-break-inside: avoid; page-break-inside: avoid; display: block;">
-  <p class="mcq-question" style="margin: 0 0 4px 0; font-weight: bold; line-height: 1.5; text-align: justify; display: block;">
+    return `<div class="mcq-item font-kalpurush" style="margin: 0; break-inside: avoid; -webkit-column-break-inside: avoid; page-break-inside: avoid; display: block;">
+  <p class="mcq-question" style="margin: 0; font-weight: bold; line-height: 1.5; text-align: justify; display: block;">
     <strong class="q-num" style="display: inline; font-weight: bold; margin-right: 6px;">${qNum}</strong>${formatMultilineText(qLine)}
   </p>
   ${diagramHtml}
@@ -368,6 +424,7 @@ export function formatQuestionToBoardStandardHtml(rawText: string, idx: number, 
     <div style="text-align: left; min-width: 0; overflow-wrap: break-word;"><strong>(c)</strong> ${formatMath(optC)}</div>
     <div style="text-align: left; min-width: 0; overflow-wrap: break-word;"><strong>(d)</strong> ${formatMath(optD)}</div>
   </div>` : ''}
+  ${answerBoxHtml}
 </div>`;
   }
 
@@ -378,7 +435,7 @@ export function formatQuestionToBoardStandardHtml(rawText: string, idx: number, 
     const stimulus = matchK !== -1 ? clean.substring(0, matchK).trim() : clean;
     const subPart = matchK !== -1 ? clean.substring(matchK) : '';
 
-    const extractPart = (currentM: string, nextM?: string, defaultMark: string = '১') => {
+    const extractPart = (currentM: string, nextM?: string) => {
       const effectiveNextM = (nextM === 'ঘ' && !hasGh) ? undefined :
                              (nextM === 'গ' && !hasG) ? undefined : nextM;
       const nextPattern = effectiveNextM
@@ -390,71 +447,50 @@ export function formatQuestionToBoardStandardHtml(rawText: string, idx: number, 
       );
       const m = subPart.match(reg);
       if (!m) return null;
-      let text = m[1].replace(/<\/?p[^>]*>/gi, '').trim();
-      let mark = defaultMark;
-      const markMatch = text.match(/\[\s*([০-৯0-9\s.xX=+\-]+)\s*\]\s*$/);
-      if (markMatch) {
-        mark = markMatch[1];
-        text = text.replace(/\[\s*([০-৯0-9\s.xX=+\-]+)\s*\]\s*$/, '').trim();
-      }
-      return { text, mark };
+      const text = m[1]
+        .replace(/<\/?p[^>]*>/gi, '')
+        .replace(/\[\s*[০-৯0-9\s.xX=+\-]+\s*\]\s*$/, '')
+        .trim();
+      return { text };
     };
 
-    // ✅ NCTB Board Standard Marks:
-    // গণিত সৃজনশীল (৩টি উপ-প্রশ্ন ক, খ, গ): মান বণ্টন ক [২], খ [৪], গ [৪] = মোট ১০ নম্বর
-    // বিজ্ঞান/বাংলা সৃজনশীল (৪টি উপ-প্রশ্ন ক, খ, গ, ঘ): মান বণ্টন ক [১], খ [২], গ [৩], ঘ [৪] = মোট ১০ নম্বর
-    const isThreePartsCq = !hasGh;
-    const defaultMarkA = isThreePartsCq ? '২' : '১';
-    const defaultMarkB = isThreePartsCq ? '৪' : '২';
-    const defaultMarkC = isThreePartsCq ? '৪' : '৩';
-    const defaultMarkD = '৪';
+    const partA = extractPart('ক', 'খ');
+    const partB = extractPart('খ', 'গ');
+    const partC = extractPart('গ', hasGh ? 'ঘ' : undefined);
+    const partD = hasGh ? extractPart('ঘ', undefined) : null;
 
-    const partA = extractPart('ক', 'খ', defaultMarkA);
-    const partB = extractPart('খ', 'গ', defaultMarkB);
-    const partC = extractPart('গ', hasGh ? 'ঘ' : undefined, defaultMarkC);
-    const partD = hasGh ? extractPart('ঘ', undefined, defaultMarkD) : null;
-
-    return `<div class="cq-item my-3 font-kalpurush" style="margin: 10px 0 14px 0; break-inside: avoid; -webkit-column-break-inside: avoid; page-break-inside: avoid; display: block;">
-  <p class="cq-stimulus" style="margin: 0 0 5px 0; line-height: 1.6; text-align: justify; display: block;">
+    return `<div class="cq-item font-kalpurush" style="margin: 0; break-inside: avoid; -webkit-column-break-inside: avoid; page-break-inside: avoid; display: block;">
+  <p class="cq-stimulus" style="margin: 0; line-height: 1.6; text-align: justify; display: block;">
     <strong class="q-num" style="display: inline; font-weight: bold; margin-right: 6px;">${qNum}</strong>${formatMultilineText(stimulus)}
   </p>
   ${diagramHtml}
   <div class="cq-sub-questions" style="padding-left: 20px; display: block;">
-    ${partA ? `<p class="cq-sub" style="margin: 0 0 4px 0; line-height: 1.5; text-align: justify; display: block;">
-      <span class="cq-mark" style="float: right; font-weight: bold; margin-left: 12px;">${partA.mark}</span>
+    ${partA ? `<p class="cq-sub" style="margin: 0; line-height: 1.5; text-align: justify; display: block;">
       <strong>ক.</strong> ${formatMultilineText(partA.text)}
     </p>` : ''}
-    ${partB ? `<p class="cq-sub" style="margin: 0 0 4px 0; line-height: 1.5; text-align: justify; display: block;">
-      <span class="cq-mark" style="float: right; font-weight: bold; margin-left: 12px;">${partB.mark}</span>
+    ${partB ? `<p class="cq-sub" style="margin: 0; line-height: 1.5; text-align: justify; display: block;">
       <strong>খ.</strong> ${formatMultilineText(partB.text)}
     </p>` : ''}
-    ${partC ? `<p class="cq-sub" style="margin: 0 0 4px 0; line-height: 1.5; text-align: justify; display: block;">
-      <span class="cq-mark" style="float: right; font-weight: bold; margin-left: 12px;">${partC.mark}</span>
+    ${partC ? `<p class="cq-sub" style="margin: 0; line-height: 1.5; text-align: justify; display: block;">
       <strong>গ.</strong> ${formatMultilineText(partC.text)}
     </p>` : ''}
-    ${partD ? `<p class="cq-sub" style="margin: 0 0 4px 0; line-height: 1.5; text-align: justify; display: block;">
-      <span class="cq-mark" style="float: right; font-weight: bold; margin-left: 12px;">${partD.mark}</span>
+    ${partD ? `<p class="cq-sub" style="margin: 0; line-height: 1.5; text-align: justify; display: block;">
       <strong>ঘ.</strong> ${formatMultilineText(partD.text)}
     </p>` : ''}
   </div>
+  ${answerBoxHtml}
 </div>`;
   }
 
-  // 3. Short / English Reading Test / Grammar / Other Question with mark
-  let mark = '';
-  let bodyText = clean;
-  const markMatch = clean.match(/\[\s*([০-৯0-9\s.xX=+\-]+)\s*\]\s*$/);
-  if (markMatch) {
-    mark = markMatch[1];
-    bodyText = clean.replace(/\[\s*([০-৯0-9\s.xX=+\-]+)\s*\]\s*$/, '').trim();
-  }
+  // 3. Short / English Reading Test / Grammar / Other Question (no auto-injected float marks in editor)
+  const bodyText = clean.replace(/\[\s*([০-৯0-9\s.xX=+\-]+)\s*\]\s*$/, '').trim();
 
-  return `<div class="short-item my-2 font-kalpurush" style="margin: 10px 0 14px 0; break-inside: avoid; -webkit-column-break-inside: avoid; page-break-inside: avoid; display: block;">
+  return `<div class="short-item font-kalpurush" style="margin: 0; break-inside: avoid; -webkit-column-break-inside: avoid; page-break-inside: avoid; display: block;">
   <p style="margin: 0; line-height: 1.6; text-align: justify; display: block;">
-    ${mark ? `<span class="short-mark" style="float: right; font-weight: bold; margin-left: 12px;">${mark}</span>` : ''}
     <strong class="q-num" style="display: inline; font-weight: bold; margin-right: 6px;">${qNum}</strong>${formatMultilineText(bodyText)}
   </p>
   ${diagramHtml}
+  ${answerBoxHtml}
 </div>`;
 }
 

@@ -2,7 +2,8 @@
 
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import Link from 'next/link';
-import { formatQuestionToBoardStandardHtml, stripAnswers, ensureQuestionIntegrity, parseGeneratedQuestions, QuestionIntegrityOffsets, convertMarkdownTablesToHtml } from '@/lib/question-formatter';
+import { formatQuestionToBoardStandardHtml, stripAnswers, stripQuestionAnswersComplete, parseGeneratedQuestions, QuestionIntegrityOffsets, convertMarkdownTablesToHtml } from '@/lib/question-formatter';
+import { pullUpContentFromNextPage, trimEmptyTrailingNodes, trimEmptyLeadingNodes, isNodeVisuallyEmpty } from '@/lib/editor-reflow';
 import { repairCorruptedLatex } from '@/lib/math-formatter';
 import { generatePdfDataUriFromElements } from '@/lib/dom-to-pdf';
 import { useFirestore, useUser } from '@/firebase';
@@ -114,8 +115,19 @@ function stripDirtyHtml(html: string): string {
       return;
     }
 
-    // Clean accidental block marginLeft on questions from legacy tab handler
+    // Clean any locked contenteditable="false" (except delete buttons) so every number/mark is editable like MS Word
+    if (
+      el.hasAttribute('contenteditable') &&
+      !el.classList.contains('table-delete-btn') &&
+      !el.classList.contains('callout-delete-btn')
+    ) {
+      el.removeAttribute('contenteditable');
+    }
+
+    // Remove default wrapper margins between questions so questions flow without forced gaps
     if (el.classList.contains('mcq-item') || el.classList.contains('cq-item') || el.classList.contains('short-item')) {
+      (el as HTMLElement).style.marginTop = '0';
+      (el as HTMLElement).style.marginBottom = '0';
       if ((el as HTMLElement).style.marginLeft) {
         (el as HTMLElement).style.marginLeft = '';
       }
@@ -145,7 +157,7 @@ function stripDirtyHtml(html: string): string {
     }
   });
 
-  tmp.querySelectorAll('meta, script').forEach((el) => el.remove());
+  tmp.querySelectorAll('meta, script, .cq-mark, .short-mark').forEach((el) => el.remove());
 
   // 4. Convert inline <br> within paragraphs into independent <p> blocks (Word-like paragraph separation)
   tmp.querySelectorAll('p, div').forEach((block) => {
@@ -158,7 +170,7 @@ function stripDirtyHtml(html: string): string {
           const trimmed = part.trim();
           if (trimmed !== '') {
             const newP = document.createElement('p');
-            newP.style.margin = '0 0 4px 0';
+            newP.style.margin = '0';
             newP.innerHTML = part;
             frag.appendChild(newP);
           }
@@ -176,7 +188,7 @@ function stripDirtyHtml(html: string): string {
     const frag = document.createDocumentFragment();
     list.querySelectorAll('li').forEach((li) => {
       const p = document.createElement('p');
-      p.style.margin = '0 0 4px 0';
+      p.style.margin = '0';
       p.innerHTML = li.innerHTML;
       frag.appendChild(p);
     });
@@ -193,7 +205,7 @@ function stripDirtyHtml(html: string): string {
         frag.appendChild(child);
       } else if (child.textContent?.trim()) {
         const p = document.createElement('p');
-        p.style.margin = '0 0 4px 0';
+        p.style.margin = '0';
         p.textContent = child.textContent;
         frag.appendChild(p);
       }
@@ -225,7 +237,7 @@ function resetBlockToZero(block: HTMLElement, contentArea?: HTMLElement | null):
   if (target.tagName === 'LI') {
     const parentList = target.closest('ul, ol');
     const p = document.createElement('p');
-    p.style.margin = '0 0 4px 0';
+    p.style.margin = '0';
     p.innerHTML = target.innerHTML;
     if (parentList) {
       if (contentArea && parentList.parentElement === contentArea && parentList.children.length === 1) {
@@ -261,7 +273,7 @@ function resetBlockToZero(block: HTMLElement, contentArea?: HTMLElement | null):
   // ৩.৫. blockquote বা nested div থেকে unwrap করুন
   if (target.tagName === 'BLOCKQUOTE' || (target.tagName === 'DIV' && target.className.includes('indent'))) {
     const p = document.createElement('p');
-    p.style.margin = '0 0 4px 0';
+    p.style.margin = '0';
     p.innerHTML = target.innerHTML;
     target.parentNode?.replaceChild(p, target);
     target = p;
@@ -532,7 +544,9 @@ function isCursorAtStart(el: HTMLElement): boolean {
     const preRange = document.createRange();
     preRange.selectNodeContents(el);
     preRange.setEnd(range.startContainer, range.startOffset);
-    return preRange.toString().trim().length === 0;
+    const frag = preRange.cloneContents();
+    if (frag.querySelector('img, svg, table, hr')) return false;
+    return (frag.textContent || '').replace(/[\s\u00A0\u200B\uFEFF]/g, '').length === 0;
   } catch {
     return false;
   }
@@ -547,7 +561,9 @@ function isCursorAtEnd(el: HTMLElement): boolean {
     const postRange = document.createRange();
     postRange.selectNodeContents(el);
     postRange.setStart(range.endContainer, range.endOffset);
-    return postRange.toString().trim().length === 0;
+    const frag = postRange.cloneContents();
+    if (frag.querySelector('img, svg, table, hr')) return false;
+    return (frag.textContent || '').replace(/[\s\u00A0\u200B\uFEFF]/g, '').length === 0;
   } catch {
     return false;
   }
@@ -564,73 +580,68 @@ function setCursor(el: HTMLElement, position: 'start' | 'end') {
   sel.addRange(range);
 }
 
-// Accurately measure the bottom of content inside a container (works even when clientHeight is fixed)
+function getEffectiveZoomScale(el: HTMLElement): number {
+  let zoom = 1;
+  let cur: HTMLElement | null = el;
+  while (cur) {
+    const zStr = cur.style?.zoom || (typeof window !== 'undefined' ? (window.getComputedStyle(cur) as any).zoom : '');
+    if (zStr && zStr !== 'normal') {
+      const parsed = String(zStr).endsWith('%') ? parseFloat(String(zStr)) / 100 : parseFloat(String(zStr));
+      if (parsed > 0 && !isNaN(parsed)) zoom *= parsed;
+    }
+    cur = cur.parentElement;
+  }
+  return zoom > 0 ? zoom : 1;
+}
+
+// Accurately measure the bottom of content inside a container (zoom-normalized)
 function getContentBottom(el: HTMLElement): number {
   if (el.childNodes.length === 0) return 0;
+  const zoom = getEffectiveZoomScale(el);
   const elRect = el.getBoundingClientRect();
-  const scaleY = (el.clientHeight > 0 && elRect.height > 0) ? (elRect.height / el.clientHeight) : 1;
   let maxBottom = 0;
   for (let i = 0; i < el.children.length; i++) {
     const child = el.children[i] as HTMLElement;
     const childRect = child.getBoundingClientRect();
-    const bottom = (childRect.bottom - elRect.top) / scaleY;
+    const bottom = (childRect.bottom - elRect.top) / zoom;
     if (bottom > maxBottom) maxBottom = bottom;
   }
-  try {
-    const range = document.createRange();
-    range.selectNodeContents(el);
-    const rect = range.getBoundingClientRect();
-    const rangeBottom = (rect.bottom - elRect.top) / scaleY;
-    if (rangeBottom > maxBottom) maxBottom = rangeBottom;
-  } catch {}
+  if (el.children.length === 0) {
+    try {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      const rect = range.getBoundingClientRect();
+      const rangeBottom = (rect.bottom - elRect.top) / zoom;
+      if (rangeBottom > maxBottom) maxBottom = rangeBottom;
+    } catch {}
+  }
   return maxBottom;
 }
 
 function getContentRight(el: HTMLElement): number {
   if (el.childNodes.length === 0) return 0;
+  const zoom = getEffectiveZoomScale(el);
   const elRect = el.getBoundingClientRect();
-  const scaleX = (el.clientWidth > 0 && elRect.width > 0) ? (elRect.width / el.clientWidth) : 1;
   let maxRight = 0;
   for (let i = 0; i < el.children.length; i++) {
     const child = el.children[i] as HTMLElement;
     const childRect = child.getBoundingClientRect();
-    const right = (childRect.right - elRect.left) / scaleX;
+    const right = (childRect.right - elRect.left) / zoom;
     if (right > maxRight) maxRight = right;
   }
-  try {
-    const range = document.createRange();
-    range.selectNodeContents(el);
-    const rect = range.getBoundingClientRect();
-    const rangeRight = (rect.right - elRect.left) / scaleX;
-    if (rangeRight > maxRight) maxRight = rangeRight;
-  } catch {}
   return maxRight;
 }
 
 function isEmptyEditableNode(node: Node | null): boolean {
-  if (!node) return true;
-  if (node.nodeType === Node.TEXT_NODE) {
-    return (node.textContent || '').replace(/[\s\u00A0]/g, '') === '';
-  }
-  if (node.nodeType === Node.ELEMENT_NODE) {
-    const el = node as HTMLElement;
-    if (el.querySelector('img, table, svg')) return false;
-    if (el.tagName === 'IMG' || el.tagName === 'TABLE' || el.tagName === 'SVG') return false;
-    return (el.textContent || '').replace(/[\s\u00A0]/g, '') === '';
-  }
-  return false;
+  return isNodeVisuallyEmpty(node);
 }
 
 function trimTrailingEmptyNodes(container: HTMLElement) {
-  while (container.childNodes.length > 1 && isEmptyEditableNode(container.lastChild)) {
-    container.removeChild(container.lastChild!);
-  }
+  trimEmptyTrailingNodes(container);
 }
 
 function trimLeadingEmptyNodes(container: HTMLElement) {
-  while (container.childNodes.length > 1 && isEmptyEditableNode(container.firstChild)) {
-    container.removeChild(container.firstChild!);
-  }
+  trimEmptyLeadingNodes(container);
 }
 
 function isCursorAtPageTop(el: HTMLElement, range: Range): boolean {
@@ -1132,7 +1143,7 @@ function EditableContentArea({
   offsetsRef.current = questionStartOffsets;
 
   // Dynamic Word-like auto-reflow (overflow to next page & pull-up on underflow)
-  const checkAndReflow = useCallback((allowUnderflow = false) => {
+  const checkAndReflow = useCallback((allowUnderflow = false, forceSplit = false) => {
     if (isReflowingRef.current) return;
     const el = ref.current;
     if (!el) return;
@@ -1163,10 +1174,10 @@ function EditableContentArea({
       const isColumnMode = cols > 1;
       const isElOverflowing = () => {
         if (isColumnMode) {
-          if (el.scrollWidth > el.clientWidth + 6) return true;
+          if (el.scrollWidth > el.clientWidth + 10) return true;
           if (el.scrollHeight > maxH + 4) return true;
           const maxR = getContentRight(el);
-          if (maxR > el.clientWidth + 6) return true;
+          if (maxR > el.clientWidth + 10) return true;
           return false;
         }
         const curBottom = getContentBottom(el);
@@ -1234,56 +1245,26 @@ function EditableContentArea({
       else if (allowUnderflow) {
         const nextEl = document.querySelector(`.paper-idx-${pageIndex + 1} .content-area`) as HTMLDivElement | null;
         if (nextEl && nextEl.childNodes.length > 0) {
-          // If nextEl content is wrapped in a single generic container element, unwrap it first
-          if (nextEl.childNodes.length === 1 && nextEl.firstChild && nextEl.firstChild.nodeType === Node.ELEMENT_NODE) {
-            const wrapper = nextEl.firstChild as HTMLElement;
-            const isQuestionOrTable =
-              wrapper.classList.contains('cq-item') ||
-              wrapper.classList.contains('mcq-item') ||
-              wrapper.classList.contains('short-item') ||
-              wrapper.classList.contains('custom-table-container');
-            if (!isQuestionOrTable && (wrapper.tagName === 'DIV' || wrapper.tagName === 'P' || wrapper.tagName === 'SECTION' || wrapper.tagName === 'ARTICLE')) {
-              if (wrapper.childNodes.length > 1) {
-                while (wrapper.firstChild) {
-                  nextEl.insertBefore(wrapper.firstChild, wrapper);
-                }
-                nextEl.removeChild(wrapper);
-              }
-            }
-          }
-
-          trimTrailingEmptyNodes(el);
-          trimLeadingEmptyNodes(nextEl);
-
-          let movedCount = 0;
-          while (nextEl.childNodes.length > 0) {
-            const firstNode = nextEl.firstChild!;
-            if (isEmptyEditableNode(firstNode)) {
-              nextEl.removeChild(firstNode);
-              continue;
-            }
-            el.appendChild(firstNode);
-            if (isElOverflowing()) {
-              // Exceeded page capacity, put back to nextEl
-              nextEl.insertBefore(firstNode, nextEl.firstChild);
-              break;
-            }
-            movedCount++;
-          }
+          const movedCount = pullUpContentFromNextPage({
+            el,
+            nextEl,
+            isOverflowing: isElOverflowing,
+            forceSplit,
+          });
 
           if (movedCount > 0) {
             onSyncPageContent(pageIndex, el.innerHTML);
             onSyncPageContent(pageIndex + 1, nextEl.innerHTML);
             onRenumberPages?.();
-            const nextText = nextEl.innerText?.trim() || '';
-            const nextHtmlClean = nextEl.innerHTML.replace(/<[^>]*>/g, '').trim();
-            if (nextText === '' && nextHtmlClean === '' && nextEl.querySelectorAll('img, table').length === 0) {
+            const nextText = nextEl.innerText?.replace(/[\s\u00A0\u200B\uFEFF]/g, '') || '';
+            const nextHtmlClean = nextEl.innerHTML.replace(/<[^>]*>/g, '').replace(/[\s\u00A0\u200B\uFEFF]/g, '');
+            if (nextText === '' && nextHtmlClean === '' && nextEl.querySelectorAll('img, table, svg').length === 0) {
               if (totalPages > 1) {
                 onRemoveEmptyPage(pageIndex + 1);
               }
             } else {
               setTimeout(() => {
-                window.dispatchEvent(new CustomEvent('reflow-page', { detail: { pageIndex: pageIndex + 1, allowUnderflow: true } }));
+                window.dispatchEvent(new CustomEvent('reflow-page', { detail: { pageIndex: pageIndex + 1, allowUnderflow: true, forceSplit } }));
               }, 30);
             }
           }
@@ -1298,7 +1279,7 @@ function EditableContentArea({
   useEffect(() => {
     const handleReflowEvent = (e: any) => {
       if (e.detail?.pageIndex === pageIndex) {
-        checkAndReflow(e.detail?.allowUnderflow || false);
+        checkAndReflow(e.detail?.allowUnderflow || false, Boolean(e.detail?.forceSplit));
       }
     };
     window.addEventListener('reflow-page', handleReflowEvent);
@@ -1307,15 +1288,13 @@ function EditableContentArea({
 
 
 
-  // Load initial content once on mount
+  // Load initial content once on mount (free MS Word-like editable state, no auto-numbering)
   useEffect(() => {
     if (ref.current && !isLoadedRef.current) {
       ref.current.innerHTML = formatMath(stripDirtyHtml(initialHtml));
-      ensureQuestionIntegrity(ref.current, Boolean(isEnglish || style?.isEnglish), offsetsRef.current || 0);
       isLoadedRef.current = true;
       setTimeout(() => {
         checkAndReflow(false);
-        onRenumberPages?.();
       }, 60);
     }
   }, []);
@@ -1329,10 +1308,10 @@ function EditableContentArea({
 
     const lines = clean.split('\n');
     const htmlLines = lines.map((line) => {
-      if (line.trim() === '') return '<p style="margin:0 0 4px 0;padding:0"><br/></p>';
+      if (line.trim() === '') return '<p style="margin:0;padding:0"><br/></p>';
       const contentLine = line.replace(/^[\t\s]+/, '');
       const formatted = formatMath(contentLine);
-      return `<p style="margin:0 0 4px 0;padding:0;">${formatted}</p>`;
+      return `<p style="margin:0;padding:0;">${formatted}</p>`;
     });
     return htmlLines.join('');
   };
@@ -1392,7 +1371,7 @@ function EditableContentArea({
       const frag = document.createDocumentFragment();
       lines.forEach((line) => {
         const p = document.createElement('p');
-        p.style.margin = '0 0 4px 0';
+        p.style.margin = '0';
         p.textContent = line || '\u00A0';
         frag.appendChild(p);
       });
@@ -1412,12 +1391,7 @@ function EditableContentArea({
   const handleInput = () => {
     if (inputTimerRef.current) clearTimeout(inputTimerRef.current);
     inputTimerRef.current = setTimeout(() => {
-      const el = ref.current;
-      if (el) {
-        ensureQuestionIntegrity(el, Boolean(isEnglish || style?.isEnglish), offsetsRef.current || 0);
-      }
       checkAndReflow(true);
-      onRenumberPages?.();
       if (onSyncPageContent && ref.current) {
         onSyncPageContent(pageIndex, ref.current.innerHTML);
       }
@@ -1609,54 +1583,6 @@ function EditableContentArea({
         return;
       }
 
-      // ✅ CQ-sub paragraph & question Enter handling
-      {
-        const sel = window.getSelection();
-        if (sel && sel.rangeCount > 0) {
-          let cqSubNode: HTMLElement | null = null;
-          let scanNode: Node | null = sel.anchorNode;
-          while (scanNode && scanNode !== el) {
-            if (scanNode.nodeType === Node.ELEMENT_NODE && (scanNode as HTMLElement).classList?.contains('cq-sub')) {
-              cqSubNode = scanNode as HTMLElement;
-              break;
-            }
-            scanNode = scanNode.parentNode;
-          }
-          if (cqSubNode) {
-            e.preventDefault();
-            const range = sel.getRangeAt(0);
-
-            // Extract content from cursor to end of cqSubNode
-            const afterRange = document.createRange();
-            afterRange.setStart(range.startContainer, range.startOffset);
-            afterRange.setEnd(cqSubNode, cqSubNode.childNodes.length);
-            const afterFrag = afterRange.extractContents();
-
-            // Create new paragraph below
-            const newP = document.createElement('p');
-            newP.style.margin = '0 0 4px 0';
-            newP.style.lineHeight = '1.5';
-            newP.appendChild(afterFrag);
-            if (!newP.textContent?.trim() && !newP.querySelector('img,table')) {
-              newP.innerHTML = '<br/>';
-            }
-            cqSubNode.parentNode?.insertBefore(newP, cqSubNode.nextSibling);
-
-            // Move cursor to start of new paragraph
-            const newRange = document.createRange();
-            newRange.selectNodeContents(newP);
-            newRange.collapse(true);
-            sel.removeAllRanges();
-            sel.addRange(newRange);
-
-            ensureQuestionIntegrity(el, Boolean(isEnglish || style?.isEnglish), offsetsRef.current || 0);
-            onRenumberPages?.();
-            setTimeout(() => checkAndReflow(false), 50);
-            return;
-          }
-        }
-      }
-
       // Check if cursor is inside a flex container or flex child
       const sel = window.getSelection();
       if (sel && sel.rangeCount > 0) {
@@ -1719,130 +1645,26 @@ function EditableContentArea({
       if (sel && sel.rangeCount > 0 && sel.isCollapsed) {
         const range = sel.getRangeAt(0);
 
-        // ✅ পাতার একদম শুরুতে (অথবা প্রথম প্রশ্নের ক্রমিকের ঠিক পরে) ব্যাকস্পেস চাপলে উপরের পাতায় ফাঁকা জায়গা থাকলে লেখা উপরে উঠিয়ে নিন
-        if (pageIndex > 0 && isCursorAtPageTop(el, range)) {
+        // ✅ পাতার একদম শুরুতে ব্যাকস্পেস চাপলে উপরের পাতায় ফাঁকা জায়গা থাকলে লেখা উপরে উঠিয়ে নিন
+        if (pageIndex > 0 && isCursorAtStart(el)) {
           e.preventDefault();
           const prevEl = document.querySelector(`.paper-idx-${pageIndex - 1} .content-area`) as HTMLElement | null;
-          if (el.innerText.trim() === '' && el.querySelectorAll('img, table, svg').length === 0) {
+          trimLeadingEmptyNodes(el);
+          if (el.innerText.replace(/[\s\u00A0\u200B\uFEFF]/g, '') === '' && el.querySelectorAll('img, table, svg').length === 0) {
             onFocusPage(pageIndex - 1, 'end');
             onRemoveEmptyPage(pageIndex);
-            setTimeout(() => onRenumberPages?.(), 50);
           } else {
             if (prevEl) {
               trimTrailingEmptyNodes(prevEl);
               onSyncPageContent(pageIndex - 1, prevEl.innerHTML);
             }
-            trimLeadingEmptyNodes(el);
             onSyncPageContent(pageIndex, el.innerHTML);
             onFocusPage(pageIndex - 1, 'end');
             setTimeout(() => {
-              window.dispatchEvent(new CustomEvent('reflow-page', { detail: { pageIndex: pageIndex - 1, allowUnderflow: true } }));
-            }, 50);
+              window.dispatchEvent(new CustomEvent('reflow-page', { detail: { pageIndex: pageIndex - 1, allowUnderflow: true, forceSplit: true } }));
+            }, 40);
           }
           return;
-        }
-
-        // 🛑 ১. প্রশ্নের ক্রমিক নম্বর (১।, ২।, ইত্যাদি) ব্যাকস্পেস চেপে মুছে ফেলা বন্ধ করা
-        {
-          const sc = range.startContainer;
-          const so = range.startOffset;
-
-          const isQNum = (node: Node | null) => {
-            if (!node) return false;
-            if (node.nodeType === Node.ELEMENT_NODE) {
-              const elem = node as HTMLElement;
-              return (
-                elem.classList?.contains('q-num') ||
-                elem.getAttribute?.('contenteditable') === 'false' ||
-                (elem.nodeName === 'STRONG' && /^[০-৯\d]+[।.)]/.test(elem.textContent || ''))
-              );
-            }
-            return false;
-          };
-
-          let currNode: Node | null = sc;
-          let currOffset = so;
-          let precededByQNum = false;
-
-          while (currNode && currNode !== el) {
-            if (currOffset === 0) {
-              if (isQNum(currNode.previousSibling)) {
-                precededByQNum = true;
-                break;
-              }
-              const parent: Node | null = currNode.parentNode;
-              if (parent && parent !== el) {
-                currOffset = Array.prototype.indexOf.call(parent.childNodes, currNode);
-                currNode = parent;
-                continue;
-              }
-            } else if (currNode.nodeType === Node.ELEMENT_NODE && currOffset > 0) {
-              const child = currNode.childNodes[currOffset - 1];
-              if (isQNum(child)) {
-                precededByQNum = true;
-                break;
-              }
-            }
-            break;
-          }
-
-          if (precededByQNum) {
-            e.preventDefault();
-            return;
-          }
-        }
-
-        // 🛑 ২. CQ উপ-প্রশ্ন (ক., খ., গ., ঘ.) ও ডানদিকের মান ব্যাকস্পেস দিয়ে মুছে যাওয়া বা মার্জ হওয়া বন্ধ করা
-        {
-          const range = sel.getRangeAt(0);
-          let cqSubNode: HTMLElement | null = null;
-          let scanNode: Node | null = sel.anchorNode;
-          while (scanNode && scanNode !== el) {
-            if (scanNode.nodeType === Node.ELEMENT_NODE && (
-              (scanNode as HTMLElement).classList?.contains('cq-sub') ||
-              /(?:^|\s)(?:ক\.|খ\.|গ\.|ঘ\.)/.test((scanNode as HTMLElement).textContent || '')
-            )) {
-              cqSubNode = scanNode as HTMLElement;
-              break;
-            }
-            scanNode = scanNode.parentNode;
-          }
-
-          if (cqSubNode) {
-            const labelEl = cqSubNode.querySelector('strong');
-            let isAtOrBeforeLabel = false;
-            if (labelEl) {
-              try {
-                const cmp = range.comparePoint(labelEl, 0);
-                if (cmp <= 0) {
-                  isAtOrBeforeLabel = true;
-                } else if (range.startContainer === labelEl.firstChild && range.startOffset === 0) {
-                  isAtOrBeforeLabel = true;
-                } else if (range.startContainer.previousSibling === labelEl && range.startOffset === 0) {
-                  isAtOrBeforeLabel = true;
-                }
-              } catch {}
-            } else {
-              const preRange = document.createRange();
-              preRange.setStart(cqSubNode, 0);
-              preRange.setEnd(range.startContainer, range.startOffset);
-              const textBefore = preRange.toString().replace(/[\u00A0\s১-৪1-4]/g, '');
-              if (textBefore.length <= 2) isAtOrBeforeLabel = true;
-            }
-
-            if (isAtOrBeforeLabel) {
-              e.preventDefault();
-              const prevSib = cqSubNode.previousElementSibling as HTMLElement | null;
-              if (prevSib) {
-                const newRange = document.createRange();
-                newRange.selectNodeContents(prevSib);
-                newRange.collapse(false);
-                sel.removeAllRanges();
-                sel.addRange(newRange);
-              }
-              return;
-            }
-          }
         }
 
         let blockNode: HTMLElement | null = null;
@@ -1893,7 +1715,7 @@ function EditableContentArea({
                                   blockNode.closest('blockquote, ul, ol') !== null;
           const hasLeadingSpaces = /^([\s\t]|&nbsp;|&emsp;|\u00A0)+/i.test(blockNode.innerHTML);
 
-          if (isAtStartOfText && (hasInlineIndent || hasLeadingSpaces || textBefore.length > 0)) {
+          if (isAtStartOfText && (hasInlineIndent || hasLeadingSpaces)) {
             // ওয়ার্ডের মতো লাইনটিকে সোজা বাম মার্জিনে (০ মার্জিনে) নিয়ে আসুন!
             e.preventDefault();
             const cleanedBlock = resetBlockToZero(blockNode, el);
@@ -1912,50 +1734,19 @@ function EditableContentArea({
             }, 30);
             return;
           }
-
-          // যদি একই ব্লকে <br> এর পর নতুন লাইন থাকে এবং সেখানে ব্যাকস্পেস চাপা হয়:
-          if (isJustAfterBr) {
-            // উপরের লাইনে জোড়া না লাগিয়ে লাইন দুটিকে আলাদা দুটি স্বাধীন <p> এ বিভক্ত করুন
-            e.preventDefault();
-            const parts = blockNode.innerHTML.split(/<br\s*\/?>/i);
-            if (parts.length > 1) {
-              const frag = document.createDocumentFragment();
-              let targetP: HTMLElement | null = null;
-              parts.forEach((part, pIdx) => {
-                const p = document.createElement('p');
-                p.style.margin = '0 0 4px 0';
-                p.innerHTML = part.replace(/^([\s\t]|&nbsp;|&emsp;|\u00A0)+/gi, '');
-                frag.appendChild(p);
-                if (pIdx === 1) targetP = p;
-              });
-              blockNode.parentNode?.replaceChild(frag, blockNode);
-              if (targetP) {
-                const newRange = document.createRange();
-                newRange.selectNodeContents(targetP);
-                newRange.collapse(true);
-                sel.removeAllRanges();
-                sel.addRange(newRange);
-              }
-              onSyncPageContent(pageIndex, el.innerHTML);
-              setTimeout(() => {
-                checkAndReflow(true);
-                updateActiveLineIndent();
-              }, 40);
-              return;
-            }
-          }
         }
       }
 
       if (isCursorAtStart(el) && pageIndex > 0) {
         e.preventDefault();
+        trimLeadingEmptyNodes(el);
         onFocusPage(pageIndex - 1, 'end');
-        if (el.innerText.trim() === '' && el.querySelectorAll('img, table').length === 0) {
+        if (el.innerText.replace(/[\s\u00A0\u200B\uFEFF]/g, '') === '' && el.querySelectorAll('img, table, svg').length === 0) {
           onRemoveEmptyPage(pageIndex);
         } else {
           setTimeout(() => {
-            window.dispatchEvent(new CustomEvent('reflow-page', { detail: { pageIndex: pageIndex - 1, allowUnderflow: true } }));
-          }, 50);
+            window.dispatchEvent(new CustomEvent('reflow-page', { detail: { pageIndex: pageIndex - 1, allowUnderflow: true, forceSplit: true } }));
+          }, 40);
         }
         return;
       }
@@ -1966,48 +1757,14 @@ function EditableContentArea({
       return;
     }
 
-    // 6. Delete key -> pull up text if at end of page or deleting content
-    // ✅ Feature 4: Atomic Caret — q-num এর আগে Delete চাপলে মুছে যাবে না
+    // 6. Delete key -> freely delete anywhere like MS Word; pull up text/lines at end of page to fill gaps
     if (e.key === 'Delete') {
-      const selD = window.getSelection();
-      if (selD && selD.rangeCount > 0 && selD.isCollapsed) {
-        const rangeD = selD.getRangeAt(0);
-        const scD = rangeD.startContainer;
-        const soD = rangeD.startOffset;
-
-        const isQNumNode = (node: Node | null): boolean => {
-          if (!node) return false;
-          if (node.nodeType === Node.ELEMENT_NODE) {
-            const elem = node as HTMLElement;
-            return (
-              elem.classList?.contains('q-num') ||
-              elem.getAttribute?.('contenteditable') === 'false' ||
-              (elem.nodeName === 'STRONG' && /^[০-৯\d]+[।.)]/.test(elem.textContent || ''))
-            );
-          }
-          return false;
-        };
-
-        let nextSiblingIsQNum = false;
-        if (scD.nodeType === Node.TEXT_NODE) {
-          if (soD >= (scD.textContent?.length || 0)) {
-            if (isQNumNode(scD.nextSibling)) nextSiblingIsQNum = true;
-          }
-        } else if (scD.nodeType === Node.ELEMENT_NODE) {
-          const childAtCursor = scD.childNodes[soD];
-          if (isQNumNode(childAtCursor)) nextSiblingIsQNum = true;
-        }
-
-        if (nextSiblingIsQNum) {
-          e.preventDefault();
-          return;
-        }
-      }
-
-      if (isCursorAtEnd(el) && pageIndex < totalPages - 1) {
+      if (pageIndex < totalPages - 1 && isCursorAtEnd(el)) {
         e.preventDefault();
         trimTrailingEmptyNodes(el);
-        checkAndReflow(true);
+        const nextEl = document.querySelector(`.paper-idx-${pageIndex + 1} .content-area`) as HTMLElement | null;
+        if (nextEl) trimLeadingEmptyNodes(nextEl);
+        checkAndReflow(true, true);
         return;
       }
       setTimeout(() => checkAndReflow(true), 60);
@@ -2295,11 +2052,6 @@ function EditableContentArea({
         }}
         onPaste={handlePaste}
         onBlur={(e) => {
-          const el = ref.current;
-          if (el) {
-            ensureQuestionIntegrity(el, Boolean(isEnglish || style?.isEnglish), offsetsRef.current || 0);
-            onRenumberPages?.();
-          }
           const val = e.currentTarget.innerHTML;
           onBlur(val);
         }}
@@ -2319,7 +2071,8 @@ function EditableContentArea({
           maxHeight: '100%',
           columnCount: cols > 1 ? cols : undefined,
           columnGap: cols > 1 ? '0.35in' : undefined,
-          columnRule: (cols > 1 && hasRule) ? '1.5px solid #000' : undefined
+          columnRule: (cols > 1 && hasRule) ? '1.5px solid #000' : undefined,
+          columnFill: cols > 1 ? 'auto' : undefined,
         }}
       />
       {/* লাইন/অনুচ্ছেদ সরানোর হ্যান্ডেল — শুধু সক্রিয় পাতায় দেখা যাবে */}
@@ -2338,6 +2091,7 @@ export interface QuestionPrintViewProps {
   questionsB?: any[];
   appName?: string;
   softwareConfig?: any;
+  onMetaChange?: (updates: Partial<{ classId: string; subject: string; chapter: string; exam: string; institution: string }>) => void;
   onSave: (updatedContent: string, styles: any, extra?: any) => Promise<void>;
   onBack: () => void;
 }
@@ -2348,6 +2102,7 @@ export function QuestionPrintView({
   questionsB = [],
   appName = 'টপ গ্রেড টিউটোরিয়ালস',
   softwareConfig,
+  onMetaChange,
   onSave,
   onBack,
 }: QuestionPrintViewProps) {
@@ -2358,7 +2113,27 @@ export function QuestionPrintView({
   const measurementRef = useRef<HTMLDivElement>(null);
   const hasInitiallyPaginatedRef = useRef(false);
 
-  const isEnglish = meta.subject?.toLowerCase().includes('english') || meta.subject?.toLowerCase().includes('ইংরেজি');
+  const [localMetaOverrides, setLocalMetaOverrides] = useState<{
+    classId?: string;
+    subject?: string;
+    chapter?: string;
+    exam?: string;
+    institution?: string;
+  }>({});
+  const effectiveMeta = useMemo(
+    () => ({ ...meta, ...localMetaOverrides }),
+    [meta, localMetaOverrides]
+  );
+
+  const updateClassSubjectChapter = useCallback((updates: { classId?: string; subject?: string; chapter?: string; exam?: string; institution?: string }) => {
+    setLocalMetaOverrides(prev => ({ ...prev, ...updates }));
+    if (updates.classId !== undefined) setSaveClassId(updates.classId);
+    if (updates.subject !== undefined) setSaveSubject(updates.subject);
+    if (updates.chapter !== undefined) setSaveChapter(updates.chapter);
+    onMetaChange?.(updates);
+  }, [onMetaChange]);
+
+  const isEnglish = effectiveMeta.subject?.toLowerCase().includes('english') || effectiveMeta.subject?.toLowerCase().includes('ইংরেজি');
 
   // Convert questions array to HTML string
   const initialContent = useMemo(() => {
@@ -2426,6 +2201,7 @@ export function QuestionPrintView({
   const [repaginateVersion, setRepaginateVersion] = useState(0);
   const [activeEditIdx, setActiveEditIdx] = useState<number | null>(0);
   const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [sidebarMetaOpen, setSidebarMetaOpen] = useState(true);
   const [sidebarTab, setSidebarTab] = useState<'home' | 'layout' | 'insert' | 'watermark'>('layout');
   const [previewZoom, setPreviewZoom] = useState(100);
   const effectiveZoom = Math.round(Math.max(50, Math.min(200, Number(previewZoom) || 100)));
@@ -2486,14 +2262,15 @@ export function QuestionPrintView({
   const [aiCount, setAiCount] = useState<number>(3);
   const [aiDifficulty, setAiDifficulty] = useState<'easy' | 'medium' | 'hard' | 'mixed'>('medium');
   const [aiIncludeDiagrams, setAiIncludeDiagrams] = useState<boolean>(false);
+  const [aiIncludeAnswers, setAiIncludeAnswers] = useState<boolean>(false);
   const [aiDiagramTypes, setAiDiagramTypes] = useState<Array<'creative' | 'short' | 'mcq'>>(['creative', 'mcq', 'short']);
   const [aiBoardSelection, setAiBoardSelection] = useState<Record<string, number>>({});
   const [aiTopic, setAiTopic] = useState(meta.chapter || '');
 
-  const printBoardSpecs = useMemo(() => getBoardItemsForSubject(meta.subject || ''), [meta.subject]);
+  const printBoardSpecs = useMemo(() => getBoardItemsForSubject(effectiveMeta.subject || ''), [effectiveMeta.subject]);
   useEffect(() => {
     setAiBoardSelection({});
-  }, [meta.subject]);
+  }, [effectiveMeta.subject]);
 
   // Auto-adapt for mobile view on mount
   useEffect(() => {
@@ -2627,11 +2404,10 @@ export function QuestionPrintView({
 
     const rawFormatted = formatMath(sourceText);
 
-    // Extract blocks cleanly
+    // Extract blocks cleanly (preserve user numbering/content without auto-renumbering)
     const blocks: string[] = [];
     const parserDiv = document.createElement('div');
     parserDiv.innerHTML = rawFormatted;
-    ensureQuestionIntegrity(parserDiv, Boolean(isEnglish));
 
     const extractBlocks = (parent: HTMLElement) => {
       Array.from(parent.childNodes).forEach(node => {
@@ -2650,7 +2426,7 @@ export function QuestionPrintView({
             extractBlocks(el);
           }
         } else if (node.textContent && node.textContent.trim()) {
-          blocks.push(`<p style="margin: 0 0 4px 0;">${node.textContent.trim()}</p>`);
+          blocks.push(`<p style="margin: 0;">${node.textContent.trim()}</p>`);
         }
       });
     };
@@ -2658,9 +2434,9 @@ export function QuestionPrintView({
 
     const finalBlocks = blocks.length > 0
       ? blocks
-      : rawFormatted.split(/\r?\n/).filter(l => l.trim() !== '').map(l => `<p style="margin: 0 0 4px 0;">${l}</p>`);
+      : rawFormatted.split(/\r?\n/).filter(l => l.trim() !== '').map(l => `<p style="margin: 0;">${l}</p>`);
 
-    container.innerHTML = finalBlocks.map((b, i) => `<div class="measure-block" data-idx="${i}" style="margin: 0 0 4px 0;">${b}</div>`).join('');
+    container.innerHTML = finalBlocks.map((b, i) => `<div class="measure-block" data-idx="${i}" style="margin: 0;">${b}</div>`).join('');
 
     const totalPageHeightPx = baseHeight * 96;
 
@@ -2710,18 +2486,8 @@ export function QuestionPrintView({
       newPages.push(currentPageBlocks.join(''));
     }
 
-    // ✅ Fix: Run ensureQuestionIntegrity sequentially across pages with cumulative offsets
-    // so CQ continues (4 -> 5), while Short & MCQ each start from 1 in their own sequence
-    const pagesWithIntegrity: string[] = newPages.length > 0 ? newPages : [""];
-    let runningOffsets: QuestionIntegrityOffsets = { cq: 0, short: 0, mcq: 0 };
-    const pagesToRender = pagesWithIntegrity.map((pageHtml) => {
-      if (!pageHtml.trim()) return pageHtml;
-      const tmpDiv = document.createElement('div');
-      tmpDiv.innerHTML = pageHtml;
-      const next = ensureQuestionIntegrity(tmpDiv, Boolean(isEnglish), runningOffsets);
-      runningOffsets = { cq: next.cq, short: next.short, mcq: next.mcq };
-      return tmpDiv.innerHTML;
-    });
+    // Preserve user-edited numbering and content without forcing auto-renumbering
+    const pagesToRender: string[] = newPages.length > 0 ? newPages : [""];
     setPaginatedPages(pagesToRender);
 
     const initialStyles: Record<number, any> = {};
@@ -2777,40 +2543,12 @@ export function QuestionPrintView({
   }, [repaginateDocument, initialContent, meta.manualPages, meta.pageStyles]);
 
   const renumberAllPages = useCallback(() => {
-    if (typeof document === 'undefined') return;
-    const contentAreas = document.querySelectorAll('.content-area');
-    let runningOffsets: QuestionIntegrityOffsets = { cq: 0, short: 0, mcq: 0 };
-    contentAreas.forEach((ca) => {
-      const next = ensureQuestionIntegrity(ca as HTMLElement, Boolean(isEnglish), runningOffsets);
-      runningOffsets = { cq: next.cq, short: next.short, mcq: next.mcq };
-    });
-  }, [isEnglish]);
+    // Auto-numbering is disabled so all question numbers remain freely editable like MS Word
+  }, []);
 
   const pageQuestionOffsets = useMemo<QuestionIntegrityOffsets[]>(() => {
-    if (typeof window === 'undefined') return paginatedPages.map(() => ({ cq: 0, short: 0, mcq: 0 }));
-    const offsetsList: QuestionIntegrityOffsets[] = [];
-    let running: QuestionIntegrityOffsets = { cq: 0, short: 0, mcq: 0 };
-    paginatedPages.forEach((pageHtml, idx) => {
-      offsetsList.push({ ...running });
-      const html = manualPages[idx] !== undefined ? manualPages[idx] : pageHtml;
-      if (!html || !html.trim()) return;
-      const tmp = document.createElement('div');
-      tmp.innerHTML = html;
-      const res = ensureQuestionIntegrity(tmp, Boolean(isEnglish), running);
-      running = { cq: res.cq, short: res.short, mcq: res.mcq };
-    });
-    return offsetsList;
-  }, [paginatedPages, manualPages, isEnglish]);
-
-  // ✅ After every repagination, run ensureQuestionIntegrity sequentially across all live content areas
-  // so serial numbers continue smoothly across pages (4 -> 5) and CQ marks are never lost
-  useEffect(() => {
-    if (repaginateVersion === 0) return;
-    const timer = setTimeout(() => {
-      renumberAllPages();
-    }, 80);
-    return () => clearTimeout(timer);
-  }, [repaginateVersion, renumberAllPages]);
+    return paginatedPages.map(() => ({ cq: 0, short: 0, mcq: 0 }));
+  }, [paginatedPages]);
 
   const handleGlobalFontSizeChange = (sizeStr: string) => {
     const size = parseFloat(sizeStr);
@@ -2832,6 +2570,31 @@ export function QuestionPrintView({
     setGlobalFontSize(size);
     setFontSizeDraft(sizeStr);
     repaginateDocument({ newFontSize: size });
+  };
+
+  const handleGlobalLineHeightChange = (lhStr: string) => {
+    const lh = parseFloat(lhStr);
+    if (isNaN(lh) || lh < 0.8 || lh > 4) return;
+    if (typeof document !== 'undefined') {
+      const contentAreas = document.querySelectorAll('.content-area');
+      if (contentAreas && contentAreas.length > 0) {
+        setManualPages(prev => {
+          const updated = { ...prev };
+          contentAreas.forEach((ca, idx) => {
+            const html = (ca as HTMLElement).innerHTML?.trim();
+            if (html) updated[idx] = html;
+          });
+          return updated;
+        });
+      }
+    }
+    setGlobalLineHeight(lh);
+    if (applyScope === 'all' || activeEditIdx === null) {
+      paginatedPages.forEach((_, i) => updatePageStyle(i, 'lineHeight', lh));
+      repaginateDocument({ newLineHeight: lh });
+    } else {
+      updatePageStyle(activeEditIdx, 'lineHeight', lh);
+    }
   };
 
   // ✅ Word-style Smart Font Size: If text is selected, change ONLY the selected text/line/letter;
@@ -2937,10 +2700,10 @@ export function QuestionPrintView({
   }, []);
 
   const handleOpenSaveModal = () => {
-    const cId = String(meta.classId || '10');
-    const subj = meta.subject || '';
-    const chap = meta.chapter || '';
-    const ex = meta.exam || 'সাপ্তাহিক পরীক্ষা';
+    const cId = String(effectiveMeta.classId || '');
+    const subj = effectiveMeta.subject || '';
+    const chap = effectiveMeta.chapter || '';
+    const ex = effectiveMeta.exam || 'সাপ্তাহিক পরীক্ষা';
     setSaveClassId(cId);
     setSaveSubject(subj);
     setSaveChapter(chap);
@@ -3013,13 +2776,13 @@ export function QuestionPrintView({
         await onSave(fullText, pageStyles, {
           fileName: finalFileName,
           manualPages: finalPages,
-          exam: saveExamCategory || meta.exam,
+          exam: saveExamCategory || effectiveMeta.exam,
           isEditorSaved: true,
           metaUpdates: {
-            classId: saveClassId || meta.classId,
-            subject: saveSubject || meta.subject,
-            chapter: saveChapter || meta.chapter,
-            exam: saveExamCategory || meta.exam,
+            classId: saveClassId || effectiveMeta.classId,
+            subject: saveSubject || effectiveMeta.subject,
+            chapter: saveChapter || effectiveMeta.chapter,
+            exam: saveExamCategory || effectiveMeta.exam,
           }
         });
       }
@@ -3049,10 +2812,105 @@ export function QuestionPrintView({
   };
 
   // Direct save from Word-like editor into Question Bank
-  // ALWAYS uses structured questions prop — never parses DOM .content-area → prevents math breakage & double-save
+  // Extracts live questions from Word DOM (or falls back to structured questions), stripping all answers so ONLY questions save!
   const handleSaveToQuestionBankFromWord = async () => {
     try {
-      if (!questions || questions.length === 0) {
+      const targetClassId = String(saveClassId || effectiveMeta.classId || '').trim();
+      const targetSubject = (saveSubject || effectiveMeta.subject || '').trim();
+      if (!targetClassId || !targetSubject) {
+        setSidebarOpen(true);
+        setSidebarMetaOpen(true);
+        toast({
+          variant: 'destructive',
+          title: 'শ্রেণি ও বিষয় নির্বাচন করুন',
+          description: 'প্রশ্ন ব্যাংকে সংরক্ষণের আগে বাম পাশের ড্রপডাউন থেকে শ্রেণি ও বিষয় নির্বাচন করুন।'
+        });
+        return;
+      }
+
+      type ExtractedBankItem = {
+        type: 'creative' | 'short' | 'mcq';
+        content: string;
+        options?: string[];
+        imageUrl?: string;
+      };
+
+      const extractedFromDom: ExtractedBankItem[] = [];
+      if (typeof document !== 'undefined') {
+        const contentAreas = Array.from(document.querySelectorAll('.content-area')) as HTMLElement[];
+        const extractFromItemElement = (el: HTMLElement): ExtractedBankItem | null => {
+          const clone = el.cloneNode(true) as HTMLElement;
+          const img = clone.querySelector('img');
+          const imgUrl = img?.getAttribute('src') || undefined;
+          clone.querySelectorAll('.question-answer-box, .answer-box, .question-diagram, .table-delete-btn, .callout-delete-btn').forEach(n => n.remove());
+
+          if (el.classList.contains('mcq-item')) {
+            const qPara = clone.querySelector('.mcq-question') as HTMLElement | null;
+            qPara?.querySelector('.q-num')?.remove();
+            const qText = stripQuestionAnswersComplete(qPara ? (qPara.innerText || qPara.textContent || '') : '');
+            const optEls = Array.from(clone.querySelectorAll('.mcq-options-row > div, .mcq-options-row > span')) as HTMLElement[];
+            const opts = optEls
+              .map(o => (o.innerText || o.textContent || '').replace(/^\s*\(?[ক-ঘa-d][.)\]]\s*/i, '').trim())
+              .filter(Boolean);
+            const fullMcqContent = opts.length > 0
+              ? `${qText}\n${opts.map((o, idx) => `(${['ক', 'খ', 'গ', 'ঘ'][idx] || String.fromCharCode(97 + idx)}) ${o}`).join('\n')}`
+              : qText;
+            if (!fullMcqContent.trim()) return null;
+            return { type: 'mcq', content: fullMcqContent, options: opts, ...(imgUrl ? { imageUrl: imgUrl } : {}) };
+          }
+
+          const isCq = el.classList.contains('cq-item');
+          const cleanText = stripQuestionAnswersComplete(clone.innerHTML || clone.innerText || '')
+            .replace(/^[০-৯\d]+\s*[।.)]\s*/, '')
+            .trim();
+          if (!cleanText) return null;
+          return {
+            type: isCq ? 'creative' : 'short',
+            content: cleanText,
+            ...(imgUrl ? { imageUrl: imgUrl } : {}),
+          };
+        };
+
+        for (const ca of contentAreas) {
+          const structuredItems = Array.from(ca.querySelectorAll('.cq-item, .short-item, .mcq-item')) as HTMLElement[];
+          if (structuredItems.length > 0) {
+            for (const itemEl of structuredItems) {
+              const extracted = extractFromItemElement(itemEl);
+              if (extracted) extractedFromDom.push(extracted);
+            }
+          } else {
+            // Loose Word paragraphs edited manually or pasted cleanly
+            const clone = ca.cloneNode(true) as HTMLElement;
+            clone.querySelectorAll('.question-answer-box, .answer-box').forEach(n => n.remove());
+            const rawLines = (clone.innerText || '').trim();
+            if (rawLines) {
+              const parsed = parseGeneratedQuestions(rawLines);
+              for (const pq of parsed) {
+                const qClean = stripQuestionAnswersComplete(pq.content);
+                if (qClean) {
+                  extractedFromDom.push({
+                    type: pq.type === 'mcq' ? 'mcq' : pq.type === 'creative' ? 'creative' : 'short',
+                    content: qClean,
+                  });
+                }
+              }
+            }
+          }
+        }
+      }
+
+      const sourceList: ExtractedBankItem[] = extractedFromDom.length > 0
+        ? extractedFromDom
+        : (questions || [])
+            .map(q => ({
+              type: (q.type === 'mcq' ? 'mcq' : q.type === 'short' ? 'short' : 'creative') as 'creative' | 'short' | 'mcq',
+              content: stripQuestionAnswersComplete(q.content || ''),
+              options: q.options || [],
+              imageUrl: (q as any).imageUrl,
+            }))
+            .filter(q => q.content.length > 0);
+
+      if (sourceList.length === 0) {
         toast({
           variant: 'destructive',
           title: 'কোনো প্রশ্ন পাওয়া যায়নি',
@@ -3061,9 +2919,7 @@ export function QuestionPrintView({
         return;
       }
 
-      const targetClassId = String(saveClassId || meta.classId || '10').trim();
-      const targetSubject = (saveSubject || meta.subject || 'সাধারণ').trim();
-      const rawSelectedChap = (saveChapter || meta.chapter || '').trim();
+      const rawSelectedChap = (saveChapter || effectiveMeta.chapter || '').trim();
       const selectedChapList = rawSelectedChap ? rawSelectedChap.split(',').map((s: string) => s.trim()).filter(Boolean) : [];
       const allSubjChaps: string[] = getChaptersForSubject(targetClassId, targetSubject);
       const fallbackChap = selectedChapList[0] || allSubjChaps[0] || '১ম অধ্যায়';
@@ -3088,7 +2944,7 @@ export function QuestionPrintView({
         return best;
       };
 
-      const itemsToSave = questions.map(q => {
+      const itemsToSave = sourceList.map(q => {
         const opts = q.options || [];
         let resolvedChap = fallbackChap;
         if (selectedChapList.length === 1) {
@@ -3102,21 +2958,21 @@ export function QuestionPrintView({
           classId: targetClassId,
           subject: targetSubject,
           chapter: resolvedChap,
-          type: (q.type === 'mcq' ? 'mcq' : q.type === 'short' ? 'short' : 'creative') as 'creative' | 'short' | 'mcq',
+          type: q.type,
           content: q.content,
           options: opts,
-          ...((q as any).imageUrl ? { imageUrl: (q as any).imageUrl } : {}),
+          ...(q.imageUrl ? { imageUrl: q.imageUrl } : {}),
           source: 'word-editor'
         };
       });
 
-      const res = addQuestionsToBank(itemsToSave);
+      const res = addQuestionsToBank(itemsToSave, db);
       const syncRes = await res.syncPromise;
       toast({
         title: syncRes.synced ? 'মূল সার্ভারে সংরক্ষিত! ☁️📥' : 'লোকাল ক্যাশে সংরক্ষিত',
         description: syncRes.synced
-          ? `মোট ${toBengaliNumber(res.addedCount)}টি প্রশ্ন কেন্দ্রীয় ক্লাউড সার্ভার ও প্রশ্ন ব্যাংকে সফলভাবে সেভ হয়েছে।`
-          : `মোট ${toBengaliNumber(res.addedCount)}টি প্রশ্ন লোকালে সেভ হয়েছে (সার্ভার সংযোগ: ${syncRes.error || 'অপেক্ষমাণ'})।`
+          ? `মোট ${toBengaliNumber(res.addedCount)}টি প্রশ্ন (উত্তর বাদে শুধু প্রশ্ন) কেন্দ্রীয় ক্লাউড সার্ভার ও প্রশ্ন ব্যাংকে সেভ হয়েছে।`
+          : `মোট ${toBengaliNumber(res.addedCount)}টি প্রশ্ন (উত্তর বাদে শুধু প্রশ্ন) লোকালে সেভ হয়েছে (সার্ভার সংযোগ: ${syncRes.error || 'অপেক্ষমাণ'})।`
       });
     } catch (err: any) {
       toast({
@@ -3128,15 +2984,15 @@ export function QuestionPrintView({
   };
 
   const getDocumentFileName = useCallback(() => {
-    const classLabel = getClassLabel(meta.classId);
+    const classLabel = getClassLabel(effectiveMeta.classId);
     const parts = [
       classLabel ? `${classLabel} শ্রেণি` : '',
-      meta.subject || '',
-      meta.chapter || '',
-      meta.exam || 'পরীক্ষা'
+      effectiveMeta.subject || '',
+      effectiveMeta.chapter || '',
+      effectiveMeta.exam || 'পরীক্ষা'
     ].map(s => String(s).trim()).filter(Boolean);
-    return parts.length > 0 ? parts.join(' - ') : (meta.exam || 'প্রশ্নপত্র');
-  }, [meta.classId, meta.subject, meta.chapter, meta.exam]);
+    return parts.length > 0 ? parts.join(' - ') : (effectiveMeta.exam || 'প্রশ্নপত্র');
+  }, [effectiveMeta.classId, effectiveMeta.subject, effectiveMeta.chapter, effectiveMeta.exam]);
 
   useEffect(() => {
     const fileName = getDocumentFileName();
@@ -3159,8 +3015,10 @@ export function QuestionPrintView({
   }, [getDocumentFileName]);
 
   const handleAiGenerateQuestions = async () => {
-    if (!meta.classId || !meta.subject) {
-      toast({ variant: 'destructive', title: 'তথ্য দিন', description: 'শ্রেণি ও বিষয় নির্বাচন করুন।' });
+    if (!effectiveMeta.classId || !effectiveMeta.subject) {
+      setSidebarOpen(true);
+      setSidebarMetaOpen(true);
+      toast({ variant: 'destructive', title: 'তথ্য দিন', description: 'বাম পাশ থেকে শ্রেণি ও বিষয় নির্বাচন করুন।' });
       return;
     }
     setAiGenerating(true);
@@ -3179,16 +3037,17 @@ export function QuestionPrintView({
         : undefined;
 
       const res = await generatePracticeQuestions({
-        classId: meta.classId,
-        subject: meta.subject,
-        chapter: meta.chapter || 'গুরুত্বপূর্ণ অধ্যায়সমূহ',
+        classId: effectiveMeta.classId,
+        subject: effectiveMeta.subject,
+        chapter: effectiveMeta.chapter || 'গুরুত্বপূর্ণ অধ্যায়সমূহ',
         type: aiType,
         count: chosenPrintItems && chosenPrintItems.length > 0
           ? chosenPrintItems.reduce((s, it) => s + it.count, 0)
           : aiCount,
-        institutionName: meta.institution || appName,
+        institutionName: effectiveMeta.institution || appName,
         difficulty: aiDifficulty,
         includeDiagrams: aiIncludeDiagrams,
+        includeAnswers: aiIncludeAnswers,
         diagramQuestionTypes: aiIncludeDiagrams ? aiDiagramTypes : undefined,
         focusInstruction: aiTopic.trim(),
         selectedBoardItems: chosenPrintItems && chosenPrintItems.length > 0 ? chosenPrintItems : undefined,
@@ -3204,7 +3063,8 @@ export function QuestionPrintView({
           questions.length + i,
           Boolean(isEnglish),
           q.type,
-          q.imageUrl || q.diagramSvg
+          q.imageUrl || q.diagramSvg,
+          q.answer
         );
       }).join('\n\n');
 
@@ -3546,6 +3406,99 @@ export function QuestionPrintView({
             </button>
           </div>
 
+          {/* শ্রেণি, বিষয় ও অধ্যায় ড্রপডাউন */}
+          <div className="border-b border-slate-200 bg-slate-50/90 px-3 py-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setSidebarMetaOpen(v => !v)}
+              className="w-full flex items-center justify-between text-[11px] font-black text-indigo-900"
+            >
+              <span>শ্রেণি, বিষয় ও অধ্যায়</span>
+              <span className="text-[10px] text-indigo-600">{sidebarMetaOpen ? 'লুকান ▲' : 'দেখান ▼'}</span>
+            </button>
+            {sidebarMetaOpen && (() => {
+              const curClassId = String(effectiveMeta.classId || '');
+              const curSubject = effectiveMeta.subject || '';
+              const curChapter = effectiveMeta.chapter || '';
+              const availSubjects = curClassId ? getSubjectsForClass(curClassId) : [];
+              const availChapters = (curClassId && curSubject) ? getChaptersForSubject(curClassId, curSubject) : [];
+              return (
+                <div className="mt-2 space-y-1.5">
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <div>
+                      <label className="text-[10px] font-bold text-slate-500 block mb-0.5">শ্রেণি</label>
+                      <Select
+                        value={curClassId}
+                        onValueChange={(v) => {
+                          const subs = getSubjectsForClass(v);
+                          const nextSub = subs.includes(curSubject) ? curSubject : (subs[0] || '');
+                          const chaps = nextSub ? getChaptersForSubject(v, nextSub) : [];
+                          const nextChap = chaps.includes(curChapter) ? curChapter : '';
+                          updateClassSubjectChapter({ classId: v, subject: nextSub, chapter: nextChap });
+                        }}
+                      >
+                        <SelectTrigger className="h-7 text-[11px] font-bold bg-white border-slate-300 px-2">
+                          <SelectValue placeholder="শ্রেণি" />
+                        </SelectTrigger>
+                        <SelectContent className="z-[160]">
+                          {CLASSES.map(c => (
+                            <SelectItem key={c.id} value={c.id} className="text-xs font-bold">{c.label} শ্রেণি</SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div>
+                      <label className="text-[10px] font-bold text-slate-500 block mb-0.5">বিষয়</label>
+                      <Select
+                        value={curSubject}
+                        disabled={!curClassId}
+                        onValueChange={(v) => {
+                          const chaps = curClassId ? getChaptersForSubject(curClassId, v) : [];
+                          const nextChap = chaps.includes(curChapter) ? curChapter : '';
+                          updateClassSubjectChapter({ subject: v, chapter: nextChap });
+                        }}
+                      >
+                        <SelectTrigger className="h-7 text-[11px] font-bold bg-white border-slate-300 px-2">
+                          <SelectValue placeholder="বিষয়" />
+                        </SelectTrigger>
+                        <SelectContent className="max-h-56 z-[160]">
+                          {availSubjects.map(sub => (
+                            <SelectItem key={sub} value={sub} className="text-xs font-bold">{sub}</SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  </div>
+                  <div>
+                    <label className="text-[10px] font-bold text-slate-500 block mb-0.5">অধ্যায় / টপিক</label>
+                    {availChapters.length > 0 ? (
+                      <Select
+                        value={curChapter}
+                        onValueChange={(v) => updateClassSubjectChapter({ chapter: v })}
+                      >
+                        <SelectTrigger className="h-7 text-[11px] font-bold bg-white border-slate-300 px-2">
+                          <SelectValue placeholder="অধ্যায় নির্বাচন করুন" />
+                        </SelectTrigger>
+                        <SelectContent className="max-h-56 z-[160]">
+                          {availChapters.map(ch => (
+                            <SelectItem key={ch} value={ch} className="text-xs font-bold">{ch}</SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    ) : (
+                      <Input
+                        value={curChapter}
+                        onChange={(e) => updateClassSubjectChapter({ chapter: e.target.value })}
+                        placeholder="অধ্যায়ের নাম লিখুন..."
+                        className="h-7 text-[11px] font-bold bg-white border-slate-300 px-2"
+                      />
+                    )}
+                  </div>
+                </div>
+              );
+            })()}
+          </div>
+
           {/* Tab buttons */}
           <div className="grid grid-cols-4 border-b bg-slate-50 text-xs font-black p-1 gap-1 shrink-0">
             <button
@@ -3798,6 +3751,8 @@ export function QuestionPrintView({
               }}
               currentFontSize={globalFontSize}
               onFontSizeChange={(size) => handleGlobalFontSizeChange(String(size))}
+              currentLineHeight={pageStyles[activeEditIdx !== null ? activeEditIdx : 0]?.lineHeight || globalLineHeight}
+              onLineHeightChange={(lh) => handleGlobalLineHeightChange(String(lh))}
 
             />
             )}
@@ -3872,7 +3827,7 @@ export function QuestionPrintView({
                     width: pWidth,
                     height: pHeight,
                     padding: `${marginT}in ${marginR}in ${marginB}in ${marginL}in`,
-                    lineHeight: '1.2',
+                    lineHeight: String(style.lineHeight || globalLineHeight),
                     boxSizing: 'border-box',
                     border: borderCss,
                     backgroundColor: '#ffffff'
@@ -3930,27 +3885,23 @@ export function QuestionPrintView({
                   <div className="relative z-10 flex flex-col h-full text-black">
                     {/* Header */}
                     {idx === 0 ? (
-                      <header className="paper-institutional-header text-center border-b-2 border-black pb-1 mb-2">
+                      <header className="paper-institutional-header text-center border-b-2 border-black pb-1.5 mb-2">
                         <h1 className="font-black text-[22px] text-black leading-tight uppercase">
-                          {meta.institution || appName}
+                          {effectiveMeta.institution || appName}
                         </h1>
                         <h2 className="text-[13pt] font-bold text-black mt-1 underline">
-                          {meta.exam}
+                          {effectiveMeta.exam}
                         </h2>
-                        <div className="flex justify-center items-center gap-6 sm:gap-8 text-[10.5pt] font-bold mt-2 px-2">
-                          <span>শ্রেণি: {getClassLabel(meta.classId)}</span>
+                        <div className="flex flex-wrap justify-center items-center gap-4 sm:gap-8 text-[10.5pt] font-bold mt-2 px-2">
+                          <span>শ্রেণি: {getClassLabel(effectiveMeta.classId)}</span>
                           {questionsB.length > 0 && <span className="text-[11pt] font-black border border-black px-2 py-0.5">সেট: ক (A)</span>}
-                          <span>বিষয়: {meta.subject} {meta.chapter && `(${meta.chapter})`}</span>
-                        </div>
-                        <div className="flex justify-between items-center text-[9.5pt] font-bold mt-1 px-2 italic border-t pt-0.5 border-dashed border-slate-300">
-                          <span>সময়: {meta.time}</span>
-                          <span>পূর্ণমান: {toBengaliNumber(meta.totalMarks)}</span>
+                          <span>বিষয়: {effectiveMeta.subject} {effectiveMeta.chapter && `(${effectiveMeta.chapter})`}</span>
                         </div>
                       </header>
                     ) : (
                       <div className="flex justify-between text-[9pt] font-bold border-b border-black pb-1 mb-2 text-slate-700">
-                        <span>{meta.institution || appName} - {meta.exam}</span>
-                        <span>বিষয়: {meta.subject}</span>
+                        <span>{effectiveMeta.institution || appName} - {effectiveMeta.exam}</span>
+                        <span>বিষয়: {effectiveMeta.subject}</span>
                       </div>
                     )}
 
@@ -4177,6 +4128,12 @@ export function QuestionPrintView({
                 )}
               </div>
             )}
+            <label className="flex items-center gap-2 p-2.5 rounded-lg border border-emerald-200 bg-emerald-50/50 cursor-pointer select-none">
+              <Checkbox checked={aiIncludeAnswers} onCheckedChange={(c) => setAiIncludeAnswers(!!c)} />
+              <span className="text-xs font-black text-emerald-950">
+                ✅ উত্তরসহ তৈরি করুন (সহজ ভাষায় ও পূর্ণ নম্বর উপযোগী সংক্ষিপ্ত উত্তর)
+              </span>
+            </label>
             <div className="space-y-2">
               <label className="text-xs font-bold text-slate-700">নির্দিষ্ট টপিক বা ফোকাস এরিয়া (ঐচ্ছিক)</label>
               <Input
@@ -4564,9 +4521,26 @@ export function QuestionPrintView({
           .content-area .cq-item,
           .content-area .short-item,
           .content-area .question-block {
-            break-inside: avoid !important;
-            -webkit-column-break-inside: avoid !important;
-            page-break-inside: avoid !important;
+            break-inside: auto !important;
+            -webkit-column-break-inside: auto !important;
+            page-break-inside: auto !important;
+            margin-top: 0 !important;
+            margin-bottom: 0 !important;
+          }
+          .content-area .question-diagram,
+          .content-area .mcq-options-row,
+          .content-area .cq-sub,
+          .content-area .mcq-question {
+            break-inside: avoid;
+            -webkit-column-break-inside: avoid;
+            page-break-inside: avoid;
+          }
+          .content-area .mcq-question,
+          .content-area .cq-stimulus,
+          .content-area .cq-sub,
+          .content-area .question-answer-box {
+            margin-top: 0;
+            margin-bottom: 0;
           }
           .content-area .mcq-options-row,
           .content-area .mcq-options-row > div,
@@ -4681,6 +4655,13 @@ export function QuestionPrintView({
             box-shadow: none !important;
             -webkit-print-color-adjust: exact !important;
             print-color-adjust: exact !important;
+          }
+          .content-area .mcq-item,
+          .content-area .cq-item,
+          .content-area .short-item,
+          .content-area .question-block {
+            margin-top: 0 !important;
+            margin-bottom: 0 !important;
           }
           .paper svg path,
           .paper svg line,

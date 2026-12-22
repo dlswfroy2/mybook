@@ -67,6 +67,7 @@ function cleanMarkdownSymbols(text: string): string {
 
 import { createAiClient, getAvailableApiKeys, CANDIDATE_MODELS } from '@/ai/genkit';
 import { getSubjectCategory } from '@/lib/subject-utils';
+import { repairCorruptedLatex } from '@/lib/math-formatter';
 import {
   getQuestionStandardsPrompt,
   getSheetStandardsPrompt,
@@ -612,6 +613,7 @@ export interface ExpandLectureContentInput {
     includeBoardMistakes?: boolean;
   };
   includeDiagrams?: boolean;
+  includeAnswers?: boolean;
   diagramQuestionTypes?: Array<'creative' | 'short' | 'mcq'>;
   selectedBoardItems?: Array<{
     id: string;
@@ -627,6 +629,7 @@ export interface AssistantQuestionItem {
   type: 'creative' | 'short' | 'mcq';
   subCategory: 'creative' | 'short' | 'mcq' | 'knowledge' | 'fillInBlanks';
   content: string;
+  answer?: string;
   imageUrl?: string;
 }
 
@@ -732,7 +735,24 @@ function buildCategoryPrompt(
     isEnglish: isEng,
     singleTypeOnly: singleTypeMap[subCat],
     focusInstruction: input.topicPrompt || '',
+    includeAnswers: Boolean(input.includeAnswers),
   });
+
+  const includeAns = Boolean(input.includeAnswers);
+  const answerDirectiveText = includeAns
+    ? `- **উত্তরসহ তৈরি করুন (বোর্ড-মান হ্যান্ডনোট ও পূর্ণ-নম্বর নীতি — বাধ্যতামূলক)**:
+  • যে প্রশ্নটি তৈরি করবে **ঠিক তারই উত্তর** আলাদা \`"answer"\` ফিল্ডে দিবে ("content"-এর ভেতরে উত্তর মেশাবে না)।
+  • উত্তরের ভাষা হবে **সহজ, সরল ও প্রাঞ্জল হ্যান্ডনোটের মতো**, তবে **গ ও ঘ নং উত্তর কখনোই শর্টকাট বা ২-৩ লাইনের ছোট করা যাবে না** — যেন পরীক্ষক নির্দ্বিধায় পূর্ণ নম্বর দেন:
+    - সৃজনশীল (CQ):
+      * **ক (১ নম্বর):** ১–২টি সহজ ও সরাসরি বাক্য।
+      * **খ (২ নম্বর):** ২ প্যারা বা ৩–৪টি সহজ বাক্যে মূল কথা ও ব্যাখ্যা।
+      * **গ (৩ নম্বর — পূর্ণাঙ্গ হ্যান্ডনোট):** কমপক্ষে **৩টি পরিচ্ছন্ন প্যারায় (মোট ৮–১২ সহজ বাক্য)**: (১) মূল উত্তর/সূত্র/সংজ্ঞা, (২) উদ্দীপকের তথ্যের সাথে পাঠ্যবইয়ের বিস্তারিত প্রয়োগ ও যুক্তি, (৩) স্পষ্ট সিদ্ধান্ত। গাণিতিক অঙ্ক হলে শর্টকাট নয় — "দেওয়া আছে (একক রূপান্তরসহ) → সূত্র → মান বসিয়ে ধাপে ধাপে পূর্ণ হিসাব → এককসহ উত্তর" বিস্তারিত দেখাবে।
+      * **ঘ (৪ নম্বর — বিস্তারিত হ্যান্ডনোট):** কমপক্ষে **৪টি পরিচ্ছন্ন প্যারায় (মোট ১২–১৬ সহজ বাক্য)**: (১) মূল সিদ্ধান্ত/উত্তর, (২) উদ্দীপকের তথ্যের বিস্তারিত বিশ্লেষণ, (৩) পাঠ্যবইয়ের মূল ধারণা/তত্ত্বের সাথে তুলনামূলক মূল্যায়ন ও পয়েন্টভিত্তিক যুক্তি, (৪) চূড়ান্ত উপসংহার। গাণিতিক সমস্যা হলে সম্পূর্ণ ধাপে ধাপে হিসাব, তুলনা ও বাংলায় ২–৩ বাক্যের স্পষ্ট যৌক্তিক মতামত দেবে।
+    - গণিত সৃজনশীল (ক=২, খ=৪, গ=৪): কোনো ধাপ লাফ না দিয়ে পরিপূর্ণ হ্যান্ডনোট স্টাইলে "দেওয়া আছে → আমরা জানি (সূত্র) → প্রতিটি ক্যালকুলেশন ধাপে ধাপে → নির্ণেয় উত্তর"।
+    - সংক্ষিপ্ত / জ্ঞানমূলক (মান ২): ২–৪ সহজ বাক্যে মূল সংজ্ঞা/তথ্য ও ১ লাইন উদাহরণ।
+    - বহুনির্বাচনি (MCQ): সঠিক অপশন (যেমন "(গ) ...") ও প্রয়োজনে ১ লাইন সহজ ব্যাখ্যা।
+    - ইংরেজি হলে সহজ ও নির্ভুল ইংরেজিতে ঠিক পূর্ণ-নম্বর উপযোগী উত্তর।`
+    : `- কোনো অবস্থাতেই প্রশ্নের উত্তর বা উত্তরমালা লিখবে না।`;
 
   return `তুমি বাংলাদেশ জাতীয় শিক্ষাক্রম ও পাঠ্যপুস্তক বোর্ড (NCTB) ও NTRCA-এর সিনিয়র প্রশ্নপ্রণেতা।
 শ্রেণি: ${input.className || '৯-১০'} শ্রেণি
@@ -748,7 +768,7 @@ ${diffDesc}
 - নিচের নির্দিষ্ট ধরনের প্রশ্ন **ঠিক ${batchCount}টি** তৈরি করবে (১টিও কম নয়, ১টিও বেশি নয়):
   ${formatGuideMap[subCat]}
 ${diagramCount > 0 ? `- এর মধ্যে **প্রায় ${diagramCount}টি প্রশ্ন চিত্রভিত্তিক (৪০%)** রাখবে এবং সেই প্রশ্নগুলোর "diagramDescription" ফিল্ডে পাঠ্যবই/বোর্ডের আসল চিত্রটির বিস্তারিত বিবরণ লিখবে (কোন অংশে A, B, C, D বসবে তা স্পষ্ট উল্লেখসহ)। বাকি প্রশ্নগুলোতে চিত্র রাখবে না।\n` : '- কোন প্রশ্নেই চিত্র বা diagramDescription দিবে না ("diagramDescription": "" রাখবে)।\n'}- প্রতিটি প্রশ্নের "content"-এর শুরুতে কোনো ক্রমিক নম্বর ("১।", "২।") লিখবে না।
-- কোনো অবস্থাতেই প্রশ্নের উত্তর বা উত্তরমালা লিখবে না।
+${answerDirectiveText}
 
 ${standards}
 
@@ -757,7 +777,7 @@ Output strictly in valid JSON format (no markdown backticks):
   "questions": [
     {
       "content": "প্রশ্নের সম্পূর্ণ পাঠ্য এখানে...",
-      "diagramDescription": "${diagramCount > 0 ? 'যদি চিত্রভিত্তিক হয় তবে আসল চিত্রের বিস্তারিত বিবরণ ও A, B, C, D অংশ নির্দেশনা (নাহলে খালি রাখুন)' : ''}"
+      "diagramDescription": "${diagramCount > 0 ? 'যদি চিত্রভিত্তিক হয় তবে আসল চিত্রের বিস্তারিত বিবরণ ও A, B, C, D অংশ নির্দেশনা (নাহলে খালি রাখুন)' : ''}"${includeAns ? ',\n      "answer": "ক (১-২ বাক্য), খ (৩-৪ বাক্য) এবং গ ও ঘ নং পূর্ণাঙ্গ বোর্ড-মান হ্যান্ডনোট আকারে ধাপে ধাপে সহজ ভাষায় উত্তর (শর্টকাট নয়, যাতে ৩-এ ৩ ও ৪-এ ৪ পূর্ণ নম্বর পাওয়া যায়)..."' : ''}
     }
   ]
 }`;
@@ -850,10 +870,15 @@ async function generateCategoryBatch(
       : '';
     const validInlineUri = shouldIncludeDiagrams && isDetailedDiagramSvg(rawInlineSvg) ? svgToDataUri(rawInlineSvg) : '';
 
+    const rawAns = input.includeAnswers && typeof q.answer === 'string'
+      ? cleanMarkdownSymbols(repairCorruptedLatex(q.answer.trim())).replace(/^\s*(?:উত্তর|সমাধান|Answer)\s*[:：\-]?\s*/i, '').trim()
+      : undefined;
+
     return {
       type: mappedType,
       subCategory: subCat,
       content: cleanMarkdownSymbols(stripAnswersFromText(extracted.text)),
+      ...(rawAns ? { answer: rawAns } : {}),
       imageUrl: validInlineUri || undefined,
       _diagDesc: shouldIncludeDiagrams && typeof q.diagramDescription === 'string' ? q.diagramDescription.trim() : '',
     };
@@ -906,6 +931,7 @@ export async function generateAssistantQuestionsStructured(
       count: itemsTotal,
       difficulty: input.difficulty || 'mixed',
       includeDiagrams: input.includeDiagrams,
+      includeAnswers: Boolean(input.includeAnswers),
       diagramQuestionTypes: input.diagramQuestionTypes,
       focusInstruction: input.topicPrompt || '',
       selectedBoardItems: input.selectedBoardItems,
@@ -915,6 +941,7 @@ export async function generateAssistantQuestionsStructured(
         type: q.type,
         subCategory: q.type,
         content: q.formattedText,
+        ...(q.answer ? { answer: q.answer } : {}),
         ...(q.imageUrl ? { imageUrl: q.imageUrl } : {}),
       })),
     };
@@ -1138,13 +1165,16 @@ export async function expandLectureContent(
         const imgTag = q.imageUrl
           ? `\n<img src="${q.imageUrl}" alt="চিত্র" style="display:block;max-width:260px;max-height:170px;margin:6px auto;" />`
           : '';
+        const ansHtml = input.includeAnswers && q.answer
+          ? `\n<div class="question-answer-box" style="margin: 4px 0 6px 12px; padding: 5px 9px; background: #f8fafc; border-left: 3px solid #16a34a; border-radius: 4px; font-size: 0.94em;"><strong>${isEngSubj ? 'Answer:' : 'উত্তর:'}</strong> ${q.answer.replace(/\n/g, '<br/>')}</div>`
+          : '';
         if (q.type === 'creative' && imgTag) {
           const subIdx = q.content.search(/\n\s*(?:ক|a)\s*[.)।]/i);
           if (subIdx > 0) {
-            return `${num} ${q.content.slice(0, subIdx).trim()}${imgTag}\n${q.content.slice(subIdx).trim()}`;
+            return `${num} ${q.content.slice(0, subIdx).trim()}${imgTag}\n${q.content.slice(subIdx).trim()}${ansHtml}`;
           }
         }
-        return `${num} ${q.content}${imgTag}`;
+        return `${num} ${q.content}${imgTag}${ansHtml}`;
       });
       return showHeaders ? `${cat.title}:\n${formattedItems.join('\n\n')}` : formattedItems.join('\n\n');
     });
