@@ -61,7 +61,7 @@ import { generatePracticeQuestions } from '@/ai/flows/generate-practice-question
 import { getSubjectCategory } from '@/lib/subject-utils';
 import { getBoardItemsForSubject } from '@/lib/board-question-items';
 import { generateAssistantQuestionsStructured, expandLectureContent, generateLectureSheet } from '@/ai/flows/generate-lecture-sheet-flow';
-import { addQuestionsToBank } from '@/lib/question-bank-storage';
+import { addQuestionsToBank, getBankQuestions, loadBankFromIndexedDbCacheAsync } from '@/lib/question-bank-storage';
 import { performAiOcr } from '@/ai/flows/ocr-flow';
 import { QuestionPrintView } from '@/components/QuestionPrintView';
 import { formatQuestionToBoardStandardHtml, stripAnswers, stripQuestionAnswersComplete, parseGeneratedQuestions, convertMarkdownTablesToHtml } from '@/lib/question-formatter';
@@ -256,6 +256,8 @@ function CreateQuestionContent() {
   const [aiAssistantShortStyle, setAiAssistantShortStyle] = useState<'both' | 'definition' | 'explanatory'>('both');
   const [aiAssistantIncludeDiagrams, setAiAssistantIncludeDiagrams] = useState<boolean>(false);
   const [aiAssistantIncludeAnswers, setAiAssistantIncludeAnswers] = useState<boolean>(false);
+  const [aiAssistantCqSubParts, setAiAssistantCqSubParts] = useState<'all' | 'g_only' | 'gh_only' | 'g_gh'>('all');
+  const [aiAssistantImportantOnly, setAiAssistantImportantOnly] = useState<boolean>(false);
   const [aiAssistantDiagramTypes, setAiAssistantDiagramTypes] = useState<Array<'creative' | 'short' | 'mcq'>>(['creative', 'mcq', 'short']);
   const [aiAssistantBoardSelection, setAiAssistantBoardSelection] = useState<Record<string, number>>({});
   const [isAiExpanding, setIsAiExpanding] = useState(false);
@@ -330,6 +332,47 @@ function CreateQuestionContent() {
         : undefined;
 
       const refs = await fetchClassSubjectReferences(db, aiAssistantClassId, aiAssistantSubject, aiAssistantChapter);
+
+      let boardReferenceSamples: string[] | undefined = undefined;
+      if (aiAssistantImportantOnly) {
+        try {
+          const allBank = await loadBankFromIndexedDbCacheAsync().catch(() => getBankQuestions());
+          const normSub = (aiAssistantSubject || '').trim().toLowerCase();
+          const normClass = String(aiAssistantClassId || '').trim();
+          const chList = aiAssistantChapter
+            ? aiAssistantChapter.split(',').map(s => s.trim().toLowerCase()).filter(Boolean)
+            : [];
+
+          const matched = (allBank || []).filter(q => {
+            if (!q || !q.content) return false;
+            const qClass = String(q.classId || '').trim();
+            const qSub = (q.subject || '').trim().toLowerCase();
+            if (normClass && qClass && qClass !== normClass) return false;
+            if (normSub && qSub && !qSub.includes(normSub) && !normSub.includes(qSub)) return false;
+            if (chList.length > 0 && q.chapter) {
+              const qCh = q.chapter.trim().toLowerCase();
+              if (!chList.some(c => qCh.includes(c) || c.includes(qCh))) return false;
+            }
+            return true;
+          });
+
+          // Prioritize real Board / Year questions first, then remaining matching bank questions
+          const prioritized = [
+            ...matched.filter(q => q.board || q.year || q.source === 'board-pdf'),
+            ...matched.filter(q => !q.board && !q.year && q.source !== 'board-pdf'),
+          ];
+          if (prioritized.length > 0) {
+            boardReferenceSamples = prioritized.slice(0, 15).map(q => {
+              const tag = [q.board, q.year].filter(Boolean).join(' ');
+              const cleanSnippet = q.content.replace(/\s+/g, ' ').trim().slice(0, 180);
+              return tag ? `(${tag}) ${cleanSnippet}` : cleanSnippet;
+            });
+          }
+        } catch {
+          // Proceed cleanly with model board-trend analysis even if bank read fails
+        }
+      }
+
       const result = await generateAssistantQuestionsStructured({
         referencePdfUrls: refs.referencePdfUrls,
         referenceTitles: refs.referenceTitles,
@@ -341,6 +384,9 @@ function CreateQuestionContent() {
         difficulty: aiAssistantDifficulty,
         includeDiagrams: aiAssistantIncludeDiagrams,
         includeAnswers: aiAssistantIncludeAnswers,
+        cqSubParts: aiQuestionTypes.creative ? aiAssistantCqSubParts : 'all',
+        importantOnly: aiAssistantImportantOnly,
+        boardReferenceSamples,
         diagramQuestionTypes: aiAssistantIncludeDiagrams ? aiAssistantDiagramTypes : undefined,
         mode: 'questions',
         questionCounts: {
@@ -392,6 +438,8 @@ function CreateQuestionContent() {
     aiAssistantDifficulty,
     aiAssistantIncludeDiagrams,
     aiAssistantIncludeAnswers,
+    aiAssistantCqSubParts,
+    aiAssistantImportantOnly,
     aiAssistantDiagramTypes,
     assistantBoardSpecs,
     aiAssistantBoardSelection,
@@ -2209,6 +2257,41 @@ function CreateQuestionContent() {
                     )}
                   </div>
 
+                  {/* সৃজনশীল উপ-প্রশ্ন অংশ নির্বাচন (সব / শুধু গ / শুধু ঘ / শুধু গ ও ঘ) */}
+                  {aiQuestionTypes.creative && !['bangla_2nd', 'english_1st', 'english_2nd'].includes(getSubjectCategory(aiAssistantSubject || '')) && (
+                    <div className="sm:col-span-2 p-2.5 rounded-lg border border-purple-200 bg-white space-y-1.5">
+                      <div className="flex items-center justify-between flex-wrap gap-1">
+                        <span className="text-[11px] font-black text-purple-900">🧩 সৃজনশীলের কোন অংশ তৈরি হবে:</span>
+                        <span className="text-[10px] font-bold text-slate-500">উদ্দীপকসহ কাঙ্ক্ষিত অংশ বেছে নিন</span>
+                      </div>
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                        {([
+                          { key: 'all', label: 'সবগুলো (ক–ঘ)' },
+                          { key: 'g_only', label: 'শুধু গ নং' },
+                          { key: 'gh_only', label: 'শুধু ঘ নং' },
+                          { key: 'g_gh', label: 'শুধু গ ও ঘ নং' },
+                        ] as const).map(opt => {
+                          const isActive = aiAssistantCqSubParts === opt.key;
+                          return (
+                            <button
+                              key={opt.key}
+                              type="button"
+                              onClick={() => setAiAssistantCqSubParts(opt.key)}
+                              className={cn(
+                                "h-7 px-2 rounded-md border text-[11px] font-black transition-all",
+                                isActive
+                                  ? "bg-purple-600 text-white border-purple-600 shadow-xs"
+                                  : "bg-slate-50 text-slate-700 border-slate-200 hover:border-purple-400"
+                              )}
+                            >
+                              {opt.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
                   {/* সংক্ষিপ্ত */}
                   <div className={cn("flex items-center justify-between p-2.5 rounded-lg border transition-all", aiQuestionTypes.short ? "bg-white border-purple-300 shadow-xs" : "bg-slate-50/60 border-slate-200 opacity-60")}>
                     <label className="flex items-center gap-2 cursor-pointer select-none">
@@ -2332,6 +2415,25 @@ function CreateQuestionContent() {
                     )}
                   </div>
                 )}
+              </div>
+
+              {/* Important Board-Analyzed Questions Toggle */}
+              <div className={cn("p-2.5 rounded-xl border transition-all", aiAssistantImportantOnly ? "border-amber-400 bg-amber-50/80 shadow-xs" : "border-amber-200 bg-amber-50/40")}>
+                <label className="flex items-start gap-2.5 cursor-pointer select-none">
+                  <Checkbox
+                    checked={aiAssistantImportantOnly}
+                    onCheckedChange={(c) => setAiAssistantImportantOnly(!!c)}
+                    className="mt-0.5"
+                  />
+                  <div>
+                    <span className="text-xs font-black text-amber-950 block">
+                      ⭐ গুরুত্বপূর্ণ প্রশ্ন তৈরি করুন (বোর্ড প্রশ্ন বিশ্লেষণ)
+                    </span>
+                    <span className="text-[11px] font-bold text-amber-800">
+                      টিক দিলে প্রশ্ন ব্যাংক ও সকল শিক্ষা বোর্ডে বারবার আসা প্রশ্নগুলো বিশ্লেষণ করে সবচেয়ে গুরুত্বপূর্ণ ও কমন-উপযোগী প্রশ্ন তৈরি করে দিবে।
+                    </span>
+                  </div>
+                </label>
               </div>
 
               {/* Include Answers Toggle */}

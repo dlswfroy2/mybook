@@ -614,6 +614,9 @@ export interface ExpandLectureContentInput {
   };
   includeDiagrams?: boolean;
   includeAnswers?: boolean;
+  cqSubParts?: 'all' | 'g_only' | 'gh_only' | 'g_gh';
+  importantOnly?: boolean;
+  boardReferenceSamples?: string[];
   diagramQuestionTypes?: Array<'creative' | 'short' | 'mcq'>;
   selectedBoardItems?: Array<{
     id: string;
@@ -672,19 +675,39 @@ function buildCategoryPrompt(
       input.diagramQuestionTypes.includes(catType));
   const diagramCount = allowsDiagramForThisBatch && !isLanguage ? Math.max(1, Math.round(batchCount * 0.4)) : 0;
 
+  const cqSubMode = input.cqSubParts || 'all';
+  const creativeGuideText = (() => {
+    if (category === 'bangla_2nd') {
+      return `বাংলা ২য় পত্রের নির্মিতি ও রচনামূলক প্রশ্ন তৈরি করবে (যেমন: সারাংশ/সারমর্ম, ভাব-সম্প্রসারণ, অনুচ্ছেদ রচনা, ব্যক্তিগত পত্র / আবেদনপত্র, সংবাদ প্রতিবেদন বা প্রবন্ধ রচনার প্রশ্ন ও পূর্ণমান)। কোনো অবস্থাতেই সৃজনশীল (উদ্দীপক + ক, খ, গ, ঘ) তৈরি করবে না এবং উত্তর লিখবে না!`;
+    }
+    if (category === 'english_1st') {
+      return `Generate ONLY NCTB English 1st Paper Seen/Unseen Reading Passage Test items (a 150-220 word passage from the unit followed by MCQ / Comprehension Questions / Gap Filling — 100% in English, NO Bengali, NO answers, NO ক/খ/গ/ঘ).`;
+    }
+    if (category === 'english_2nd') {
+      return `Generate ONLY NCTB English 2nd Paper Composition items (CV with cover letter, Formal Application, Email, Paragraph, or Composition prompt with marks — 100% in English, NO Bengali, NO answers, NO ক/খ/গ/ঘ).`;
+    }
+
+    if (cqSubMode === 'g_only') {
+      return `শুধুমাত্র সৃজনশীল প্রশ্নের উদ্দীপক এবং **শুধুমাত্র "গ." উপ-প্রশ্ন (প্রয়োগমূলক)** তৈরি করবে! ভুলেও "ক.", "খ." বা "ঘ." লিখবে না। প্রতিটি প্রশ্নের "content"-এ প্রথমে অর্থবহ উদ্দীপক এবং তার নিচে একটিমাত্র উপ-প্রশ্ন লাইন "গ. ..." থাকবে।\nউদাহরণ content:\n"উদ্দীপকের দৃশ্যকল্প বা গাণিতিক তথ্য...\\nগ. উদ্দীপকের আলোকে নির্ণয়/প্রয়োগ করো...?"`;
+    }
+    if (cqSubMode === 'gh_only') {
+      return `শুধুমাত্র সৃজনশীল প্রশ্নের উদ্দীপক এবং **শুধুমাত্র "ঘ." উপ-প্রশ্ন (উচ্চতর দক্ষতামূলক)** তৈরি করবে! ভুলেও "ক.", "খ." বা "গ." লিখবে না। প্রতিটি প্রশ্নের "content"-এ প্রথমে অর্থবহ উদ্দীপক এবং তার নিচে একটিমাত্র উপ-প্রশ্ন লাইন "ঘ. ..." থাকবে।\nউদাহরণ content:\n"উদ্দীপকের দৃশ্যকল্প বা গাণিতিক তথ্য...\\nঘ. উদ্দীপকের ঘটনা/মতামতটি বিশ্লেষণ ও মূল্যায়ন করো।"`;
+    }
+    if (cqSubMode === 'g_gh') {
+      return `শুধুমাত্র সৃজনশীল প্রশ্নের উদ্দীপক এবং **শুধুমাত্র "গ." ও "ঘ." উপ-প্রশ্ন দুটি** তৈরি করবে! ভুলেও "ক." বা "খ." লিখবে না। প্রতিটি প্রশ্নের "content"-এ প্রথমে অর্থবহ উদ্দীপক এবং নিচে আলাদা দুটি লাইনে কেবল "গ. ..." এবং "ঘ. ..." থাকবে।\nউদাহরণ content:\n"উদ্দীপকের দৃশ্যকল্প বা গাণিতিক তথ্য...\\nগ. প্রয়োগমূলক প্রশ্ন?\\nঘ. উচ্চতর দক্ষতামূলক প্রশ্ন?"`;
+    }
+
+    if (category === 'math') {
+      return `শুধুমাত্র গণিত সৃজনশীল প্রশ্ন (CQ) তৈরি করবে। প্রতিটি প্রশ্নে বাস্তবসম্মত উদ্দীপক ও ঠিক ৩টি উপ-প্রশ্ন ক., খ., গ. থাকবে (ক [২], খ [৪], গ [৪], কোনো ঘ থাকবে না)। উদাহরণ content:\n"উদ্দীপকের তথ্য বা সমীকরণ...\\nক. ... [২]\\nখ. ... [৪]\\nগ. ... [৪]"`;
+    }
+    if (category === 'bangla_1st') {
+      return `বাংলা ১ম পত্রের (সাহিত্য) সৃজনশীল প্রশ্ন (CQ) তৈরি করবে। নির্বাচিত গদ্য/পদ্য/উপন্যাস/নাটকের মূলভাব ও চরিত্র অনুযায়ী সাহিত্যিক দৃশ্যকল্পমূলক উদ্দীপক এবং নিচে ক. [১] (পাঠ্য তথ্য/শব্দার্থ), খ. [২] (চরণ/উক্তি ব্যাখ্যা), গ. [৩] (সাদৃশ্য/বৈসাদৃশ্য প্রয়োগ), ঘ. [৪] (তুলনামূলক বিশ্লেষণ) থাকবে।`;
+    }
+    return `শুধুমাত্র সৃজনশীল প্রশ্ন (CQ) তৈরি করবে। প্রতিটি প্রশ্নের "content"-এ সরাসরি উদ্দীপক ("সৃজনশীল প্রশ্ন ১" বা "উদ্দীপক:" শিরোনাম ছাড়া) এবং নিচে আলাদা ৪টি লাইনে ক., খ., গ., ঘ. উপ-প্রশ্ন থাকবে। উদাহরণ content:\n"উদ্দীপকের দৃশ্যকল্প বা তথ্য...\\nক. জ্ঞানমূলক প্রশ্ন? [১]\\nখ. অনুধাবনমূলক প্রশ্ন? [২]\\nগ. প্রয়োগমূলক প্রশ্ন? [৩]\\nঘ. উচ্চতর দক্ষতামূলক প্রশ্ন? [৪]"`;
+  })();
+
   const formatGuideMap: Record<QuestionSubCategory, string> = {
-    creative:
-      category === 'math'
-        ? `শুধুমাত্র গণিত সৃজনশীল প্রশ্ন (CQ) তৈরি করবে। প্রতিটি প্রশ্নে বাস্তবসম্মত উদ্দীপক ও ঠিক ৩টি উপ-প্রশ্ন ক., খ., গ. থাকবে (ক [২], খ [৪], গ [৪], কোনো ঘ থাকবে না)। উদাহরণ content:\n"উদ্দীপকের তথ্য বা সমীকরণ...\\nক. ... [২]\\nখ. ... [৪]\\nগ. ... [৪]"`
-        : category === 'bangla_2nd'
-          ? `বাংলা ২য় পত্রের নির্মিতি ও রচনামূলক প্রশ্ন তৈরি করবে (যেমন: সারাংশ/সারমর্ম, ভাব-সম্প্রসারণ, অনুচ্ছেদ রচনা, ব্যক্তিগত পত্র / আবেদনপত্র, সংবাদ প্রতিবেদন বা প্রবন্ধ রচনার প্রশ্ন ও পূর্ণমান)। কোনো অবস্থাতেই সৃজনশীল (উদ্দীপক + ক, খ, গ, ঘ) তৈরি করবে না এবং উত্তর লিখবে না!`
-          : category === 'bangla_1st'
-            ? `বাংলা ১ম পত্রের (সাহিত্য) সৃজনশীল প্রশ্ন (CQ) তৈরি করবে। নির্বাচিত গদ্য/পদ্য/উপন্যাস/নাটকের মূলভাব ও চরিত্র অনুযায়ী সাহিত্যিক দৃশ্যকল্পমূলক উদ্দীপক এবং নিচে ক. [১] (পাঠ্য তথ্য/শব্দার্থ), খ. [২] (চরণ/উক্তি ব্যাখ্যা), গ. [৩] (সাদৃশ্য/বৈসাদৃশ্য প্রয়োগ), ঘ. [৪] (তুলনামূলক বিশ্লেষণ) থাকবে।`
-            : category === 'english_1st'
-              ? `Generate ONLY NCTB English 1st Paper Seen/Unseen Reading Passage Test items (a 150-220 word passage from the unit followed by MCQ / Comprehension Questions / Gap Filling — 100% in English, NO Bengali, NO answers, NO ক/খ/গ/ঘ).`
-              : category === 'english_2nd'
-                ? `Generate ONLY NCTB English 2nd Paper Composition items (CV with cover letter, Formal Application, Email, Paragraph, or Composition prompt with marks — 100% in English, NO Bengali, NO answers, NO ক/খ/গ/ঘ).`
-                : `শুধুমাত্র সৃজনশীল প্রশ্ন (CQ) তৈরি করবে। প্রতিটি প্রশ্নের "content"-এ সরাসরি উদ্দীপক ("সৃজনশীল প্রশ্ন ১" বা "উদ্দীপক:" শিরোনাম ছাড়া) এবং নিচে আলাদা ৪টি লাইনে ক., খ., গ., ঘ. উপ-প্রশ্ন থাকবে। উদাহরণ content:\n"উদ্দীপকের দৃশ্যকল্প বা তথ্য...\\nক. জ্ঞানমূলক প্রশ্ন? [১]\\nখ. অনুধাবনমূলক প্রশ্ন? [২]\\nগ. প্রয়োগমূলক প্রশ্ন? [৩]\\nঘ. উচ্চতর দক্ষতামূলক প্রশ্ন? [৪]"`,
+    creative: creativeGuideText,
     short:
       category === 'english_1st'
         ? `Generate ONLY English 1st Paper Guided Writing / Information Transfer / Matching / Rearranging items (100% in English, no answers, no CQ, no MCQ).`
@@ -754,6 +777,29 @@ function buildCategoryPrompt(
     - ইংরেজি হলে সহজ ও নির্ভুল ইংরেজিতে ঠিক পূর্ণ-নম্বর উপযোগী উত্তর।`
     : `- কোনো অবস্থাতেই প্রশ্নের উত্তর বা উত্তরমালা লিখবে না।`;
 
+  const importantDirectiveText = input.importantOnly
+    ? `\n[★ অতি গুরুত্বপূর্ণ প্রশ্ন নির্বাচন ও বোর্ড প্রশ্ন বিশ্লেষণ মোড — সক্রিয়]:
+• ঢাকা, রাজশাহী, চট্টগ্রাম, কুমিল্লা, যশোর, বরিশাল, সিলেট, দিনাজপুর, ময়মনসিংহ ও মাদ্রাসা বোর্ডের বিগত বছরের (SSC/JSC/HSC/Dakhil ও স্কুল নির্বাচনি পরীক্ষা) বারবার আসা বোর্ড প্রশ্নগুলো গভীরভাবে বিশ্লেষণ করবে।
+• কম গুরুত্বপূর্ণ বা অপ্রচলিত প্রশ্ন বাদ দিয়ে **কেবল পরীক্ষার জন্য ১০০% কমন উপযোগী, সর্বোচ্চ গুরুত্বপূর্ণ (Top Most Important / Repeated Board Pattern) প্রশ্নগুলোই** তৈরি করবে।
+• অধ্যায়ের সবচেয়ে গুরুত্বপূর্ণ সূত্র, উপপাদ্য, মূলভাব, চিত্রভিত্তিক ও সর্বাধিক পরীক্ষিত টপিককে অগ্রাধিকার দেবে।${
+        Array.isArray(input.boardReferenceSamples) && input.boardReferenceSamples.length > 0
+          ? `\n• প্রশ্নব্যাংকে সংরক্ষিত বাস্তব বোর্ড প্রশ্নসমূহের নমুনা (এগুলোর ধরন, টপিক ও গুরুত্ব বিশ্লেষণ করে অনুরূপ বোর্ড-মানের গুরুত্বপূর্ণ প্রশ্ন তৈরি করবে, হুবহু কপি নয়):\n${input.boardReferenceSamples
+              .slice(0, 15)
+              .map((s, idx) => `  [${idx + 1}] ${s}`)
+              .join('\n')}`
+          : ''
+      }`
+    : '';
+
+  const cqSubAnswerNote =
+    subCat === 'creative' && cqSubMode === 'g_only'
+      ? '\n  • যেহেতু প্রশ্নে **শুধুমাত্র গ নং** চাওয়া হয়েছে, তাই উত্তরে শুধু **গ.** অংশের পূর্ণাঙ্গ বোর্ড-মান হ্যান্ডনোট উত্তর লিখবে (ক, খ বা ঘ-এর উত্তর লিখবে না)।'
+      : subCat === 'creative' && cqSubMode === 'gh_only'
+        ? '\n  • যেহেতু প্রশ্নে **শুধুমাত্র ঘ নং** চাওয়া হয়েছে, তাই উত্তরে শুধু **ঘ.** অংশের পূর্ণাঙ্গ বোর্ড-মান হ্যান্ডনোট উত্তর লিখবে (ক, খ বা গ-এর উত্তর লিখবে না)।'
+        : subCat === 'creative' && cqSubMode === 'g_gh'
+          ? '\n  • যেহেতু প্রশ্নে **শুধুমাত্র গ ও ঘ নং** চাওয়া হয়েছে, তাই উত্তরে শুধু **গ.** এবং **ঘ.** অংশের পূর্ণাঙ্গ বোর্ড-মান হ্যান্ডনোট উত্তর লিখবে (ক বা খ-এর উত্তর লিখবে না)।'
+          : '';
+
   return `তুমি বাংলাদেশ জাতীয় শিক্ষাক্রম ও পাঠ্যপুস্তক বোর্ড (NCTB) ও NTRCA-এর সিনিয়র প্রশ্নপ্রণেতা।
 শ্রেণি: ${input.className || '৯-১০'} শ্রেণি
 বিষয়: ${subj}
@@ -762,13 +808,13 @@ ${input.topicPrompt?.trim() ? `বিশেষ টপিক / নির্দে
 ব্যাচ নং: ${batchIndex + 1} — অধ্যায়ের ${batchIndex === 0 ? 'প্রথমার্ধ ও মূল ধারণা' : batchIndex === 1 ? 'দ্বিতীয়ার্ধ, সূত্র ও প্রয়োগ' : 'বিশেষ উদাহরণ, ব্যতিক্রম ও গভীর বিশ্লেষণ'} অংশ থেকে সম্পূর্ণ নতুন ও বৈচিত্র্যপূর্ণ প্রশ্ন তৈরি করবে।
 ${avoidQuestions.length > 0 ? `সতর্কতা (পুনরাবৃত্তি নিষিদ্ধ): নিচের ইতিমধ্যে তৈরি প্রশ্নগুলোর কোনোটিই বা কাছাকাছি কোনো প্রশ্ন আর লিখবে না:\n${avoidQuestions.slice(-45).map((q, idx) => `${idx + 1}. ${q.slice(0, 120)}`).join('\n')}` : ''}
 
-${diffDesc}
+${diffDesc}${importantDirectiveText}
 
 কঠোরতম নির্দেশনা:
 - নিচের নির্দিষ্ট ধরনের প্রশ্ন **ঠিক ${batchCount}টি** তৈরি করবে (১টিও কম নয়, ১টিও বেশি নয়):
   ${formatGuideMap[subCat]}
 ${diagramCount > 0 ? `- এর মধ্যে **প্রায় ${diagramCount}টি প্রশ্ন চিত্রভিত্তিক (৪০%)** রাখবে এবং সেই প্রশ্নগুলোর "diagramDescription" ফিল্ডে পাঠ্যবই/বোর্ডের আসল চিত্রটির বিস্তারিত বিবরণ লিখবে (কোন অংশে A, B, C, D বসবে তা স্পষ্ট উল্লেখসহ)। বাকি প্রশ্নগুলোতে চিত্র রাখবে না।\n` : '- কোন প্রশ্নেই চিত্র বা diagramDescription দিবে না ("diagramDescription": "" রাখবে)।\n'}- প্রতিটি প্রশ্নের "content"-এর শুরুতে কোনো ক্রমিক নম্বর ("১।", "২।") লিখবে না।
-${answerDirectiveText}
+${answerDirectiveText}${cqSubAnswerNote}
 
 ${standards}
 
@@ -934,6 +980,8 @@ export async function generateAssistantQuestionsStructured(
       includeAnswers: Boolean(input.includeAnswers),
       diagramQuestionTypes: input.diagramQuestionTypes,
       focusInstruction: input.topicPrompt || '',
+      importantOnly: Boolean(input.importantOnly),
+      boardReferenceSamples: input.boardReferenceSamples,
       selectedBoardItems: input.selectedBoardItems,
     });
     return {

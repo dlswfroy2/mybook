@@ -59,6 +59,8 @@ export interface GeneratePracticeQuestionsInput {
   diagramQuestionTypes?: Array<'creative' | 'short' | 'mcq'>;
   focusInstruction?: string;
   includeAnswers?: boolean;
+  importantOnly?: boolean;
+  boardReferenceSamples?: string[];
   selectedBoardItems?: SelectedBoardItemInput[];
 }
 
@@ -416,7 +418,20 @@ Output strictly in JSON format (no markdown backticks):
     includeAnswers: shouldIncludeAnswers,
   });
 
-  prompt = `${prompt}\n\n${standardsBlock}`;
+  const importantPromptBlock = input.importantOnly
+    ? `\n\n[★ অতি গুরুত্বপূর্ণ বোর্ড প্রশ্ন বিশ্লেষণ মোড — সক্রিয়]:
+- সকল শিক্ষা বোর্ডে (ঢাকা, রাজশাহী, চট্টগ্রাম, কুমিল্লা, যশোর, বরিশাল, সিলেট, দিনাজপুর, ময়মনসিংহ ও মাদ্রাসা বোর্ড) বারবার আসা ও নির্বাচনি পরীক্ষায় সর্বাধিক কমনযোগ্য প্রশ্নগুলো বিশ্লেষণ করে **শুধু অতি গুরুত্বপূর্ণ বোর্ড-মানের প্রশ্নগুলোই** তৈরি করবে।
+- কম গুরুত্বপূর্ণ অংশ এড়িয়ে সবচেয়ে বেশি নম্বর-উপযোগী ও কমন-সম্ভাবনাময় টপিক থেকে প্রশ্ন দিবে।${
+        Array.isArray(input.boardReferenceSamples) && input.boardReferenceSamples.length > 0
+          ? `\n- প্রশ্নব্যাংকের বোর্ড নমুনা (ধরন ও গুরুত্ব বিশ্লেষণের জন্য, হুবহু কপি নয়):\n${input.boardReferenceSamples
+              .slice(0, 12)
+              .map((s, idx) => `  [${idx + 1}] ${s}`)
+              .join('\n')}`
+          : ''
+      }`
+    : '';
+
+  prompt = `${prompt}${importantPromptBlock}\n\n${standardsBlock}`;
 
   const availableKeys = getAvailableApiKeys();
   const candidateModels = Array.from(

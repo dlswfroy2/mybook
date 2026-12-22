@@ -353,8 +353,8 @@ export function formatQuestionToBoardStandardHtml(
   const looksLikeEnglishMcq = isEnglish && (isExplicitMcq || (hasEngA && hasEngB && hasEngC && hasEngD));
 
   // In Bangladesh NCTB, CQ with ক, খ, গ, ঘ is strictly for Bengali medium subjects (Bangla, Math, Science, Religion, BGS).
-  // English 1st and English 2nd NEVER have ক, খ, গ, ঘ!
-  const isCq = !isEnglish && (isExplicitCq || (!looksLikeBengaliMcq && hasK && hasKh));
+  // Support full CQ (ক-ঘ) as well as partial CQ (গ only, ঘ only, or গ ও ঘ).
+  const isCq = !isEnglish && (isExplicitCq || (!looksLikeBengaliMcq && ((hasK && hasKh) || hasG || hasGh)));
 
   // 1. MCQ Question Format (Row Grid, ZERO individual marks!)
   if (looksLikeBengaliMcq && !isCq) {
@@ -428,18 +428,22 @@ export function formatQuestionToBoardStandardHtml(
 </div>`;
   }
 
-  // 2. Creative Question (CQ): Stimulus + ক, খ, গ, (ঘ) with Marks ১, ২, ৩, ৪ or ২, ৪, ৪
+  // 2. Creative Question (CQ): Stimulus + ক, খ, গ, (ঘ) — or partial CQ (গ / ঘ / গ ও ঘ)
   if (isCq) {
-    const regK = /(?:^|[\n\r\s>]|<br\s*\/?>|<p[^>]*>)\s*(?=\(?ক[.)\]]|\(ক\))/i;
-    const matchK = clean.search(regK);
-    const stimulus = matchK !== -1 ? clean.substring(0, matchK).trim() : clean;
-    const subPart = matchK !== -1 ? clean.substring(matchK) : '';
+    const regFirstSub = /(?:^|[\n\r\s>]|<br\s*\/?>|<p[^>]*>)\s*(?=\(?[কখগঘ][.)\]]|\([কখগঘ]\))/i;
+    const matchFirstSub = clean.search(regFirstSub);
+    const stimulus = matchFirstSub !== -1 ? clean.substring(0, matchFirstSub).trim() : clean;
+    const subPart = matchFirstSub !== -1 ? clean.substring(matchFirstSub) : '';
 
-    const extractPart = (currentM: string, nextM?: string) => {
-      const effectiveNextM = (nextM === 'ঘ' && !hasGh) ? undefined :
-                             (nextM === 'গ' && !hasG) ? undefined : nextM;
-      const nextPattern = effectiveNextM
-        ? `(?:^|[\\n\\r\\s>]|<br\\s*\\/?>|<p[^>]*>)\\s*(?:\\(?${effectiveNextM}[.)\\]]|\\(${effectiveNextM}\\))`
+    const extractPart = (currentM: string, nextLetters: string[] = []) => {
+      const presentNext = nextLetters.filter((nl) => {
+        if (nl === 'খ') return hasKh;
+        if (nl === 'গ') return hasG;
+        if (nl === 'ঘ') return hasGh;
+        return false;
+      });
+      const nextPattern = presentNext.length > 0
+        ? `(?:^|[\\n\\r\\s>]|<br\\s*\\/?>|<p[^>]*>)\\s*(?:\\(?[${presentNext.join('')}][.)\\]]|\\([${presentNext.join('')}]\\))`
         : '$';
       const reg = new RegExp(
         `(?:^|[\\n\\r\\s>]|<br\\s*\\/?>|<p[^>]*>)\\s*(?:\\(?${currentM}[.)\\]]|\\(${currentM}\\))\\s*([\\s\\S]*?)(?=${nextPattern})`,
@@ -454,10 +458,10 @@ export function formatQuestionToBoardStandardHtml(
       return { text };
     };
 
-    const partA = extractPart('ক', 'খ');
-    const partB = extractPart('খ', 'গ');
-    const partC = extractPart('গ', hasGh ? 'ঘ' : undefined);
-    const partD = hasGh ? extractPart('ঘ', undefined) : null;
+    const partA = hasK ? extractPart('ক', ['খ', 'গ', 'ঘ']) : null;
+    const partB = hasKh ? extractPart('খ', ['গ', 'ঘ']) : null;
+    const partC = hasG ? extractPart('গ', ['ঘ']) : null;
+    const partD = hasGh ? extractPart('ঘ', []) : null;
 
     return `<div class="cq-item font-kalpurush" style="margin: 0; break-inside: avoid; -webkit-column-break-inside: avoid; page-break-inside: avoid; display: block;">
   <p class="cq-stimulus" style="margin: 0; line-height: 1.6; text-align: justify; display: block;">
