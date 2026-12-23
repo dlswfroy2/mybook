@@ -800,6 +800,13 @@ const ShortBankTableRow = React.memo(function ShortBankTableRow({
   );
 });
 
+/** Auto NCTB subject code lookup for multiple subjects */
+function getAutoSubjectCodes(classId: string, subjects: string[]): string {
+  return Array.from(
+    new Set(subjects.map(s => getAutoSubjectCode(classId, s)).filter(Boolean))
+  ).join(', ');
+}
+
 /** Auto NCTB subject code lookup (editable in Print Setup) */
 function getAutoSubjectCode(classId: string, subject: string): string {
   const s = (subject || '').trim().toLowerCase();
@@ -1054,6 +1061,8 @@ export default function QuestionBankPage() {
   const [institutionName, setInstitutionName] = useState('টপ গ্রেড টিউটোরিয়ালস');
   const [printClassId, setPrintClassId] = useState('10');
   const [printSubject, setPrintSubject] = useState('');
+  const [printSubjects, setPrintSubjects] = useState<string[]>([]);
+  const [subjectInstructions, setSubjectInstructions] = useState<Record<string, { creative?: string; mcq?: string; short?: string }>>({});
   const [printChapter, setPrintChapter] = useState('none');
   const [examName, setExamName] = useState('মূল্যায়ন পরীক্ষা');
   const [examTime, setExamTime] = useState('২ ঘণ্টা ৩০ মিনিট');
@@ -1416,16 +1425,75 @@ export default function QuestionBankPage() {
       .sort((a, b) => a.serialNo - b.serialNo);
   }, [filteredQuestions]);
 
-  // Selected questions objects (with session-only preparedOverrides applied)
-  const selectedQuestions = useMemo(() => {
-    return questions
-      .filter(q => selectedIds.has(q.id))
+  // Selected questions grouped by subject (first-selected subject first), preserving exact selection order
+  const selectedSubjectGroups = useMemo(() => {
+    const qMap = new Map(questions.map(q => [q.id, q]));
+    const ordered = Array.from(selectedIds)
+      .map(id => qMap.get(id))
+      .filter((q): q is BankQuestion => Boolean(q))
       .map(q => (preparedOverrides[q.id] ? { ...q, ...preparedOverrides[q.id] } : q));
-  }, [questions, selectedIds, preparedOverrides]);
 
-  const selectedMcqs = useMemo(() => selectedQuestions.filter(q => q.type === 'mcq'), [selectedQuestions]);
-  const selectedCreatives = useMemo(() => selectedQuestions.filter(q => q.type === 'creative'), [selectedQuestions]);
-  const selectedShorts = useMemo(() => selectedQuestions.filter(q => q.type === 'short'), [selectedQuestions]);
+    const groups: Array<{
+      subject: string;
+      creatives: BankQuestion[];
+      mcqs: BankQuestion[];
+      shorts: BankQuestion[];
+    }> = [];
+    const groupMap = new Map<string, (typeof groups)[number]>();
+
+    ordered.forEach(q => {
+      const subj = (q.subject || selectedSubject || 'সাধারণ').trim();
+      let grp = groupMap.get(subj);
+      if (!grp) {
+        grp = { subject: subj, creatives: [], mcqs: [], shorts: [] };
+        groupMap.set(subj, grp);
+        groups.push(grp);
+      }
+      if (q.type === 'creative') grp.creatives.push(q);
+      else if (q.type === 'mcq') grp.mcqs.push(q);
+      else grp.shorts.push(q);
+    });
+
+    return groups;
+  }, [questions, selectedIds, preparedOverrides, selectedSubject]);
+
+  // Flat lists preserving subject grouping -> type separation -> exact selection order
+  const selectedCreatives = useMemo(() => selectedSubjectGroups.flatMap(g => g.creatives), [selectedSubjectGroups]);
+  const selectedMcqs = useMemo(() => selectedSubjectGroups.flatMap(g => g.mcqs), [selectedSubjectGroups]);
+  const selectedShorts = useMemo(() => selectedSubjectGroups.flatMap(g => g.shorts), [selectedSubjectGroups]);
+  const selectedQuestions = useMemo(
+    () => selectedSubjectGroups.flatMap(g => [...g.creatives, ...g.mcqs, ...g.shorts]),
+    [selectedSubjectGroups]
+  );
+
+  // Reorder a question within its group (e.g. changing serial number 3 -> 1)
+  const handleReorderInGroup = useCallback((groupItems: BankQuestion[], fromIdx: number, toIdx: number) => {
+    if (fromIdx === toIdx || toIdx < 0 || toIdx >= groupItems.length) return;
+    const reorderedGroup = [...groupItems];
+    const [moved] = reorderedGroup.splice(fromIdx, 1);
+    reorderedGroup.splice(toIdx, 0, moved);
+
+    const groupIdSet = new Set(groupItems.map(q => q.id));
+    setSelectedIds(prev => {
+      const prevArr = Array.from(prev);
+      let gPtr = 0;
+      const nextArr = prevArr.map(id => (groupIdSet.has(id) ? reorderedGroup[gPtr++].id : id));
+      return new Set(nextArr);
+    });
+  }, []);
+
+  // Remove a question from the prepared paper (session-only, does not delete from question bank)
+  const handleRemoveFromPrepared = useCallback((id: string) => {
+    setSelectedIds(prev => {
+      const next = new Set(prev);
+      next.delete(id);
+      return next;
+    });
+    if (editingPreparedId === id) {
+      setEditingPreparedId(null);
+    }
+    toast({ title: 'প্রশ্নটি প্রশ্নপত্র থেকে সরানো হয়েছে' });
+  }, [editingPreparedId, toast]);
 
   // Selection handlers (memoized so toggling 1 checkbox never re-renders unrelated rows)
   const toggleSelect = useCallback((id: string) => {
@@ -1597,10 +1665,31 @@ export default function QuestionBankPage() {
     setShortInstruction(`সকল প্রশ্নের উত্তর দাও: ${toBengaliNumber(shortCount)} × ২ = ${toBengaliNumber(shortCount * 2)}`);
 
     setPrintClassId(selectedClass || '10');
-    setPrintSubject(selectedSubject || '');
+    const uniqueSelectedSubjects = Array.from(
+      new Set(selectedQuestions.map(q => (q.subject || '').trim()).filter(Boolean))
+    );
+    const initialSubjects = uniqueSelectedSubjects.length > 0
+      ? uniqueSelectedSubjects
+      : (selectedSubject ? [selectedSubject] : []);
+    setPrintSubjects(initialSubjects);
+    setPrintSubject(initialSubjects.join(', ') || selectedSubject || '');
     setPrintChapter(selectedChapter && selectedChapter !== 'all' ? selectedChapter : 'none');
-    // Auto-configure Subject Code & Set option
-    setSubjectCode(getAutoSubjectCode(selectedClass, selectedSubject));
+    // Auto-configure per-subject answer instructions
+    const initSubjInst: Record<string, { creative?: string; mcq?: string; short?: string }> = {};
+    selectedSubjectGroups.forEach(g => {
+      const cqN = g.creatives.length;
+      const mcqN = g.mcqs.length;
+      const shortN = g.shorts.length;
+      initSubjInst[g.subject] = {
+        creative: cqN > 0 ? `যেকোনো ${toBengaliNumber(cqN)}টি প্রশ্নের উত্তর দাও: ${toBengaliNumber(cqN)} × ১০ = ${toBengaliNumber(cqN * 10)}` : '',
+        mcq: mcqN > 0 ? `সকল প্রশ্নের উত্তর দাও: ${toBengaliNumber(mcqN)} × ১ = ${toBengaliNumber(mcqN)}` : '',
+        short: shortN > 0 ? `সকল প্রশ্নের উত্তর দাও: ${toBengaliNumber(shortN)} × ২ = ${toBengaliNumber(shortN * 2)}` : '',
+      };
+    });
+    setSubjectInstructions(initSubjInst);
+
+    // Auto-configure Subject Code for all selected subjects & Set option
+    setSubjectCode(getAutoSubjectCodes(selectedClass, initialSubjects));
     setActiveSetPreview('ক');
     if (hasMcq && !hasCq && !hasShort) {
       setQuestionSetOption(prev => (prev === 'none' || prev === 'খ' || prev === 'গ' || prev === 'ঘ' ? prev : 'all4'));
@@ -1775,6 +1864,22 @@ export default function QuestionBankPage() {
 
   // Confirm setup and go to final 2-column print paper
   const handleConfirmAndProceedToPrint = () => {
+    const hasVisibleCq = includeCreative && selectedCreatives.length > 0;
+    const hasVisibleMcq = includeMcq && selectedMcqs.length > 0;
+    const hasVisibleShort = includeShort && selectedShorts.length > 0;
+    if (!hasVisibleCq && !hasVisibleMcq && !hasVisibleShort && selectedQuestions.length > 0) {
+      setIncludeCreative(selectedCreatives.length > 0);
+      setIncludeMcq(selectedMcqs.length > 0);
+      setIncludeShort(selectedShorts.length > 0);
+      const totalM = (selectedCreatives.length * 10) + (selectedMcqs.length * 1) + (selectedShorts.length * 2);
+      setExamTotalMarks(toBengaliNumber(totalM));
+      const uniqueSubs = Array.from(new Set(selectedQuestions.map(q => (q.subject || '').trim()).filter(Boolean)));
+      if (uniqueSubs.length > 0) {
+        setPrintSubjects(uniqueSubs);
+        setPrintSubject(uniqueSubs.join(', '));
+        setSubjectCode(getAutoSubjectCodes(printClassId || selectedClass, uniqueSubs));
+      }
+    }
     setSetupModalOpen(false);
     setPreparedModalOpen(false);
     setIsPrintView(true);
@@ -2001,7 +2106,7 @@ export default function QuestionBankPage() {
       selectedMcqs.length > 0 &&
       (questionSetOption === 'all4' || (questionSetOption === 'auto' && isOnlyMcq));
 
-    const resolvedSingleSet = questionSetOption === 'auto' ? 'ক' : questionSetOption;
+    const resolvedSingleSet = (questionSetOption === 'auto' || questionSetOption === 'all4') ? 'ক' : questionSetOption;
     const allSetsList: Array<'ক' | 'খ' | 'গ' | 'ঘ'> = ['ক', 'খ', 'গ', 'ঘ'];
     const setsToRender: Array<{ label: string; setIndex: number }> = all4SetsActive
       ? allSetsList.map((lbl, idx) => ({ label: lbl, setIndex: idx }))
@@ -2206,7 +2311,7 @@ export default function QuestionBankPage() {
             </h2>
             <div className="flex justify-center items-center gap-4 sm:gap-8 text-xs font-bold mt-1 px-2 flex-wrap text-black">
               <span>শ্রেণি: {CLASSES.find(c => c.id === printClassId)?.label || printClassId} শ্রেণি</span>
-              <span>বিষয়: {printSubject || selectedSubject}</span>
+              <span>বিষয়: {printSubjects.length > 0 ? printSubjects.join(', ') : (printSubject || selectedSubject)}</span>
               {subjectCode.trim() && <span>বিষয় কোড: {toBengaliNumber(subjectCode.trim())}</span>}
               {printChapter && printChapter !== 'none' && <span>অধ্যায়: {printChapter}</span>}
             </div>
@@ -2246,6 +2351,141 @@ export default function QuestionBankPage() {
               ? "columns-1 md:columns-2 print:columns-2 [column-rule:0.5pt_solid_black]" 
               : "columns-1 print:columns-1"
           )}>
+            {selectedSubjectGroups.length > 1 ? (
+              selectedSubjectGroups
+                .filter(sGroup =>
+                  (includeCreative && sGroup.creatives.length > 0) ||
+                  (includeMcq && sGroup.mcqs.length > 0) ||
+                  (includeShort && sGroup.shorts.length > 0)
+                )
+                .map((sGroup, sgIdx) => (
+                <div key={`print-subj-${sGroup.subject}-${sgIdx}`} className="subject-group-block mb-3">
+                  <div className="text-center font-black text-xs sm:text-sm text-black border-b-[1.5px] border-black pb-0.5 my-1.5 break-after-avoid">
+                    বিষয়: {sGroup.subject}
+                  </div>
+                  {includeCreative && sGroup.creatives.length > 0 && (() => {
+                    const cqInst = subjectInstructions[sGroup.subject]?.creative ?? creativeSections[0]?.instruction ?? creativeInstruction;
+                    return (
+                    <div className="section-block mb-2">
+                      {(!isSingleTypeExam || cqInst) && (
+                        <div className="section-header text-center my-1 break-after-avoid break-inside-avoid">
+                          {!isSingleTypeExam && (
+                            <div className="inline-block font-black text-xs sm:text-sm text-black border-b border-black pb-0.5">
+                              {creativeTitle || 'সৃজনশীল প্রশ্ন'}
+                            </div>
+                          )}
+                          {cqInst && (
+                            <div className="text-[11px] font-bold italic text-slate-800 mt-0.5">
+                              [{cqInst}]
+                            </div>
+                          )}
+                        </div>
+                      )}
+                      <div className="space-y-1">
+                        {sGroup.creatives.map((q, idx) => (
+                          <div key={q.id} className="question-item break-inside-avoid text-xs sm:text-[13px] leading-relaxed mb-1">
+                            <div className="flex items-start gap-1.5">
+                              <span className="font-black text-sm shrink-0">{toBengaliNumber(idx + 1)}।</span>
+                              <div className="flex-1 math-rendered">
+                                {renderCreativeWithDiagram(q.content, sGroup.subject, q.imageUrl)}
+                                {includeBoardTagInPrint && formatBoardTag(q) && (
+                                  <span className="inline-block text-[10px] font-bold text-slate-700 mt-0.5">
+                                    [{formatBoardTag(q)}]
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                    );
+                  })()}
+                  {includeMcq && sGroup.mcqs.length > 0 && (() => {
+                    const mInst = subjectInstructions[sGroup.subject]?.mcq ?? mcqInstruction;
+                    return (
+                    <div className="section-block mb-2">
+                      {(!isSingleTypeExam || mInst) && (
+                        <div className="section-header text-center my-1 break-after-avoid break-inside-avoid">
+                          {!isSingleTypeExam && (
+                            <div className="inline-block font-black text-xs sm:text-sm text-black border-b border-black pb-0.5">
+                              {mcqTitle || 'বহুনির্বাচনী প্রশ্ন'}
+                            </div>
+                          )}
+                          {mInst && (
+                            <div className="text-[11px] font-bold italic text-slate-800 mt-0.5">
+                              [{mInst}]
+                            </div>
+                          )}
+                        </div>
+                      )}
+                      <div className="space-y-1">
+                        {(all4SetsActive ? shuffleMcqsForSet(sGroup.mcqs, activeSet.setIndex) : sGroup.mcqs).map((q, idx) => (
+                          <div key={`${activeSet.label || 's'}-${q.id}`} className="question-item break-inside-avoid text-xs leading-normal mb-1">
+                            <div className="flex items-start gap-1.5">
+                              <span className="font-black shrink-0 text-xs">{toBengaliNumber(idx + 1)}।</span>
+                              <div className="flex-1 math-rendered">
+                                {renderMcqFormatted(q.content, q.options, q.imageUrl)}
+                                {includeBoardTagInPrint && formatBoardTag(q) && (
+                                  <span className="inline-block text-[10px] font-bold text-black mt-0.5">
+                                    [{formatBoardTag(q)}]
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                    );
+                  })()}
+                  {includeShort && sGroup.shorts.length > 0 && (() => {
+                    const sInst = subjectInstructions[sGroup.subject]?.short ?? shortInstruction;
+                    return (
+                    <div className="section-block mb-2">
+                      {(!isSingleTypeExam || sInst) && (
+                        <div className="section-header text-center my-1 break-after-avoid break-inside-avoid">
+                          {!isSingleTypeExam && (
+                            <div className="inline-block font-black text-xs sm:text-sm text-black border-b border-black pb-0.5">
+                              {shortTitle || 'সংক্ষিপ্ত প্রশ্ন'}
+                            </div>
+                          )}
+                          {sInst && (
+                            <div className="text-[11px] font-bold italic text-slate-800 mt-0.5">
+                              [{sInst}]
+                            </div>
+                          )}
+                        </div>
+                      )}
+                      <div className="space-y-1">
+                        {sGroup.shorts.map((q, idx) => (
+                          <div key={q.id} className="question-item break-inside-avoid text-xs sm:text-[13px] leading-relaxed mb-1">
+                            <div className="flex items-start gap-1.5">
+                              <span className="font-black shrink-0 text-xs">{toBengaliNumber(idx + 1)}।</span>
+                              <div className="flex-1 math-rendered">
+                                <div dangerouslySetInnerHTML={{ __html: formatContentWithBoardMarks(q.content, { isShortQuestion: true }) }} />
+                                {q.imageUrl && (
+                                  <div className="my-1.5 flex justify-center break-inside-avoid">
+                                    <img src={q.imageUrl} alt="প্রশ্নের চিত্র" className="print-diagram-img max-w-[92%] max-h-36 print:max-h-28 object-contain" />
+                                  </div>
+                                )}
+                                {includeBoardTagInPrint && formatBoardTag(q) && (
+                                  <span className="inline-block text-[10px] font-bold text-black mt-0.5">
+                                    [{formatBoardTag(q)}]
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                    );
+                  })()}
+                </div>
+              ))
+            ) : (
+            <>
             {/* Section 1: Creative Questions (CQ) - Supports multiple sections (ক, খ, গ, ঘ বিভাগ) */}
             {includeCreative && selectedCreatives.length > 0 && creativeSections.filter(sec => !(sec.fromQ === 0 && sec.toQ === 0)).map((sec, secIdx) => {
               const startIdx = Math.max(0, (sec.fromQ || 1) - 1);
@@ -2255,7 +2495,7 @@ export default function QuestionBankPage() {
               if (secQuestions.length === 0) return null;
 
               const activeSections = creativeSections.filter(s => !(s.fromQ === 0 && s.toQ === 0));
-              const showHeader = !isSingleTypeExam || activeSections.length > 1 || creativeSections.some(s => s.fromQ === 0 && s.toQ === 0);
+              const showHeader = !isSingleTypeExam || activeSections.length > 1 || Boolean(sec.instruction) || creativeSections.some(s => s.fromQ === 0 && s.toQ === 0);
 
               return (
                 <div key={sec.id || secIdx} className="section-block mb-2">
@@ -2388,6 +2628,8 @@ export default function QuestionBankPage() {
                   })}
                 </div>
               </div>
+            )}
+            </>
             )}
           </div>
         </div>
@@ -3142,7 +3384,14 @@ export default function QuestionBankPage() {
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <div className="space-y-1">
                   <label className="font-bold text-slate-700">শ্রেণি</label>
-                  <Select value={printClassId} onValueChange={setPrintClassId}>
+                  <Select
+                    value={printClassId}
+                    onValueChange={(val) => {
+                      setPrintClassId(val);
+                      const subs = printSubjects.length > 0 ? printSubjects : [selectedSubject].filter(Boolean);
+                      setSubjectCode(getAutoSubjectCodes(val, subs));
+                    }}
+                  >
                     <SelectTrigger className="h-8 font-bold text-xs bg-white"><SelectValue /></SelectTrigger>
                     <SelectContent className="font-kalpurush z-[120]">
                       {CLASSES.map(c => (
@@ -3154,17 +3403,19 @@ export default function QuestionBankPage() {
                   </Select>
                 </div>
                 <div className="space-y-1">
-                  <label className="font-bold text-slate-700">বিষয়</label>
+                  <label className="font-bold text-slate-700">মূল বিষয়</label>
                   <Select
-                    value={printSubject || selectedSubject}
+                    value={printSubjects[0] || printSubject || selectedSubject}
                     onValueChange={(val) => {
-                      setPrintSubject(val);
-                      setSubjectCode(getAutoSubjectCode(printClassId, val));
+                      const next = Array.from(new Set([val, ...printSubjects.filter(s => s !== val)]));
+                      setPrintSubjects(next);
+                      setPrintSubject(next.join(', '));
+                      setSubjectCode(getAutoSubjectCodes(printClassId, next));
                     }}
                   >
                     <SelectTrigger className="h-8 font-bold text-xs bg-white"><SelectValue /></SelectTrigger>
                     <SelectContent className="font-kalpurush z-[120]">
-                      {Array.from(new Set([...availableSubjects, selectedSubject, printSubject].filter(Boolean))).map(sub => (
+                      {Array.from(new Set([...availableSubjects, selectedSubject, ...printSubjects].filter(Boolean))).map(sub => (
                         <SelectItem key={sub} value={sub} className="text-xs font-bold">
                           {sub}
                         </SelectItem>
@@ -3189,6 +3440,50 @@ export default function QuestionBankPage() {
                   </Select>
                 </div>
               </div>
+              {/* Multiple Subjects Selection */}
+              <div className="p-2.5 rounded-lg bg-white border border-indigo-200 space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="font-black text-indigo-900 text-[11px]">
+                    একসাথে একাধিক বিষয় সিলেক্ট করুন (ঐচ্ছিক):
+                  </label>
+                  {printSubjects.length > 0 && (
+                    <span className="text-[10px] font-bold text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded-full border border-indigo-200">
+                      নির্বাচিত: {printSubjects.join(', ')}
+                    </span>
+                  )}
+                </div>
+                <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto">
+                  {Array.from(new Set([...availableSubjects, selectedSubject, ...printSubjects].filter(Boolean))).map(sub => {
+                    const isChecked = printSubjects.includes(sub);
+                    return (
+                      <button
+                        key={sub}
+                        type="button"
+                        onClick={() => {
+                          setPrintSubjects(prev => {
+                            const exists = prev.includes(sub);
+                            const next = exists ? prev.filter(s => s !== sub) : [...prev, sub];
+                            setPrintSubject(next.join(', ') || selectedSubject || '');
+                            const targetSubs = next.length > 0 ? next : [selectedSubject].filter(Boolean);
+                            setSubjectCode(getAutoSubjectCodes(printClassId, targetSubs));
+                            return next;
+                          });
+                        }}
+                        className={cn(
+                          'px-2 py-1 rounded-md text-[11px] font-bold border transition-all flex items-center gap-1',
+                          isChecked
+                            ? 'bg-indigo-600 text-white border-indigo-600 shadow-2xs'
+                            : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-indigo-50'
+                        )}
+                      >
+                        <span>{isChecked ? '✓' : '+'}</span>
+                        <span>{sub}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <div className="space-y-1">
                   <label className="font-bold text-slate-700">পরীক্ষার সময়</label>
@@ -3332,6 +3627,116 @@ export default function QuestionBankPage() {
                 </div>
               </div>
             </div>
+
+            {/* Per-Subject Answer Count & Instructions (when multiple subjects are selected) */}
+            {selectedSubjectGroups.length > 1 && (
+              <div className="p-3 rounded-xl border border-indigo-300 bg-indigo-50/40 space-y-2.5">
+                <div className="font-black text-xs text-indigo-950">
+                  বিষয়ভিত্তিক উত্তর দেওয়ার নির্দেশনা (কোন বিষয়ে কয়টি প্রশ্নের উত্তর দিবে)
+                </div>
+                <div className="space-y-2">
+                  {selectedSubjectGroups.map(g => {
+                    const inst = subjectInstructions[g.subject] || {};
+                    return (
+                      <div key={`inst-${g.subject}`} className="p-2.5 rounded-lg bg-white border border-indigo-200 space-y-2">
+                        <div className="font-black text-xs text-indigo-900 flex items-center justify-between">
+                          <span>বিষয়: {g.subject}</span>
+                          <span className="text-[10px] font-bold text-slate-500">
+                            মোট: {toBengaliNumber(g.creatives.length + g.mcqs.length + g.shorts.length)}টি
+                          </span>
+                        </div>
+                        {g.creatives.length > 0 && (
+                          <div className="space-y-1">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-[11px] font-bold text-slate-700">সৃজনশীল ({toBengaliNumber(g.creatives.length)}টি):</span>
+                              <select
+                                value=""
+                                onChange={e => {
+                                  const n = Number(e.target.value);
+                                  if (!n) return;
+                                  const txt = `যেকোনো ${toBengaliNumber(n)}টি প্রশ্নের উত্তর দাও: ${toBengaliNumber(n)} × ১০ = ${toBengaliNumber(n * 10)}`;
+                                  setSubjectInstructions(prev => ({ ...prev, [g.subject]: { ...prev[g.subject], creative: txt } }));
+                                }}
+                                className="h-6 text-[10px] font-bold border border-slate-300 rounded px-1.5 bg-slate-50"
+                              >
+                                <option value="">দ্রুত সেট (কয়টি উত্তর দিবে)</option>
+                                {Array.from({ length: g.creatives.length }, (_, i) => i + 1).map(n => (
+                                  <option key={n} value={n}>যেকোনো {toBengaliNumber(n)}টি ({toBengaliNumber(n * 10)} নম্বর)</option>
+                                ))}
+                              </select>
+                            </div>
+                            <Input
+                              value={inst.creative ?? ''}
+                              onChange={e => setSubjectInstructions(prev => ({ ...prev, [g.subject]: { ...prev[g.subject], creative: e.target.value } }))}
+                              placeholder="যেমন: যেকোনো ২টি প্রশ্নের উত্তর দাও: ২ × ১০ = ২০"
+                              className="h-7 text-xs font-bold"
+                            />
+                          </div>
+                        )}
+                        {g.mcqs.length > 0 && (
+                          <div className="space-y-1">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-[11px] font-bold text-slate-700">বহুনির্বাচনি ({toBengaliNumber(g.mcqs.length)}টি):</span>
+                              <select
+                                value=""
+                                onChange={e => {
+                                  const n = Number(e.target.value);
+                                  if (!n) return;
+                                  const txt = n === g.mcqs.length
+                                    ? `সকল প্রশ্নের উত্তর দাও: ${toBengaliNumber(n)} × ১ = ${toBengaliNumber(n)}`
+                                    : `যেকোনো ${toBengaliNumber(n)}টি প্রশ্নের উত্তর দাও: ${toBengaliNumber(n)} × ১ = ${toBengaliNumber(n)}`;
+                                  setSubjectInstructions(prev => ({ ...prev, [g.subject]: { ...prev[g.subject], mcq: txt } }));
+                                }}
+                                className="h-6 text-[10px] font-bold border border-slate-300 rounded px-1.5 bg-slate-50"
+                              >
+                                <option value="">দ্রুত সেট (কয়টি উত্তর দিবে)</option>
+                                {Array.from({ length: g.mcqs.length }, (_, i) => i + 1).map(n => (
+                                  <option key={n} value={n}>{toBengaliNumber(n)}টি ({toBengaliNumber(n)} নম্বর)</option>
+                                ))}
+                              </select>
+                            </div>
+                            <Input
+                              value={inst.mcq ?? ''}
+                              onChange={e => setSubjectInstructions(prev => ({ ...prev, [g.subject]: { ...prev[g.subject], mcq: e.target.value } }))}
+                              placeholder="যেমন: সকল প্রশ্নের উত্তর দাও"
+                              className="h-7 text-xs font-bold"
+                            />
+                          </div>
+                        )}
+                        {g.shorts.length > 0 && (
+                          <div className="space-y-1">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-[11px] font-bold text-slate-700">সংক্ষিপ্ত ({toBengaliNumber(g.shorts.length)}টি):</span>
+                              <select
+                                value=""
+                                onChange={e => {
+                                  const n = Number(e.target.value);
+                                  if (!n) return;
+                                  const txt = `যেকোনো ${toBengaliNumber(n)}টি প্রশ্নের উত্তর দাও: ${toBengaliNumber(n)} × ২ = ${toBengaliNumber(n * 2)}`;
+                                  setSubjectInstructions(prev => ({ ...prev, [g.subject]: { ...prev[g.subject], short: txt } }));
+                                }}
+                                className="h-6 text-[10px] font-bold border border-slate-300 rounded px-1.5 bg-slate-50"
+                              >
+                                <option value="">দ্রুত সেট (কয়টি উত্তর দিবে)</option>
+                                {Array.from({ length: g.shorts.length }, (_, i) => i + 1).map(n => (
+                                  <option key={n} value={n}>যেকোনো {toBengaliNumber(n)}টি ({toBengaliNumber(n * 2)} নম্বর)</option>
+                                ))}
+                              </select>
+                            </div>
+                            <Input
+                              value={inst.short ?? ''}
+                              onChange={e => setSubjectInstructions(prev => ({ ...prev, [g.subject]: { ...prev[g.subject], short: e.target.value } }))}
+                              placeholder="যেমন: যেকোনো ৫টি প্রশ্নের উত্তর দাও: ৫ × ২ = ১০"
+                              className="h-7 text-xs font-bold"
+                            />
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
             {/* Section 1 Setup: Creative (ক-বিভাগ, খ-বিভাগ ইত্যাদি - একাধিক বিভাগ সাপোর্ট) */}
             <div className={cn("p-3 rounded-xl border space-y-3 transition-all", includeCreative ? "bg-indigo-50/50 border-indigo-200" : "bg-slate-50 border-slate-200 opacity-70")}>
@@ -3628,7 +4033,7 @@ export default function QuestionBankPage() {
                   <Eye className="w-5 h-5 text-emerald-600" /> প্রস্তুতকৃত প্রশ্নপত্র প্রিভিউ ও সম্পাদনা
                 </DialogTitle>
                 <p className="text-[11px] font-bold text-slate-600 mt-0.5">
-                  {examName} • {selectedSubject} (শ্রেণি: {CLASSES.find(c => c.id === printClassId)?.label || toBengaliNumber(printClassId)}) • মোট নির্বাচিত: {toBengaliNumber(selectedQuestions.length)}টি
+                  {examName} • {printSubjects.length > 0 ? printSubjects.join(', ') : (printSubject || selectedSubject)} (শ্রেণি: {CLASSES.find(c => c.id === printClassId)?.label || toBengaliNumber(printClassId)}) • মোট নির্বাচিত: {toBengaliNumber(selectedQuestions.length)}টি
                 </p>
               </div>
               {canAddQuestionBank && (
@@ -3719,52 +4124,106 @@ export default function QuestionBankPage() {
               </div>
             )}
 
-            {/* Prepared Questions List grouped by type */}
-            {[
-              { title: 'সৃজনশীল প্রশ্ন', items: selectedCreatives },
-              { title: 'বহুনির্বাচনী প্রশ্ন', items: selectedMcqs },
-              { title: 'সংক্ষিপ্ত প্রশ্ন', items: selectedShorts },
-            ]
-              .filter(group => group.items.length > 0)
-              .map((group) => (
-                <div key={group.title} className="space-y-2.5">
-                  <div className="font-black text-sm text-indigo-950 border-b border-indigo-200 pb-1 flex items-center justify-between">
-                    <span>{group.title} ({toBengaliNumber(group.items.length)}টি)</span>
+            {/* Prepared Questions List grouped by Subject -> Type (Creative, MCQ, Short separate, same subject together) */}
+            {selectedSubjectGroups.map((sGroup) => (
+              <div key={sGroup.subject} className="space-y-3">
+                {selectedSubjectGroups.length > 1 && (
+                  <div className="px-3 py-1.5 rounded-lg bg-indigo-100/80 border border-indigo-300 font-black text-xs text-indigo-950 flex items-center justify-between">
+                    <span>বিষয়: {sGroup.subject}</span>
+                    <span className="text-[11px] text-indigo-700">
+                      মোট {toBengaliNumber(sGroup.creatives.length + sGroup.mcqs.length + sGroup.shorts.length)}টি প্রশ্ন
+                    </span>
                   </div>
-                  {group.items.map((q, qIdx) => {
-                    const isEditingThis = editingPreparedId === q.id;
-                    return (
-                      <div
-                        key={q.id}
-                        className={cn(
-                          'p-3.5 rounded-xl border bg-white shadow-2xs transition',
-                          isEditingThis ? 'border-indigo-500 ring-2 ring-indigo-200' : 'border-slate-200'
-                        )}
-                      >
-                        <div className="flex items-start justify-between gap-2 mb-1.5">
-                          <span className="font-black text-indigo-700 text-xs flex flex-wrap items-center gap-1.5">
-                            <span>
-                              প্রশ্ন {toBengaliNumber(qIdx + 1)}।
-                              {q.board ? ' [' + q.board + (q.year ? ' - ' + q.year : '') + ']' : ''}
-                            </span>
-                            {preparedOverrides[q.id] && (
-                              <span className="bg-amber-100 text-amber-900 border border-amber-300 px-1.5 py-0.5 rounded text-[10px] font-black">
-                                সংশোধিত (শুধু এই প্রশ্নপত্রের জন্য)
-                              </span>
+                )}
+                {[
+                  { title: 'সৃজনশীল প্রশ্ন', items: sGroup.creatives },
+                  { title: 'বহুনির্বাচনী প্রশ্ন', items: sGroup.mcqs },
+                  { title: 'সংক্ষিপ্ত প্রশ্ন', items: sGroup.shorts },
+                ]
+                  .filter(group => group.items.length > 0)
+                  .map((group) => (
+                    <div key={`${sGroup.subject}-${group.title}`} className="space-y-2.5">
+                      <div className="font-black text-sm text-indigo-950 border-b border-indigo-200 pb-1 flex items-center justify-between">
+                        <span>{group.title} ({toBengaliNumber(group.items.length)}টি)</span>
+                      </div>
+                      {group.items.map((q, qIdx) => {
+                        const isEditingThis = editingPreparedId === q.id;
+                        return (
+                          <div
+                            key={q.id}
+                            className={cn(
+                              'p-3.5 rounded-xl border bg-white shadow-2xs transition',
+                              isEditingThis ? 'border-indigo-500 ring-2 ring-indigo-200' : 'border-slate-200'
                             )}
-                          </span>
-                          {!isEditingThis && canAddQuestionBank && (
-                            <Button
-                              type="button"
-                              variant="outline"
-                              size="sm"
-                              onClick={() => startEditingPrepared(q)}
-                              className="h-7 px-2.5 text-[11px] font-black text-indigo-700 border-indigo-200 hover:bg-indigo-50 gap-1 shrink-0"
-                            >
-                              <Pencil className="w-3 h-3" /> এডিট করুন
-                            </Button>
-                          )}
-                        </div>
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                              <span className="font-black text-indigo-700 text-xs flex flex-wrap items-center gap-1.5">
+                                <span>
+                                  প্রশ্ন {toBengaliNumber(qIdx + 1)}।
+                                  {q.board ? ' [' + q.board + (q.year ? ' - ' + q.year : '') + ']' : ''}
+                                </span>
+                                {preparedOverrides[q.id] && (
+                                  <span className="bg-amber-100 text-amber-900 border border-amber-300 px-1.5 py-0.5 rounded text-[10px] font-black">
+                                    সংশোধিত (শুধু এই প্রশ্নপত্রের জন্য)
+                                  </span>
+                                )}
+                              </span>
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                {/* Serial Number / Order Change */}
+                                {group.items.length > 1 && (
+                                  <div className="flex items-center gap-1 bg-slate-100 border border-slate-200 rounded-md px-1.5 py-0.5">
+                                    <span className="text-[10px] font-bold text-slate-600">ক্রমিক:</span>
+                                    <select
+                                      value={qIdx}
+                                      onChange={e => handleReorderInGroup(group.items, qIdx, Number(e.target.value))}
+                                      className="bg-white border border-slate-300 rounded px-1 py-0.5 text-[11px] font-black text-indigo-800 outline-none cursor-pointer"
+                                      title="প্রশ্নের ক্রমিক নং পরিবর্তন করুন"
+                                    >
+                                      {group.items.map((_, posIdx) => (
+                                        <option key={posIdx} value={posIdx}>
+                                          {toBengaliNumber(posIdx + 1)}
+                                        </option>
+                                      ))}
+                                    </select>
+                                    <button
+                                      type="button"
+                                      disabled={qIdx === 0}
+                                      onClick={() => handleReorderInGroup(group.items, qIdx, qIdx - 1)}
+                                      className="px-1 text-[10px] font-black text-slate-700 hover:text-indigo-700 disabled:opacity-30"
+                                      title="উপরে নিন"
+                                    >▲</button>
+                                    <button
+                                      type="button"
+                                      disabled={qIdx === group.items.length - 1}
+                                      onClick={() => handleReorderInGroup(group.items, qIdx, qIdx + 1)}
+                                      className="px-1 text-[10px] font-black text-slate-700 hover:text-indigo-700 disabled:opacity-30"
+                                      title="নিচে নিন"
+                                    >▼</button>
+                                  </div>
+                                )}
+                                {!isEditingThis && canAddQuestionBank && (
+                                  <Button
+                                    type="button"
+                                    variant="outline"
+                                    size="sm"
+                                    onClick={() => startEditingPrepared(q)}
+                                    className="h-7 px-2.5 text-[11px] font-black text-indigo-700 border-indigo-200 hover:bg-indigo-50 gap-1 shrink-0"
+                                  >
+                                    <Pencil className="w-3 h-3" /> এডিট করুন
+                                  </Button>
+                                )}
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  size="sm"
+                                  onClick={() => handleRemoveFromPrepared(q.id)}
+                                  className="h-7 px-2 text-[11px] font-black text-rose-600 border-rose-200 hover:bg-rose-50 gap-1 shrink-0"
+                                  title="প্রশ্নপত্র থেকে মুছুন"
+                                >
+                                  <Trash2 className="w-3 h-3" /> মুছুন
+                                </Button>
+                              </div>
+                            </div>
 
                         {isEditingThis ? (
                           <div className="space-y-2.5 pt-1">
@@ -3843,6 +4302,8 @@ export default function QuestionBankPage() {
                   })}
                 </div>
               ))}
+              </div>
+            ))}
           </div>
 
           <DialogFooter className="px-5 py-3 bg-slate-50 border-t border-slate-200 gap-2 shrink-0 flex-wrap">
