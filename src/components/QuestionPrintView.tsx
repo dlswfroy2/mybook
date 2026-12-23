@@ -9,6 +9,9 @@ import { generatePdfDataUriFromElements } from '@/lib/dom-to-pdf';
 import { useFirestore, useUser } from '@/firebase';
 import { collection, addDoc, serverTimestamp } from 'firebase/firestore';
 import { addQuestionsToBank } from '@/lib/question-bank-storage';
+import { ChapterStatsOverview } from '@/components/ChapterStatsOverview';
+import { emitChapterStatsUpdated } from '@/hooks/useChapterStats';
+import { incrementChapterStat, invalidateQuestionBankStatsCache, logAiGeneration, splitChapterList } from '@/lib/chapter-stats';
 import { getSubjectCategory } from '@/lib/subject-utils';
 import { getBoardItemsForSubject } from '@/lib/board-question-items';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -2929,6 +2932,9 @@ export function QuestionPrintView({
           new Promise<void>((resolve) => setTimeout(resolve, 6000)),
         ]);
 
+        if (db && user?.uid) {
+          incrementChapterStat({ db, userId: user.uid, classId: saveClassId || meta.classId || '10', subject: saveSubject || meta.subject || 'সাধারণ', chapters: splitChapterList(saveChapter || meta.chapter || finalFileName), field: 'savedPdfCount' }).then(() => emitChapterStatsUpdated());
+        }
         setSaveModalOpen(false);
         toast({
           title: 'লাইব্রেরিতে সরাসরি PDF হিসেবে সেভ হয়েছে ✓',
@@ -3133,6 +3139,8 @@ export function QuestionPrintView({
       });
 
       const res = addQuestionsToBank(itemsToSave, db);
+      invalidateQuestionBankStatsCache();
+      emitChapterStatsUpdated();
       const syncRes = await res.syncPromise;
       toast({
         title: syncRes.synced ? 'মূল সার্ভারে সংরক্ষিত! ☁️📥' : 'লোকাল ক্যাশে সংরক্ষিত',
@@ -3237,6 +3245,14 @@ export function QuestionPrintView({
       const updated = documentContent ? (documentContent + '\n\n' + newHtmlBlocks) : newHtmlBlocks;
       setDocumentContent(updated);
       repaginateDocument({ sourceContent: updated });
+      if (db && user?.uid) {
+        const breakdown = {
+          mcq: res.questions.filter((q: any) => q.type === 'mcq').length,
+          cq: res.questions.filter((q: any) => q.type === 'creative').length,
+          short: res.questions.filter((q: any) => q.type !== 'mcq' && q.type !== 'creative').length,
+        };
+        logAiGeneration({ db, userId: user.uid, classId: effectiveMeta.classId || '10', subject: effectiveMeta.subject || '', chapters: splitChapterList(effectiveMeta.chapter), mode: 'question', breakdown, totalGenerated: res.questions.length, title: 'প্রিন্ট ভিউ AI প্রশ্ন' }).then(() => emitChapterStatsUpdated());
+      }
       setAiModalOpen(false);
       toast({ title: 'প্রশ্ন তৈরি সম্পন্ন!', description: `মোট ${res.questions.length}টি প্রশ্ন ডকুমেন্টে যুক্ত হয়েছে।` });
     } catch (err: any) {
@@ -3564,7 +3580,7 @@ export function QuestionPrintView({
         {/* ── Left Sidebar Menubar (Drawer on mobile, collapsible panel on desktop) ── */}
         <aside
           className={cn(
-            "no-print bg-white flex flex-col shrink-0 transition-all duration-300 font-kalpurush select-none",
+            "no-print bg-white flex flex-col shrink-0 min-h-0 overflow-hidden transition-all duration-300 font-kalpurush select-none",
             // Mobile: fixed slide-over drawer
             "fixed md:static inset-y-0 left-0 z-50 md:z-30 h-full border-r",
             "w-[85vw] max-w-[320px] md:w-80 lg:w-88 shadow-2xl md:shadow-none",
@@ -3673,6 +3689,14 @@ export function QuestionPrintView({
                       />
                     )}
                   </div>
+                  <ChapterStatsOverview
+                    db={db}
+                    userId={user?.uid}
+                    classId={curClassId}
+                    subject={curSubject}
+                    chapters={splitChapterList(curChapter)}
+                    compact
+                  />
                 </div>
               );
             })()}
@@ -3702,9 +3726,9 @@ export function QuestionPrintView({
             >জলছাপ</button>
           </div>
 
-          <div className="flex-1 overflow-hidden relative flex flex-col">
+          <div className="flex-1 min-h-0 overflow-hidden relative flex flex-col">
             {sidebarTab === 'watermark' ? (
-              <div className="flex-1 overflow-y-auto p-4 space-y-4 custom-scrollbar text-xs">
+              <div className="flex-1 min-h-0 overflow-y-auto p-4 pb-16 space-y-4 custom-scrollbar text-xs">
                 <div className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/60 space-y-4">
                   <h4 className="text-[11px] font-black text-slate-600 uppercase flex items-center gap-1.5">
                     <SlidersHorizontal className="w-3.5 h-3.5 text-indigo-600" /> জলছাপ সেটিংস

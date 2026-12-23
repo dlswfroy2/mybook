@@ -3,6 +3,9 @@
 import React, { useState, useEffect, Suspense, useMemo, useRef, useCallback } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import { CLASSES, getSubjectsForClass, getChaptersForSubject } from '@/lib/constants';
+import { ChapterStatsOverview } from '@/components/ChapterStatsOverview';
+import { emitChapterStatsUpdated } from '@/hooks/useChapterStats';
+import { incrementChapterStat, logAiGeneration, splitChapterList } from '@/lib/chapter-stats';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -421,6 +424,15 @@ function CreateQuestionContent() {
           syncQuestionsToContent(updatedA, questionsB);
         }
 
+        if (db && user?.uid) {
+          const chList = aiAssistantChapters.length > 0 ? aiAssistantChapters : splitChapterList(aiAssistantChapter || meta.chapter);
+          const breakdown = {
+            mcq: newQList.filter(q => q.type === 'mcq').length,
+            cq: newQList.filter(q => q.type === 'creative').length,
+            short: newQList.filter(q => q.type !== 'mcq' && q.type !== 'creative').length,
+          };
+          logAiGeneration({ db, userId: user.uid, classId: aiAssistantClassId, subject: aiAssistantSubject, chapters: chList, mode: 'question', breakdown, totalGenerated: newQList.length, title: 'AI অ্যাসিস্ট্যান্ট প্রশ্ন' }).then(() => emitChapterStatsUpdated());
+        }
         toast({ title: 'AI প্রশ্ন তৈরি সম্পন্ন! ✨', description: `মোট ${toBengaliNumber(newQList.length)}টি প্রশ্ন নির্ভুল ফরম্যাটে যুক্ত হয়েছে।` });
         setAiAssistantOpen(false);
         setAiAssistantPrompt('');
@@ -619,6 +631,15 @@ function CreateQuestionContent() {
 
       setQuestions(generatedList);
       syncQuestionsToContent(generatedList, questionsB);
+      if (db && user?.uid) {
+        const chList = selectedChapters.length > 0 ? selectedChapters : splitChapterList(meta.chapter);
+        const breakdown = {
+          mcq: generatedList.filter(q => q.type === 'mcq').length,
+          cq: generatedList.filter(q => q.type === 'creative').length,
+          short: generatedList.filter(q => q.type !== 'mcq' && q.type !== 'creative').length,
+        };
+        logAiGeneration({ db, userId: user.uid, classId: meta.classId, subject: meta.subject, chapters: chList, mode: 'question', breakdown, totalGenerated: generatedList.length, title: 'র‍্যান্ডম AI প্রশ্নপত্র' }).then(() => emitChapterStatsUpdated());
+      }
       toast({
         title: 'র‍্যান্ডম প্রশ্নপত্র প্রস্তুত! 🎲',
         description: `মোট ${generatedList.length}টি প্রশ্ন দিয়ে সম্পূর্ণ প্রশ্নপত্র তৈরি করা হয়েছে।`
@@ -704,6 +725,15 @@ function CreateQuestionContent() {
         syncQuestionsToContent(updatedA, questionsB);
       }
       setAiModalOpen(false);
+      if (db && user?.uid) {
+        const chList = selectedChapters.length > 0 ? selectedChapters : splitChapterList(meta.chapter);
+        const breakdown = {
+          mcq: newGeneratedList.filter(q => q.type === 'mcq').length,
+          cq: newGeneratedList.filter(q => q.type === 'creative').length,
+          short: newGeneratedList.filter(q => q.type !== 'mcq' && q.type !== 'creative').length,
+        };
+        logAiGeneration({ db, userId: user.uid, classId: meta.classId, subject: meta.subject, chapters: chList, mode: 'question', breakdown, totalGenerated: newGeneratedList.length, title: 'AI প্রশ্নপত্র' }).then(() => emitChapterStatsUpdated());
+      }
       toast({
         title: 'প্রশ্নপত্র প্রস্তুত! 🎉',
         description: `সফলভাবে ${result.questions.length}টি প্রশ্ন বোর্ডে যুক্ত করা হয়েছে।`,
@@ -1064,6 +1094,10 @@ function CreateQuestionContent() {
     const ref = doc(db, 'questions', docId);
     setDoc(ref, data, { merge: true }).then(() => { 
       setSaving(false); 
+      if (!editId) {
+        const chList = selectedChapters.length > 0 ? selectedChapters : splitChapterList(meta.chapter);
+        incrementChapterStat({ db, userId: user.uid, classId: meta.classId, subject: meta.subject, chapters: chList, field: 'savedQuestionsCount' }).then(() => emitChapterStatsUpdated());
+      }
       toast({ title: "সফল!", description: "প্রশ্নপত্র সফলভাবে সেভ হয়েছে।" }); 
       if (!editId) router.replace(`/create-question?id=${docId}`); 
     }).catch(async () => { 
@@ -1471,6 +1505,13 @@ function CreateQuestionContent() {
                       className="h-8 text-xs font-bold mt-1" 
                     />
                   </div>
+                  <ChapterStatsOverview
+                    db={db}
+                    userId={user?.uid}
+                    classId={meta.classId}
+                    subject={meta.subject}
+                    chapters={selectedChapters.length > 0 ? selectedChapters : splitChapterList(meta.chapter)}
+                  />
                 </div>
               </CardContent>
             </Card>
@@ -2088,6 +2129,14 @@ function CreateQuestionContent() {
                     }}
                     className="h-8 font-bold text-xs bg-slate-50 border-purple-200 mt-1"
                   />
+                  <ChapterStatsOverview
+                    db={db}
+                    userId={user?.uid}
+                    classId={aiAssistantClassId}
+                    subject={aiAssistantSubject}
+                    chapters={aiAssistantChapters.length > 0 ? aiAssistantChapters : splitChapterList(aiAssistantChapter)}
+                    compact
+                  />
                 </div>
 
                 <div className="space-y-1">
@@ -2614,7 +2663,11 @@ function CreateQuestionContent() {
               }));
             }
             await setDoc(doc(db, 'questions', docId), dataToSave, { merge: true });
-            if (!editId) router.replace(`/create-question?id=${docId}&print=true`);
+            if (!editId) {
+              const chList = splitChapterList(extra?.metaUpdates?.chapter || meta.chapter);
+              incrementChapterStat({ db, userId: user.uid, classId: extra?.metaUpdates?.classId || meta.classId, subject: extra?.metaUpdates?.subject || meta.subject, chapters: chList, field: 'savedQuestionsCount' }).then(() => emitChapterStatsUpdated());
+              router.replace(`/create-question?id=${docId}&print=true`);
+            }
           }}
           onBack={() => {
             const p = new URLSearchParams(window.location.search);

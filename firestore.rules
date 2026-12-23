@@ -178,6 +178,14 @@ service cloud.firestore {
       allow read, write: if isAuthed();
     }
 
+    match /ai-generation-logs/{id} {
+      allow read, write: if isAuthed();
+    }
+
+    match /chapter-stats/{id} {
+      allow read, write: if isAuthed();
+    }
+
     match /school/{id} {
       allow read: if true;
       allow write: if isAdmin();

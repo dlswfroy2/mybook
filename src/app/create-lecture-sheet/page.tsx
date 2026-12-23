@@ -7,6 +7,9 @@ import katex from 'katex';
 import { useSearchParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { CLASSES, getSubjectsForClass, getChaptersForSubject } from '@/lib/constants';
+import { ChapterStatsOverview } from '@/components/ChapterStatsOverview';
+import { emitChapterStatsUpdated } from '@/hooks/useChapterStats';
+import { incrementChapterStat, logAiGeneration, splitChapterList } from '@/lib/chapter-stats';
 import { getSubjectCategory } from '@/lib/subject-utils';
 import { repairCorruptedLatex } from '@/lib/math-formatter';
 import { pullUpContentFromNextPage, trimEmptyTrailingNodes, trimEmptyLeadingNodes } from '@/lib/editor-reflow';
@@ -2470,6 +2473,27 @@ function CreateLectureSheetContent() {
             : generated.replace(/\n/g, '<br/>');
         }
         insertLectureSnippet(`<div class="ai-generated-block" style="margin: 8px 0;">${formattedHtml}</div>`);
+        if (db && user?.uid) {
+          const chList = splitChapterList(aiAssistantChapter || data.topic);
+          const isNotes = aiAssistantMode === 'notes';
+          const breakdown = isNotes
+            ? { lectureSheet: 1 }
+            : {
+                mcq: aiQuestionTypes.mcq ? (Number(aiQuestionTypes.mcqCount) || 0) : 0,
+                cq: aiQuestionTypes.creative ? (Number(aiQuestionTypes.creativeCount) || 0) : 0,
+                short: (aiQuestionTypes.short ? (Number(aiQuestionTypes.shortCount) || 0) : 0) + (aiQuestionTypes.knowledge ? (Number(aiQuestionTypes.knowledgeCount) || 0) : 0) + (aiQuestionTypes.fillInBlanks ? (Number(aiQuestionTypes.fillInBlanksCount) || 0) : 0),
+              };
+          logAiGeneration({
+            db,
+            userId: user.uid,
+            classId: aiAssistantClassId || data.classId,
+            subject: aiAssistantSubject || data.subject,
+            chapters: chList,
+            mode: isNotes ? 'lecture-sheet' : 'question',
+            breakdown,
+            title: isNotes ? 'AI লেকচার শিট' : 'AI প্রশ্নমালা',
+          }).then(() => emitChapterStatsUpdated());
+        }
         toast({ title: 'AI কন্টেন্ট তৈরি সম্পন্ন! ✨', description: 'প্রশ্নমালা এডিটরে সফলভাবে যুক্ত হয়েছে।' });
         setAiAssistantOpen(false);
         setAiAssistantPrompt('');
@@ -3375,6 +3399,9 @@ function CreateLectureSheetContent() {
       setSaving(false);
       setManualPages(updatedManualPages);
       setData(prev => ({ ...prev, content: updatedFullContent }));
+      if (!editId && db && user?.uid) {
+        incrementChapterStat({ db, userId: user.uid, classId: data.classId, subject: data.subject, chapters: splitChapterList(data.topic), field: 'lectureSheetCount' }).then(() => emitChapterStatsUpdated());
+      }
       toast({ title: 'সফল!', description: 'শিটটি সংরক্ষিত হয়েছে।' });
       if (!editId) router.replace(isPrintMode ? `/create-lecture-sheet?id=${docId}&print=true` : `/create-lecture-sheet?id=${docId}`);
       return true;
@@ -3449,6 +3476,9 @@ function CreateLectureSheetContent() {
           new Promise<void>((resolve) => setTimeout(resolve, 6000)),
         ]);
 
+        if (db && user?.uid) {
+          incrementChapterStat({ db, userId: user.uid, classId: saveClassId || data.classId || '9', subject: saveSubject || data.subject || 'সাধারণ', chapters: splitChapterList(saveTopic || data.topic || finalFileName), field: 'savedPdfCount' }).then(() => emitChapterStatsUpdated());
+        }
         setSaveModalOpen(false);
         toast({
           title: 'লাইব্রেরিতে সরাসরি PDF হিসেবে সেভ হয়েছে ✓',
@@ -3999,6 +4029,14 @@ function CreateLectureSheetContent() {
                               className="h-9 font-bold text-xs bg-slate-50 border-purple-200"
                             />
                           )}
+                          <ChapterStatsOverview
+                            db={db}
+                            userId={user?.uid}
+                            classId={aiAssistantClassId}
+                            subject={aiAssistantSubject}
+                            chapters={splitChapterList(aiAssistantChapter)}
+                            compact
+                          />
                         </div>
 
                         {/* কাঠিন্য মান / লেকচার শিটের লক্ষ্য (একসাথে একাধিক নির্বাচনযোগ্য) */}
@@ -5382,11 +5420,19 @@ function CreateLectureSheetContent() {
                           />
                         )}
                       </div>
+                      <ChapterStatsOverview
+                        db={db}
+                        userId={user?.uid}
+                        classId={data.classId}
+                        subject={data.subject}
+                        chapters={splitChapterList(data.topic)}
+                        compact
+                      />
                     </div>
                   )}
                 </div>
                 {sidebarTab === 'watermark' ? (
-                  <div className="flex-1 overflow-y-auto p-4 space-y-4 custom-scrollbar text-xs">
+                  <div className="flex-1 min-h-0 overflow-y-auto p-4 pb-16 space-y-4 custom-scrollbar text-xs">
                     <div className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/50 space-y-4">
                       <h4 className="text-[11px] font-black text-slate-500 uppercase flex items-center gap-1.5">
                         <SlidersHorizontal className="w-3.5 h-3.5 text-indigo-600" /> জলছাপ সেটিংস
