@@ -11,6 +11,8 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { Checkbox } from '@/components/ui/checkbox';
 import { 
   BookOpen, 
   Plus, 
@@ -27,7 +29,9 @@ import {
   ExternalLink,
   MessageSquare,
   Phone,
-  CalendarCheck
+  CalendarCheck,
+  ChevronDown,
+  X
 } from 'lucide-react';
 import { CLASSES, getSubjectsForClass, getChaptersForSubject, HIGHER_SUBJECTS } from '@/lib/constants';
 import { toast } from '@/hooks/use-toast';
@@ -70,15 +74,15 @@ const getLessonTypeOptions = (subject: string): string[] => {
   if (!subject) return [];
   const norm = normalizeSubjectName(subject);
   if (norm === 'ইংরেজি প্রথম') {
-    return ['Passage (Seen/Unseen)', 'Lecture Sheet', 'MCQ & Short Q', 'Summary / Flowchart', 'Writing (Paragraph/Letter)', 'Model Test', 'Home Work'];
+    return ['Passage (Seen/Unseen)', 'Lecture Sheet', 'MCQ & Short Q', 'সংক্ষিপ্ত প্রশ্ন', 'Summary / Flowchart', 'Writing (Paragraph/Letter)', 'Model Test', 'ক্লাস পরীক্ষা', 'সম্পূর্ণ অধ্যায় আলোচনা', 'Home Work'];
   }
   if (norm === 'ইংরেজি দ্বিতীয়' || norm === 'ইংরেজি') {
-    return ['Grammar', 'Lecture Sheet', 'Cloze / Gap Filling', 'Paragraph', 'Letter / Application', 'Email / Dialogue', 'Composition / CV', 'Model Test'];
+    return ['Grammar', 'Lecture Sheet', 'Cloze / Gap Filling', 'Paragraph', 'Letter / Application', 'Email / Dialogue', 'Composition / CV', 'সংক্ষিপ্ত প্রশ্ন', 'Model Test', 'ক্লাস পরীক্ষা', 'সম্পূর্ণ অধ্যায় আলোচনা'];
   }
   if (norm === 'বাংলা দ্বিতীয়') {
-    return ['ব্যাকরণ', 'লেকচার শিট', 'বহুনির্বাচনী (MCQ)', 'অনুচ্ছেদ / সারাংশ', 'পত্র / আবেদনপত্র', 'ভাবসম্প্রসারণ', 'রচনা / প্রতিবেদন', 'শ্রেণি পরীক্ষা'];
+    return ['ব্যাকরণ', 'লেকচার শিট', 'বহুনির্বাচনী (MCQ)', 'সংক্ষিপ্ত প্রশ্ন', 'অনুচ্ছেদ / সারাংশ', 'পত্র / আবেদনপত্র', 'ভাবসম্প্রসারণ', 'রচনা / প্রতিবেদন', 'শ্রেণি পরীক্ষা', 'ক্লাস পরীক্ষা', 'সম্পূর্ণ অধ্যায় আলোচনা'];
   }
-  return ['মূল পাঠ / বই', 'লেকচার শিট', 'সৃজনশীল (CQ)', 'বহুনির্বাচনী (MCQ)', 'গাণিতিক সমস্যা / অনুশীলনী', 'শ্রেণি পরীক্ষা', 'বাড়ির কাজ'];
+  return ['মূল পাঠ / বই', 'লেকচার শিট', 'সৃজনশীল (CQ)', 'বহুনির্বাচনী (MCQ)', 'সংক্ষিপ্ত প্রশ্ন', 'গাণিতিক সমস্যা / অনুশীলনী', 'শ্রেণি পরীক্ষা', 'ক্লাস পরীক্ষা', 'সম্পূর্ণ অধ্যায় আলোচনা', 'বাড়ির কাজ'];
 };
 
 // Strict normalized comparison helper so 'গণিত' and 'উচ্চতর গণিত' never cross-match
@@ -262,13 +266,19 @@ export default function TeacherDiaryPage() {
     };
 
     existingPlansForSubject.forEach(p => {
-      addRecord(p.topic || '', (p.chapterStatus || 'running') as ChapterStatus, Array.isArray(p.lessonTypes) ? p.lessonTypes : [], p.coveredPortion || '', p.date || '');
+      const topics = String(p.topic || '').split(/,\s*/).map(t => t.trim()).filter(Boolean);
+      topics.forEach(t => {
+        addRecord(t, (p.chapterStatus || 'running') as ChapterStatus, Array.isArray(p.lessonTypes) ? p.lessonTypes : [], p.coveredPortion || '', p.date || '');
+      });
     });
 
     planRows.forEach(r => {
       if (!r.topic || (!r.notes && !r.coveredPortion && r.lessonTypes.length === 0 && !r.existingId)) return;
       if (!r.existingId) {
-        addRecord(r.topic, r.chapterStatus, r.lessonTypes, r.coveredPortion, r.date);
+        const topics = String(r.topic || '').split(/,\s*/).map(t => t.trim()).filter(Boolean);
+        topics.forEach(t => {
+          addRecord(t, r.chapterStatus, r.lessonTypes, r.coveredPortion, r.date);
+        });
       }
     });
 
@@ -588,9 +598,10 @@ export default function TeacherDiaryPage() {
   const monthlyChapterCounts = useMemo(() => {
     const counts: Record<string, number> = {};
     visiblePlanRows.forEach((row) => {
-      const ch = (row.topic || '').trim();
-      if (!ch) return;
-      counts[ch] = (counts[ch] || 0) + 1;
+      const chs = String(row.topic || '').split(/,\s*/).map(s => s.trim()).filter(Boolean);
+      chs.forEach((ch) => {
+        counts[ch] = (counts[ch] || 0) + 1;
+      });
     });
     return counts;
   }, [visiblePlanRows]);
@@ -1178,52 +1189,120 @@ export default function TeacherDiaryPage() {
                             {/* ২য় কলাম: অধ্যায়ের ড্রপডাউন বাটন ও অবস্থা */}
                             <td className="p-3 align-top border-r-2 border-black space-y-2">
                               <div className="space-y-1">
-                                <div className="flex items-center justify-between gap-1">
-                                  <label className="text-[10px] font-black text-slate-500 uppercase">অধ্যায় নির্বাচন:</label>
-                                  {row.topic && monthlyChapterCounts[row.topic.trim()] > 0 && (
-                                    <Badge className="bg-indigo-100 hover:bg-indigo-100 text-indigo-900 border border-indigo-300 text-[9px] font-black px-1.5 py-0">
-                                      {routineMonthFilter === 'all' ? 'মোট' : 'এই মাসে'}: {toBengaliNumber(monthlyChapterCounts[row.topic.trim()])} বার
-                                    </Badge>
-                                  )}
-                                </div>
-                                {chaptersList.length > 0 ? (
-                                  <Select
-                                    value={row.topic}
-                                    onValueChange={v => setPlanRows(prev => prev.map(r => {
-                                      if (r.id !== row.id) return r;
-                                      const prevProg = chapterProgressMap[v];
-                                      const isAlreadyCompleted = prevProg?.status === 'completed';
-                                      return {
-                                        ...r,
-                                        topic: v,
-                                        // Auto-set status: if previously marked completed keep it, otherwise auto set to running!
-                                        chapterStatus: isAlreadyCompleted ? 'completed' : 'running'
-                                      };
-                                    }))}
-                                  >
-                                    <SelectTrigger className="font-bold h-9 border-2 border-black bg-white ring-offset-0 focus:ring-0 text-xs">
-                                      <SelectValue placeholder="অধ্যায় সিলেক্ট করুন" />
-                                    </SelectTrigger>
-                                    <SelectContent className="border-2 border-black font-kalpurush max-h-56">
-                                      {chaptersList.map(ch => {
-                                        const prog = chapterProgressMap[ch];
-                                        const tag = prog?.status === 'completed' ? ' [✅ সম্পন্ন]' : prog ? ' [⏳ চলমান]' : ' [○ বাকি]';
-                                        return (
-                                          <SelectItem key={ch} value={ch} className="font-bold text-xs">
-                                            {ch}{tag}
-                                          </SelectItem>
-                                        );
-                                      })}
-                                    </SelectContent>
-                                  </Select>
-                                ) : (
-                                  <Input 
-                                    value={row.topic} 
-                                    onChange={e => setPlanRows(prev => prev.map(r => r.id === row.id ? { ...r, topic: e.target.value } : r))} 
-                                    placeholder="টপিক বা শিরোনাম..." 
-                                    className="font-bold h-9 border-2 border-black bg-white ring-offset-0 focus:ring-0 text-xs"
-                                  />
-                                )}
+                                {(() => {
+                                  const selectedChaps = String(row.topic || '').split(/,\s*/).map(s => s.trim()).filter(Boolean);
+                                  return (
+                                    <>
+                                      <div className="flex items-center justify-between gap-1 flex-wrap">
+                                        <label className="text-[10px] font-black text-slate-500 uppercase">অধ্যায় নির্বাচন (একাধিক):</label>
+                                        {selectedChaps.length === 1 && monthlyChapterCounts[selectedChaps[0]] > 0 && (
+                                          <Badge className="bg-indigo-100 hover:bg-indigo-100 text-indigo-900 border border-indigo-300 text-[9px] font-black px-1.5 py-0">
+                                            {routineMonthFilter === 'all' ? 'মোট' : 'এই মাসে'}: {toBengaliNumber(monthlyChapterCounts[selectedChaps[0]])} বার
+                                          </Badge>
+                                        )}
+                                      </div>
+                                      {chaptersList.length > 0 ? (
+                                        <Popover>
+                                          <PopoverTrigger asChild>
+                                            <Button
+                                              type="button"
+                                              variant="outline"
+                                              className="w-full justify-between font-bold h-9 border-2 border-black bg-white text-xs px-2.5"
+                                            >
+                                              <span className="truncate text-left">
+                                                {selectedChaps.length === 0
+                                                  ? 'অধ্যায় সিলেক্ট করুন (একাধিক)'
+                                                  : selectedChaps.length === 1
+                                                    ? selectedChaps[0]
+                                                    : `${toBengaliNumber(selectedChaps.length)}টি অধ্যায় নির্বাচিত`}
+                                              </span>
+                                              <ChevronDown className="w-3.5 h-3.5 shrink-0 opacity-60 ml-1" />
+                                            </Button>
+                                          </PopoverTrigger>
+                                          <PopoverContent className="w-72 p-2 border-2 border-black font-kalpurush z-[160]" align="start">
+                                            <div className="flex items-center justify-between pb-1.5 mb-1.5 border-b border-slate-200 text-[11px] font-black text-indigo-900">
+                                              <span>অধ্যায় সিলেক্ট করুন ({toBengaliNumber(selectedChaps.length)})</span>
+                                              {selectedChaps.length > 0 && (
+                                                <button
+                                                  type="button"
+                                                  onClick={() => setPlanRows(prev => prev.map(r => r.id === row.id ? { ...r, topic: '' } : r))}
+                                                  className="text-rose-600 hover:underline text-[10px]"
+                                                >
+                                                  মুছুন
+                                                </button>
+                                              )}
+                                            </div>
+                                            <div className="max-h-56 overflow-y-auto space-y-1 pr-1">
+                                              {chaptersList.map(ch => {
+                                                const isChecked = selectedChaps.includes(ch);
+                                                const prog = chapterProgressMap[ch];
+                                                const tag = prog?.status === 'completed' ? ' [✅]' : prog ? ' [⏳]' : '';
+                                                return (
+                                                  <label
+                                                    key={ch}
+                                                    className={cn(
+                                                      "flex items-start gap-2 p-1.5 rounded-md cursor-pointer text-xs font-bold transition-colors select-none",
+                                                      isChecked ? "bg-indigo-50 text-indigo-950" : "hover:bg-slate-50 text-slate-800"
+                                                    )}
+                                                  >
+                                                    <Checkbox
+                                                      checked={isChecked}
+                                                      onCheckedChange={(checked) => {
+                                                        const nextList = checked
+                                                          ? [...selectedChaps, ch]
+                                                          : selectedChaps.filter(item => item !== ch);
+                                                        const anyRunning = nextList.some(c => chapterProgressMap[c]?.status !== 'completed');
+                                                        const allDone = nextList.length > 0 && !anyRunning;
+                                                        setPlanRows(prev => prev.map(r => r.id === row.id ? {
+                                                          ...r,
+                                                          topic: nextList.join(', '),
+                                                          chapterStatus: allDone ? 'completed' : 'running'
+                                                        } : r));
+                                                      }}
+                                                      className="mt-0.5"
+                                                    />
+                                                    <span className="leading-snug">{ch}{tag}</span>
+                                                  </label>
+                                                );
+                                              })}
+                                            </div>
+                                          </PopoverContent>
+                                        </Popover>
+                                      ) : (
+                                        <Input 
+                                          value={row.topic} 
+                                          onChange={e => setPlanRows(prev => prev.map(r => r.id === row.id ? { ...r, topic: e.target.value } : r))} 
+                                          placeholder="টপিক বা শিরোনাম..." 
+                                          className="font-bold h-9 border-2 border-black bg-white ring-offset-0 focus:ring-0 text-xs"
+                                        />
+                                      )}
+                                      {selectedChaps.length > 0 && (
+                                        <div className="flex flex-wrap gap-1 pt-1">
+                                          {selectedChaps.map(ch => (
+                                            <Badge
+                                              key={ch}
+                                              variant="outline"
+                                              className="bg-indigo-50 border-indigo-300 text-indigo-950 font-bold text-[10px] px-1.5 py-0.5 gap-1 max-w-full"
+                                            >
+                                              <span className="truncate max-w-[160px]">{ch}</span>
+                                              <button
+                                                type="button"
+                                                onClick={() => {
+                                                  const nextList = selectedChaps.filter(item => item !== ch);
+                                                  setPlanRows(prev => prev.map(r => r.id === row.id ? { ...r, topic: nextList.join(', ') } : r));
+                                                }}
+                                                className="text-indigo-600 hover:text-rose-600 shrink-0"
+                                                title="সরান"
+                                              >
+                                                <X className="w-2.5 h-2.5" />
+                                              </button>
+                                            </Badge>
+                                          ))}
+                                        </div>
+                                      )}
+                                    </>
+                                  );
+                                })()}
                               </div>
                               <div className="pt-1">
                                 <label
@@ -1259,37 +1338,90 @@ export default function TeacherDiaryPage() {
                               </div>
                             </td>
 
-                            {/* ৩য় কলাম: আজকের পাঠের ধরন ড্রপ বাটন (১ম) */}
+                            {/* ৩য় কলাম: আজকের পাঠের ধরন ড্রপ বাটন (একাধিক নির্বাচন) */}
                             <td className="p-3 align-top border-r-2 border-black space-y-2">
                               <div className="space-y-1">
-                                <label className="text-[10px] font-black text-slate-500 uppercase block">পাঠের ধরন (১ম):</label>
-                                <Select
-                                  value={row.lessonTypes?.[0] || 'none'}
-                                  onValueChange={v => {
-                                    const t1 = v === 'none' ? '' : v;
-                                    const t2 = row.lessonTypes?.[1] || '';
-                                    const next = [t1, t2].filter(Boolean);
-                                    setPlanRows(prev => prev.map(r => r.id === row.id ? { ...r, lessonTypes: next } : r));
-                                  }}
-                                >
-                                  <SelectTrigger className="font-bold h-9 border-2 border-black bg-white ring-offset-0 focus:ring-0 text-xs">
-                                    <SelectValue placeholder="ধরন নির্বাচন..." />
-                                  </SelectTrigger>
-                                  <SelectContent className="border-2 border-black font-kalpurush max-h-56">
-                                    <SelectItem value="none" className="text-slate-400 font-bold text-xs">-- ধরন সিলেক্ট করুন --</SelectItem>
-                                    {lessonTypeOptions.map(opt => (
-                                      <SelectItem key={opt} value={opt} className="font-bold text-xs">
-                                        {opt}
-                                      </SelectItem>
-                                    ))}
-                                  </SelectContent>
-                                </Select>
+                                <label className="text-[10px] font-black text-slate-500 uppercase block">পাঠের ধরন (একাধিক সিলেক্ট):</label>
+                                <Popover>
+                                  <PopoverTrigger asChild>
+                                    <Button
+                                      type="button"
+                                      variant="outline"
+                                      className="w-full justify-between font-bold h-9 border-2 border-black bg-white text-xs px-2.5"
+                                    >
+                                      <span className="truncate text-left">
+                                        {(!row.lessonTypes || row.lessonTypes.length === 0)
+                                          ? '-- ধরন সিলেক্ট করুন --'
+                                          : row.lessonTypes.length === 1
+                                            ? row.lessonTypes[0]
+                                            : `${toBengaliNumber(row.lessonTypes.length)}টি ধরন নির্বাচিত`}
+                                      </span>
+                                      <ChevronDown className="w-3.5 h-3.5 shrink-0 opacity-60 ml-1" />
+                                    </Button>
+                                  </PopoverTrigger>
+                                  <PopoverContent className="w-64 p-2 border-2 border-black font-kalpurush z-[160]" align="start">
+                                    <div className="flex items-center justify-between pb-1.5 mb-1.5 border-b border-slate-200 text-[11px] font-black text-indigo-900">
+                                      <span>পাঠের ধরন ({toBengaliNumber((row.lessonTypes || []).length)})</span>
+                                      {(row.lessonTypes || []).length > 0 && (
+                                        <button
+                                          type="button"
+                                          onClick={() => setPlanRows(prev => prev.map(r => r.id === row.id ? { ...r, lessonTypes: [] } : r))}
+                                          className="text-rose-600 hover:underline text-[10px]"
+                                        >
+                                          মুছুন
+                                        </button>
+                                      )}
+                                    </div>
+                                    <div className="max-h-60 overflow-y-auto space-y-1 pr-1">
+                                      {lessonTypeOptions.map(opt => {
+                                        const isChecked = (row.lessonTypes || []).includes(opt);
+                                        return (
+                                          <label
+                                            key={opt}
+                                            className={cn(
+                                              "flex items-center gap-2 p-1.5 rounded-md cursor-pointer text-xs font-bold transition-colors select-none",
+                                              isChecked ? "bg-indigo-50 text-indigo-950" : "hover:bg-slate-50 text-slate-800"
+                                            )}
+                                          >
+                                            <Checkbox
+                                              checked={isChecked}
+                                              onCheckedChange={(checked) => {
+                                                const cur = row.lessonTypes || [];
+                                                const next = checked
+                                                  ? (cur.includes(opt) ? cur : [...cur, opt])
+                                                  : cur.filter(item => item !== opt);
+                                                setPlanRows(prev => prev.map(r => r.id === row.id ? { ...r, lessonTypes: next } : r));
+                                              }}
+                                            />
+                                            <span>{opt}</span>
+                                          </label>
+                                        );
+                                      })}
+                                    </div>
+                                  </PopoverContent>
+                                </Popover>
                               </div>
-                              {row.lessonTypes?.[0] && (
-                                <div className="pt-0.5">
-                                  <Badge className="bg-indigo-600 text-white font-black text-[10px] px-2 py-0.5">
-                                    ✓ {row.lessonTypes[0]}
-                                  </Badge>
+                              {row.lessonTypes && row.lessonTypes.length > 0 && (
+                                <div className="flex flex-wrap gap-1 pt-0.5">
+                                  {row.lessonTypes.map(lt => (
+                                    <Badge
+                                      key={lt}
+                                      className="bg-indigo-600 hover:bg-indigo-700 text-white font-black text-[10px] px-2 py-0.5 gap-1"
+                                    >
+                                      <span>✓ {lt}</span>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          const next = (row.lessonTypes || []).filter(item => item !== lt);
+                                          setPlanRows(prev => prev.map(r => r.id === row.id ? { ...r, lessonTypes: next } : r));
+                                        }}
+                                        className="hover:text-amber-200"
+                                        title="সরান"
+                                      >
+                                        <X className="w-2.5 h-2.5" />
+                                      </button>
+                                    </Badge>
+                                  ))}
                                 </div>
                               )}
                             </td>
