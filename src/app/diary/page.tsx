@@ -232,13 +232,60 @@ export default function TeacherDiaryPage() {
 
   const subjectsList = useMemo(() => formData.classId ? getSubjectsForClass(formData.classId) : [], [formData.classId]);
   const chaptersList = useMemo(() => (formData.classId && formData.subject) ? getChaptersForSubject(formData.classId, formData.subject) : [], [formData.classId, formData.subject]);
+  const parseTopicToChapters = (topicStr: string | undefined | null, knownChapters: string[]): string[] => {
+    const raw = String(topicStr || '').trim();
+    if (!raw) return [];
+    if (knownChapters.length === 0) {
+      return Array.from(new Set(raw.split(/\s*\|\|\s*/).map(s => s.trim()).filter(Boolean)));
+    }
+    const found: { idx: number; ch: string }[] = [];
+    let working = raw;
+    const sorted = [...knownChapters].sort((a, b) => b.length - a.length);
+    for (const ch of sorted) {
+      const pos = working.indexOf(ch);
+      if (pos !== -1) {
+        found.push({ idx: raw.indexOf(ch), ch });
+        working = working.slice(0, pos) + ' '.repeat(ch.length) + working.slice(pos + ch.length);
+      }
+    }
+    found.sort((a, b) => a.idx - b.idx);
+    const result = found.map(f => f.ch);
+    const leftover = working
+      .split(/\s*(?:\|\||,)\s*/)
+      .map(s => s.trim())
+      .filter(Boolean);
+    for (const l of leftover) {
+      if (!result.includes(l)) result.push(l);
+    }
+    return Array.from(new Set(result));
+  };
   const lessonTypeOptions = useMemo(() => getLessonTypeOptions(formData.subject), [formData.subject]);
+
+  const isSameDiarySubject = (a?: string, b?: string): boolean => {
+    const sa = String(a || '').trim();
+    const sb = String(b || '').trim();
+    if (!sa || !sb) return false;
+    if (sa === sb) return true;
+    const na = normalizeSubjectName(sa);
+    const nb = normalizeSubjectName(sb);
+    if (na !== nb) return false;
+    if (na === 'ধর্ম ও নৈতিক শিক্ষা') {
+      const getReligionTag = (s: string) => {
+        if (s.includes('হিন্দু')) return 'hindu';
+        if (s.includes('ইসলাম')) return 'islam';
+        if (s.includes('খ্রিষ্ট') || s.includes('খ্রিস্ট')) return 'christian';
+        if (s.includes('বৌদ্ধ')) return 'buddhist';
+        return 'general';
+      };
+      return getReligionTag(sa) === getReligionTag(sb);
+    }
+    return true;
+  };
 
   const existingPlansForSubject = useMemo(() => {
     if (!diaryEntries || !formData.classId || !formData.subject) return [];
-    const targetNorm = normalizeSubjectName(formData.subject);
     return diaryEntries
-      .filter(e => e.classId === formData.classId && normalizeSubjectName(e.subject || '') === targetNorm)
+      .filter(e => e.classId === formData.classId && isSameDiarySubject(e.subject, formData.subject))
       .sort((a, b) => (a.date || '').localeCompare(b.date || ''));
   }, [diaryEntries, formData.classId, formData.subject]);
 
@@ -266,7 +313,7 @@ export default function TeacherDiaryPage() {
     };
 
     existingPlansForSubject.forEach(p => {
-      const topics = String(p.topic || '').split(/,\s*/).map(t => t.trim()).filter(Boolean);
+      const topics = parseTopicToChapters(p.topic, chaptersList);
       topics.forEach(t => {
         addRecord(t, (p.chapterStatus || 'running') as ChapterStatus, Array.isArray(p.lessonTypes) ? p.lessonTypes : [], p.coveredPortion || '', p.date || '');
       });
@@ -275,7 +322,7 @@ export default function TeacherDiaryPage() {
     planRows.forEach(r => {
       if (!r.topic || (!r.notes && !r.coveredPortion && r.lessonTypes.length === 0 && !r.existingId)) return;
       if (!r.existingId) {
-        const topics = String(r.topic || '').split(/,\s*/).map(t => t.trim()).filter(Boolean);
+        const topics = parseTopicToChapters(r.topic, chaptersList);
         topics.forEach(t => {
           addRecord(t, r.chapterStatus, r.lessonTypes, r.coveredPortion, r.date);
         });
@@ -598,7 +645,7 @@ export default function TeacherDiaryPage() {
   const monthlyChapterCounts = useMemo(() => {
     const counts: Record<string, number> = {};
     visiblePlanRows.forEach((row) => {
-      const chs = String(row.topic || '').split(/,\s*/).map(s => s.trim()).filter(Boolean);
+      const chs = parseTopicToChapters(row.topic, chaptersList);
       chs.forEach((ch) => {
         counts[ch] = (counts[ch] || 0) + 1;
       });
@@ -1190,7 +1237,7 @@ export default function TeacherDiaryPage() {
                             <td className="p-3 align-top border-r-2 border-black space-y-2">
                               <div className="space-y-1">
                                 {(() => {
-                                  const selectedChaps = String(row.topic || '').split(/,\s*/).map(s => s.trim()).filter(Boolean);
+                                  const selectedChaps = parseTopicToChapters(row.topic, chaptersList);
                                   return (
                                     <>
                                       <div className="flex items-center justify-between gap-1 flex-wrap">

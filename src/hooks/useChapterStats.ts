@@ -49,8 +49,8 @@ export function useChapterStats(params: {
     if (Array.isArray(chapters)) {
       return chapters.map((c) => c.trim()).filter(Boolean);
     }
-    return splitChapterList(chapters);
-  }, [chapters]);
+    return splitChapterList(chapters, classId, subject);
+  }, [chapters, classId, subject]);
 
   const chapterKeySignature = useMemo(
     () => `${classId || ''}::${subject || ''}::${chapterList.join('|')}`,

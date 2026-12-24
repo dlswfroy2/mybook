@@ -846,7 +846,7 @@ function CreateQuestionContent() {
     const explicitSelectedChapters = (
       selectedChapters.length > 0
         ? selectedChapters
-        : (meta.chapter ? meta.chapter.split(',').map(s => s.trim()).filter(Boolean) : [])
+        : (meta.chapter ? splitChapterList(meta.chapter, meta.classId, meta.subject) : [])
     ).filter(Boolean);
     const baseChapter = explicitSelectedChapters[0] || subjectChapters[0] || '১ম অধ্যায়';
     let autoRoutedCount = 0;
@@ -1499,7 +1499,7 @@ function CreateQuestionContent() {
                       value={meta.chapter || ''} 
                       onChange={e => {
                         setMeta(prev => ({ ...prev, chapter: e.target.value }));
-                        setSelectedChapters(e.target.value.split(',').map(s => s.trim()).filter(Boolean));
+                        setSelectedChapters(splitChapterList(e.target.value, meta.classId, meta.subject));
                       }} 
                       placeholder="যেমন: ১ম অধ্যায়, ২য় অধ্যায়..." 
                       className="h-8 text-xs font-bold mt-1" 
@@ -2125,7 +2125,7 @@ function CreateQuestionContent() {
                     value={aiAssistantChapter}
                     onChange={e => {
                       setAiAssistantChapter(e.target.value);
-                      setAiAssistantChapters(e.target.value.split(',').map(s => s.trim()).filter(Boolean));
+                      setAiAssistantChapters(splitChapterList(e.target.value, aiAssistantClassId, aiAssistantSubject));
                     }}
                     className="h-8 font-bold text-xs bg-slate-50 border-purple-200 mt-1"
                   />

@@ -6,6 +6,7 @@ import {
   serverTimestamp,
 } from 'firebase/firestore';
 import { normalizeBankKeyPart, normalizeCurriculumClassId } from '@/lib/question-bank-serials';
+import { getChaptersForSubject } from '@/lib/constants';
 
 export type AiGenerationMode = 'question' | 'lecture-sheet' | 'answer-sheet';
 
@@ -103,12 +104,60 @@ export function isChapterMatch(a?: string | null, b?: string | null): boolean {
   return false;
 }
 
-export function splitChapterList(chapterStr?: string | null): string[] {
-  if (!chapterStr) return [];
-  return chapterStr
-    .split(/[,|\n]/)
-    .map((s) => s.trim())
-    .filter(Boolean);
+function splitOutsideParens(text: string): string[] {
+  const parts: string[] = [];
+  let current = '';
+  let depth = 0;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === '(') depth += 1;
+    else if (ch === ')' && depth > 0) depth -= 1;
+
+    if (depth === 0 && (ch === ',' || ch === '|' || ch === '\n')) {
+      const trimmed = current.trim();
+      if (trimmed) parts.push(trimmed);
+      current = '';
+    } else {
+      current += ch;
+    }
+  }
+  const last = current.trim();
+  if (last) parts.push(last);
+  return parts;
+}
+
+export function splitChapterList(
+  chapterStr?: string | null,
+  classId?: string | number | null,
+  subject?: string | null
+): string[] {
+  const raw = String(chapterStr || '').trim();
+  if (!raw) return [];
+
+  const known = (classId && subject)
+    ? getChaptersForSubject(String(classId), subject)
+    : [];
+
+  if (known.length === 0) {
+    return Array.from(new Set(splitOutsideParens(raw)));
+  }
+
+  const found: { idx: number; ch: string }[] = [];
+  let working = raw;
+  const sorted = [...known].sort((a, b) => b.length - a.length);
+  for (const ch of sorted) {
+    const pos = working.indexOf(ch);
+    if (pos !== -1) {
+      found.push({ idx: raw.indexOf(ch), ch });
+      working = working.slice(0, pos) + ' '.repeat(ch.length) + working.slice(pos + ch.length);
+    }
+  }
+  found.sort((a, b) => a.idx - b.idx);
+  const result = found.map((f) => f.ch);
+  for (const left of splitOutsideParens(working)) {
+    if (left && !result.includes(left)) result.push(left);
+  }
+  return Array.from(new Set(result));
 }
 
 export function normalizeChapterKey(
@@ -336,8 +385,8 @@ function toMillis(ts: any): number {
   return Number.isNaN(parsed) ? 0 : parsed;
 }
 
-function matchesAnyChapter(docChapterStr: string | undefined | null, targetChapters: string[]): boolean {
-  const docChaps = splitChapterList(docChapterStr);
+function matchesAnyChapter(docChapterStr: string | undefined | null, targetChapters: string[], classId?: string, subject?: string): boolean {
+  const docChaps = splitChapterList(docChapterStr, classId, subject);
   if (docChaps.length === 0) return false;
   return docChaps.some((dc) => targetChapters.some((tc) => isChapterMatch(dc, tc)));
 }
@@ -376,7 +425,7 @@ export async function fetchDirectChapterStats(params: {
   for (const q of cols.questions) {
     if (normalizeCurriculumClassId(q.classId) !== normClass) continue;
     if (normalizeBankKeyPart(q.subject) !== normSub) continue;
-    if (!matchesAnyChapter(q.chapter || q.topic, chapters)) continue;
+    if (!matchesAnyChapter(q.chapter || q.topic, chapters, classId, subject)) continue;
     savedQuestionsCount += 1;
     details.push({
       id: `q_${q.id}`,
@@ -392,7 +441,7 @@ export async function fetchDirectChapterStats(params: {
   for (const p of cols.pdfs) {
     if (normalizeCurriculumClassId(p.classId) !== normClass) continue;
     if (normalizeBankKeyPart(p.subject) !== normSub) continue;
-    if (!matchesAnyChapter(p.chapterName || p.chapter || p.topic, chapters)) continue;
+    if (!matchesAnyChapter(p.chapterName || p.chapter || p.topic, chapters, classId, subject)) continue;
     savedPdfCount += 1;
     details.push({
       id: `pdf_${p.id}`,
@@ -408,7 +457,7 @@ export async function fetchDirectChapterStats(params: {
   for (const l of cols.lectureSheets) {
     if (normalizeCurriculumClassId(l.classId) !== normClass) continue;
     if (normalizeBankKeyPart(l.subject) !== normSub) continue;
-    if (!matchesAnyChapter(l.topic || l.chapter, chapters)) continue;
+    if (!matchesAnyChapter(l.topic || l.chapter, chapters, classId, subject)) continue;
     lectureSheetCount += 1;
     details.push({
       id: `ls_${l.id}`,
@@ -430,7 +479,7 @@ export async function fetchDirectChapterStats(params: {
   for (const log of combinedAiLogs) {
     if (normalizeCurriculumClassId(log.classId) !== normClass) continue;
     if (normalizeBankKeyPart(log.subject) !== normSub) continue;
-    if (!matchesAnyChapter(log.chapter, chapters)) continue;
+    if (!matchesAnyChapter(log.chapter, chapters, classId, subject)) continue;
 
     const tsMs = log.createdAtMs || toMillis(log.createdAt);
     const dedupKey = `${Math.floor(tsMs / 5000)}::${log.mode}::${log.totalGenerated}::${extractChapterCore(log.chapter)}`;
@@ -465,7 +514,7 @@ export async function fetchDirectChapterStats(params: {
     if (normalizeCurriculumClassId(q?.classId) !== normClass) continue;
     if (normalizeBankKeyPart(q?.subject) !== normSub) continue;
     const qChap = q?.chapter || q?.topic || '';
-    if (!matchesAnyChapter(qChap, chapters)) continue;
+    if (!matchesAnyChapter(qChap, chapters, classId, subject)) continue;
 
     questionBank.total += 1;
     const t = String(q?.type || '').toLowerCase();
