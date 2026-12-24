@@ -21,6 +21,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { CLASSES } from '@/lib/constants';
 import { toBengaliNumber } from '@/lib/utils';
 import { toast } from '@/hooks/use-toast';
@@ -32,6 +33,8 @@ import {
   BookOpen,
   Loader2,
   CheckSquare,
+  ChevronDown,
+  X,
 } from 'lucide-react';
 
 interface DiaryWeeklyExamDialogProps {
@@ -71,7 +74,8 @@ export function DiaryWeeklyExamDialog({
 
   const [examDate, setExamDate] = useState<string>(todayStr);
   const [examTitle, setExamTitle] = useState<string>('সাপ্তাহিক পরীক্ষা');
-  const [examFormat, setExamFormat] = useState<'mixed' | 'mcq' | 'creative'>('mixed');
+  const [examFormats, setExamFormats] = useState<string[]>(['সাপ্তাহিক পরীক্ষা', 'মিশ্র (MCQ + সৃজনশীল)']);
+  const EXAM_FORMAT_OPTIONS = ['সাপ্তাহিক পরীক্ষা', 'ক্লাস পরীক্ষা', 'মিশ্র (MCQ + সৃজনশীল)', 'MCQ', 'সৃজনশীল (CQ)', 'সংক্ষিপ্ত প্রশ্ন'];
   const [selectedSubjects, setSelectedSubjects] = useState<Record<string, boolean>>({});
   const [savingExam, setSavingExam] = useState(false);
 
@@ -191,8 +195,8 @@ export function DiaryWeeklyExamDialog({
 
     setSavingExam(true);
     try {
-      const formatLabel =
-        examFormat === 'mcq' ? 'MCQ' : examFormat === 'creative' ? 'সৃজনশীল (CQ)' : 'MCQ ও সৃজনশীল';
+      const finalFormats = examFormats.length > 0 ? examFormats : ['সাপ্তাহিক পরীক্ষা'];
+      const formatLabel = finalFormats.join(', ');
 
       await Promise.all(
         checkedSummaries.map((s) => {
@@ -209,7 +213,7 @@ export function DiaryWeeklyExamDialog({
             subject: s.subject,
             entryType: 'exam-suggestion',
             topic: chaptersStr,
-            lessonTypes: ['সাপ্তাহিক পরীক্ষা', formatLabel],
+            lessonTypes: Array.from(new Set(['সাপ্তাহিক পরীক্ষা', ...finalFormats])),
             chapterStatus: 'planned',
             coveredPortion: `${examTitle} (${formatLabel})`,
             notes: `${examTitle} — মোট ক্লাস: ${toBengaliNumber(s.totalClasses)}টি (${
@@ -540,17 +544,81 @@ export function DiaryWeeklyExamDialog({
                 />
               </div>
               <div className="space-y-1">
-                <label className="text-[11px] font-black text-slate-700 block">প্রশ্নের ধরন</label>
-                <Select value={examFormat} onValueChange={(v: any) => setExamFormat(v)}>
-                  <SelectTrigger className="h-9 bg-white border-2 border-black font-bold text-xs">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent className="font-kalpurush border-2 border-black">
-                    <SelectItem value="mixed" className="font-bold text-xs">মিশ্র (MCQ + সৃজনশীল)</SelectItem>
-                    <SelectItem value="mcq" className="font-bold text-xs">শুধু MCQ</SelectItem>
-                    <SelectItem value="creative" className="font-bold text-xs">শুধু সৃজনশীল (CQ)</SelectItem>
-                  </SelectContent>
-                </Select>
+                <label className="text-[11px] font-black text-slate-700 block">পরীক্ষা ও প্রশ্নের ধরন (একাধিক)</label>
+                <Popover>
+                  <PopoverTrigger asChild>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      className="w-full justify-between h-9 bg-white border-2 border-black font-bold text-xs px-2.5"
+                    >
+                      <span className="truncate text-left">
+                        {examFormats.length === 0
+                          ? '-- ধরন সিলেক্ট করুন --'
+                          : examFormats.length === 1
+                            ? examFormats[0]
+                            : `${toBengaliNumber(examFormats.length)}টি ধরন নির্বাচিত`}
+                      </span>
+                      <ChevronDown className="w-3.5 h-3.5 shrink-0 opacity-60 ml-1" />
+                    </Button>
+                  </PopoverTrigger>
+                  <PopoverContent className="w-64 p-2 border-2 border-black font-kalpurush z-[170]" align="start">
+                    <div className="flex items-center justify-between pb-1.5 mb-1.5 border-b border-slate-200 text-[11px] font-black text-purple-900">
+                      <span>ধরন সিলেক্ট ({toBengaliNumber(examFormats.length)})</span>
+                      {examFormats.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setExamFormats([])}
+                          className="text-rose-600 hover:underline text-[10px]"
+                        >
+                          মুছুন
+                        </button>
+                      )}
+                    </div>
+                    <div className="space-y-1">
+                      {EXAM_FORMAT_OPTIONS.map((opt) => {
+                        const checked = examFormats.includes(opt);
+                        return (
+                          <label
+                            key={opt}
+                            className={`flex items-center gap-2 p-1.5 rounded-md cursor-pointer text-xs font-bold select-none ${
+                              checked ? 'bg-purple-50 text-purple-950' : 'hover:bg-slate-50 text-slate-800'
+                            }`}
+                          >
+                            <Checkbox
+                              checked={checked}
+                              onCheckedChange={(v) => {
+                                setExamFormats((prev) =>
+                                  v ? (prev.includes(opt) ? prev : [...prev, opt]) : prev.filter((x) => x !== opt)
+                                );
+                              }}
+                            />
+                            <span>{opt}</span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </PopoverContent>
+                </Popover>
+                {examFormats.length > 0 && (
+                  <div className="flex flex-wrap gap-1 pt-1">
+                    {examFormats.map((fmt) => (
+                      <Badge
+                        key={fmt}
+                        className="bg-purple-700 hover:bg-purple-800 text-white font-bold text-[10px] px-1.5 py-0.5 gap-1"
+                      >
+                        <span>{fmt}</span>
+                        <button
+                          type="button"
+                          onClick={() => setExamFormats((prev) => prev.filter((x) => x !== fmt))}
+                          className="hover:text-amber-200"
+                        >
+                          <X className="w-2.5 h-2.5" />
+                        </button>
+                      </Badge>
+                    ))}
+                  </div>
+                )}
               </div>
             </div>
           </div>

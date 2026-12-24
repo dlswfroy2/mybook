@@ -147,6 +147,7 @@ export default function TeacherDiaryPage() {
   const [standaloneRoutine, setStandaloneRoutine] = useState<StandaloneClassRoutine | null>(null);
   const [routineSourceFilter, setRoutineSourceFilter] = useState<'main' | 'standalone' | 'both'>('main');
   const [routineMonthFilter, setRoutineMonthFilter] = useState<string>('all');
+  const [chapterExamFilter, setChapterExamFilter] = useState<'all' | 'tested' | 'untested'>('all');
 
   const [formData, setFormData] = useState<{
     date: string;
@@ -331,6 +332,37 @@ export default function TeacherDiaryPage() {
 
     return map;
   }, [existingPlansForSubject, planRows]);
+
+  const chapterExamCountMap = useMemo(() => {
+    const map: Record<string, { count: number; lastDate: string }> = {};
+    const isExamRecord = (entryType?: string, lessonTypes?: string[]) => {
+      if (entryType === 'exam-suggestion') return true;
+      if (!Array.isArray(lessonTypes)) return false;
+      return lessonTypes.some((lt) => /পরীক্ষা|model test|class test|সাপ্তাহিক/i.test(String(lt)));
+    };
+
+    const addExam = (ch: string, date: string) => {
+      if (!ch) return;
+      if (!map[ch]) map[ch] = { count: 0, lastDate: '' };
+      map[ch].count += 1;
+      if (!map[ch].lastDate || date >= map[ch].lastDate) {
+        map[ch].lastDate = date;
+      }
+    };
+
+    existingPlansForSubject.forEach((p) => {
+      if (!isExamRecord(p.entryType, p.lessonTypes)) return;
+      parseTopicToChapters(p.topic, chaptersList).forEach((ch) => addExam(ch, p.date || ''));
+    });
+
+    planRows.forEach((r) => {
+      if (r.existingId) return;
+      if (!isExamRecord(formData.entryType, r.lessonTypes)) return;
+      parseTopicToChapters(r.topic, chaptersList).forEach((ch) => addExam(ch, r.date || ''));
+    });
+
+    return map;
+  }, [existingPlansForSubject, planRows, chaptersList, formData.entryType]);
 
   useEffect(() => {
     if (!isAdding) {
@@ -1031,12 +1063,20 @@ export default function TeacherDiaryPage() {
                 const completedCount = chaptersList.filter(ch => chapterProgressMap[ch]?.status === 'completed').length;
                 const runningCount = chaptersList.filter(ch => chapterProgressMap[ch]?.status === 'running' || chapterProgressMap[ch]?.status === 'planned').length;
                 const pendingCount = chaptersList.length - completedCount - runningCount;
+                const testedCount = chaptersList.filter(ch => (chapterExamCountMap[ch]?.count || 0) > 0).length;
+                const untestedCount = chaptersList.length - testedCount;
+                const filteredChapters = chaptersList.filter((ch) => {
+                  const ec = chapterExamCountMap[ch]?.count || 0;
+                  if (chapterExamFilter === 'tested') return ec > 0;
+                  if (chapterExamFilter === 'untested') return ec === 0;
+                  return true;
+                });
                 return (
                   <div className="p-4 bg-slate-50/90 border-b-2 border-black space-y-2.5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-2 text-xs font-black text-slate-800">
                         <BookOpen className="w-4 h-4 text-indigo-600" />
-                        <span>অধ্যায়ভিত্তিক পাঠ অগ্রগতি ({formData.subject}):</span>
+                        <span>অধ্যায়ভিত্তিক পাঠ ও পরীক্ষার অগ্রগতি ({formData.subject}):</span>
                       </div>
                       <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-black">
                         <Badge className="bg-emerald-100 hover:bg-emerald-100 text-emerald-900 border border-emerald-400">
@@ -1048,16 +1088,49 @@ export default function TeacherDiaryPage() {
                         <Badge variant="outline" className="bg-white text-slate-700 border-slate-300">
                           ○ বাকি: {toBengaliNumber(pendingCount)}
                         </Badge>
+                        <button
+                          type="button"
+                          onClick={() => setChapterExamFilter(prev => prev === 'tested' ? 'all' : 'tested')}
+                          className={cn(
+                            "px-2 py-0.5 rounded-full border transition-all cursor-pointer",
+                            chapterExamFilter === 'tested'
+                              ? "bg-purple-700 text-white border-purple-800"
+                              : "bg-purple-100 text-purple-900 border-purple-400 hover:bg-purple-200"
+                          )}
+                          title="যেসব অধ্যায়ের পরীক্ষা নেওয়া বা সেট করা হয়েছে"
+                        >
+                          🎯 পরীক্ষা হয়েছে: {toBengaliNumber(testedCount)}টি
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setChapterExamFilter(prev => prev === 'untested' ? 'all' : 'untested')}
+                          className={cn(
+                            "px-2 py-0.5 rounded-full border transition-all cursor-pointer",
+                            chapterExamFilter === 'untested'
+                              ? "bg-rose-700 text-white border-rose-800"
+                              : "bg-rose-100 text-rose-900 border-rose-400 hover:bg-rose-200"
+                          )}
+                          title="যেসব অধ্যায়ের এখনো পরীক্ষা নেওয়া হয়নি"
+                        >
+                          ❗ পরীক্ষা বাকি: {toBengaliNumber(untestedCount)}টি
+                        </button>
                       </div>
                     </div>
-                    <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto pr-1">
-                      {chaptersList.map(ch => {
+                    <div className="flex flex-wrap gap-1.5 max-h-32 overflow-y-auto pr-1">
+                      {filteredChapters.map(ch => {
                         const info = chapterProgressMap[ch];
                         const status = info?.status || 'pending';
+                        const examInfo = chapterExamCountMap[ch];
+                        const examCount = examInfo?.count || 0;
                         return (
                           <span
                             key={ch}
-                            title={info?.lastPortion ? `সর্বশেষ অংশ: ${info.lastPortion}` : undefined}
+                            title={
+                              [
+                                info?.lastPortion ? `সর্বশেষ অংশ: ${info.lastPortion}` : '',
+                                examCount > 0 ? `পরীক্ষা: ${toBengaliNumber(examCount)} বার (সর্বশেষ: ${examInfo.lastDate})` : 'এখনো কোনো পরীক্ষা দেওয়া হয়নি',
+                              ].filter(Boolean).join(' | ')
+                            }
                             className={cn(
                               "inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[11px] font-bold",
                               status === 'completed'
@@ -1069,8 +1142,14 @@ export default function TeacherDiaryPage() {
                           >
                             <span>{status === 'completed' ? '✅' : status === 'running' || status === 'planned' ? '⏳' : '○'}</span>
                             <span>{ch}</span>
-                            {info?.lastPortion && (
-                              <span className="text-[10px] opacity-80">({info.lastPortion})</span>
+                            {examCount > 0 ? (
+                              <span className="ml-0.5 px-1.5 py-0 rounded bg-purple-600 text-white text-[9.5px] font-black">
+                                পরীক্ষা: {toBengaliNumber(examCount)} বার
+                              </span>
+                            ) : (
+                              <span className="ml-0.5 px-1.5 py-0 rounded bg-rose-100 text-rose-800 border border-rose-300 text-[9.5px] font-bold">
+                                পরীক্ষা হয়নি
+                              </span>
                             )}
                           </span>
                         );
@@ -1283,7 +1362,8 @@ export default function TeacherDiaryPage() {
                                               {chaptersList.map(ch => {
                                                 const isChecked = selectedChaps.includes(ch);
                                                 const prog = chapterProgressMap[ch];
-                                                const tag = prog?.status === 'completed' ? ' [✅]' : prog ? ' [⏳]' : '';
+                                                const exCnt = chapterExamCountMap[ch]?.count || 0;
+                                                const tag = (prog?.status === 'completed' ? ' [✅]' : prog ? ' [⏳]' : '') + (exCnt > 0 ? ` [পরীক্ষা: ${toBengaliNumber(exCnt)}]` : ' [পরীক্ষা বাকি]');
                                                 return (
                                                   <label
                                                     key={ch}
