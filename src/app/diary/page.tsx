@@ -125,7 +125,7 @@ export default function TeacherDiaryPage() {
   const { hasPermission } = useAuth();
   const canManageDiary = hasPermission('manage:diary');
   const canViewDiary = canManageDiary || hasPermission('view:diary');
-  const { selectedYear: academicYear } = useAcademicYear();
+  const { selectedYear: academicYear, availableYears } = useAcademicYear();
   const [isAdding, setIsAdding] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   
@@ -139,6 +139,7 @@ export default function TeacherDiaryPage() {
   const [dateRoutineRows, setDateRoutineRows] = useState<DateRoutineRow[]>([]);
   const [standaloneRoutine, setStandaloneRoutine] = useState<StandaloneClassRoutine | null>(null);
   const [routineSourceFilter, setRoutineSourceFilter] = useState<'main' | 'standalone' | 'both'>('main');
+  const [routineMonthFilter, setRoutineMonthFilter] = useState<string>('all');
 
   const [formData, setFormData] = useState<{
     date: string;
@@ -196,6 +197,15 @@ export default function TeacherDiaryPage() {
   }, [db, user]);
 
   const { data: diaryEntries, loading: diaryLoading, error: diaryError } = useCollection(diaryQuery);
+
+  const yearOptions = useMemo(() => {
+    const set = new Set<string>([...(availableYears || []), format(new Date(), 'yyyy'), selectedYear]);
+    (diaryEntries || []).forEach((e) => {
+      const y = String(e.date || '').split('-')[0];
+      if (/^\d{4}$/.test(y)) set.add(y);
+    });
+    return Array.from(set).filter(Boolean).sort((a, b) => b.localeCompare(a));
+  }, [availableYears, diaryEntries, selectedYear]);
 
   const filteredEntries = useMemo(() => {
     if (!diaryEntries) return [];
@@ -344,6 +354,96 @@ export default function TeacherDiaryPage() {
     return { days, dates };
   }, [formData.classId, formData.subject, routineRecords, dateRoutineRows, standaloneRoutine, routineSourceFilter]);
 
+  const selectedMonthRoutineDates = useMemo(() => {
+    if (routineMonthFilter === 'all' || !formData.classId || !formData.subject) {
+      return [] as { date: string; dayName: string; period: number; teacher: string; source: string }[];
+    }
+
+    const monthNum = parseInt(routineMonthFilter, 10);
+    if (isNaN(monthNum) || monthNum < 1 || monthNum > 12) return [];
+
+    const matchingDateItem = linkedRoutineSchedule.dates.find((d) => {
+      const dt = new Date(d.date.replace(/-/g, '/'));
+      return !isNaN(dt.getTime()) && dt.getMonth() + 1 === monthNum;
+    });
+    const yearNum = matchingDateItem
+      ? new Date(matchingDateItem.date.replace(/-/g, '/')).getFullYear()
+      : parseInt(academicYear || selectedYear || format(new Date(), 'yyyy'), 10);
+
+    const daysInMonth = new Date(yearNum, monthNum, 0).getDate();
+    const results: { date: string; dayName: string; period: number; teacher: string; source: string }[] = [];
+    const seen = new Set<string>();
+
+    linkedRoutineSchedule.dates.forEach((item) => {
+      const dt = new Date(item.date.replace(/-/g, '/'));
+      if (isNaN(dt.getTime())) return;
+      if (dt.getMonth() + 1 !== monthNum) return;
+      const dateStr = format(dt, 'yyyy-MM-dd');
+      const dayName = Object.keys(DAY_INDEX_MAP).find(k => DAY_INDEX_MAP[k] === dt.getDay()) || '';
+      const key = `${dateStr}::${item.period}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        results.push({ date: dateStr, dayName, period: item.period, teacher: item.teacher, source: item.source });
+      }
+    });
+
+    for (let day = 1; day <= daysInMonth; day++) {
+      const dt = new Date(yearNum, monthNum - 1, day);
+      const dateStr = format(dt, 'yyyy-MM-dd');
+      const dayIdx = dt.getDay();
+      const dayName = Object.keys(DAY_INDEX_MAP).find(k => DAY_INDEX_MAP[k] === dayIdx) || '';
+
+      linkedRoutineSchedule.days.forEach((dItem) => {
+        if (DAY_INDEX_MAP[dItem.day] !== dayIdx) return;
+        const key = `${dateStr}::${dItem.period}`;
+        if (!seen.has(key)) {
+          seen.add(key);
+          results.push({ date: dateStr, dayName, period: dItem.period, teacher: dItem.teacher, source: dItem.source });
+        }
+      });
+    }
+
+    return results.sort((a, b) => a.date.localeCompare(b.date) || a.period - b.period);
+  }, [routineMonthFilter, formData.classId, formData.subject, linkedRoutineSchedule, academicYear, selectedYear]);
+
+  // Auto-populate planRows with all routine dates of the selected month
+  useEffect(() => {
+    if (!isAdding || editingId) return;
+    if (routineMonthFilter === 'all') return;
+    if (!formData.classId || !formData.subject) return;
+    if (selectedMonthRoutineDates.length === 0) return;
+
+    const uniqueDates = Array.from(new Set(selectedMonthRoutineDates.map((d) => d.date))).filter(Boolean);
+    if (uniqueDates.length === 0) return;
+
+    setPlanRows((prev) => {
+      const next = prev.filter(
+        (r) => r.existingId || r.topic || r.notes || r.lessonTypes.length > 0 || r.coveredPortion
+      );
+      const existingDates = new Set(next.map((r) => r.date));
+      let added = false;
+
+      uniqueDates.forEach((dateStr, idx) => {
+        if (existingDates.has(dateStr)) return;
+        added = true;
+        const saved = existingPlansForSubject.find((p: any) => p.date === dateStr);
+        next.push({
+          id: saved ? `saved_${saved.id}` : `row_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 5)}`,
+          existingId: saved?.id,
+          date: dateStr,
+          topic: saved?.topic || '',
+          notes: saved?.notes || '',
+          lessonTypes: Array.isArray(saved?.lessonTypes) ? saved.lessonTypes : [],
+          chapterStatus: (saved?.chapterStatus || 'running') as ChapterStatus,
+          coveredPortion: saved?.coveredPortion || '',
+        });
+      });
+
+      if (!added && next.length === prev.length) return prev;
+      return next.sort((a, b) => a.date.localeCompare(b.date));
+    });
+  }, [isAdding, editingId, routineMonthFilter, formData.classId, formData.subject, selectedMonthRoutineDates, existingPlansForSubject]);
+
   const getNearestDateForDay = (dayName: string) => {
     const targetDayIdx = DAY_INDEX_MAP[dayName];
     if (targetDayIdx === undefined) return format(new Date(), 'yyyy-MM-dd');
@@ -445,6 +545,53 @@ export default function TeacherDiaryPage() {
     });
   };
 
+  const applyAllDatesToPlanRows = (dateList: string[]) => {
+    const uniqueDates = Array.from(new Set(dateList)).filter(Boolean);
+    if (uniqueDates.length === 0) return;
+    setPlanRows((prev) => {
+      const next = prev.filter((r) => r.existingId || r.topic || r.notes || r.lessonTypes.length > 0 || r.coveredPortion);
+      const existingDates = new Set(next.map((r) => r.date));
+      uniqueDates.forEach((dateStr, idx) => {
+        if (existingDates.has(dateStr)) return;
+        const saved = existingPlansForSubject.find((p: any) => p.date === dateStr);
+        next.push({
+          id: saved ? `saved_${saved.id}` : `row_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 5)}`,
+          existingId: saved?.id,
+          date: dateStr,
+          topic: saved?.topic || '',
+          notes: saved?.notes || '',
+          lessonTypes: Array.isArray(saved?.lessonTypes) ? saved.lessonTypes : [],
+          chapterStatus: (saved?.chapterStatus || 'running') as ChapterStatus,
+          coveredPortion: saved?.coveredPortion || '',
+        });
+      });
+      return next.sort((a, b) => a.date.localeCompare(b.date));
+    });
+    toast({
+      title: 'পরিকল্পনায় তারিখ যুক্ত হয়েছে',
+      description: `মোট ${toBengaliNumber(uniqueDates.length)}টি তারিখ নিচের পরিকল্পনায় সেট করা হয়েছে।`,
+    });
+  };
+
+  const visiblePlanRows = useMemo(() => {
+    if (routineMonthFilter === 'all') return planRows;
+    return planRows.filter((row) => {
+      if (!row.date) return false;
+      const dt = new Date(row.date.replace(/-/g, '/'));
+      return !isNaN(dt.getTime()) && format(dt, 'MM') === routineMonthFilter;
+    });
+  }, [planRows, routineMonthFilter]);
+
+  const monthlyChapterCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    visiblePlanRows.forEach((row) => {
+      const ch = (row.topic || '').trim();
+      if (!ch) return;
+      counts[ch] = (counts[ch] || 0) + 1;
+    });
+    return counts;
+  }, [visiblePlanRows]);
+
   const allPossibleSubjects = useMemo(() => {
     if (filterClass === 'all') return HIGHER_SUBJECTS;
     return getSubjectsForClass(filterClass);
@@ -458,7 +605,7 @@ export default function TeacherDiaryPage() {
       return;
     }
 
-    const validRows = planRows.filter(r => r.date);
+    const validRows = visiblePlanRows.filter(r => r.date);
     if (validRows.length === 0) {
       toast({ variant: "destructive", title: "তারিখ নেই", description: "কমপক্ষে একটি তারিখ নিশ্চিত করুন।" });
       return;
@@ -723,11 +870,62 @@ export default function TeacherDiaryPage() {
 
               {formData.classId && formData.subject && (
                 <div className="p-4 bg-indigo-50/70 border-b-2 border-black space-y-2.5">
-                  <div className="flex items-center gap-2 text-xs font-black text-indigo-800">
-                    <Calendar className="w-4 h-4 text-indigo-600" />
-                    <span>রুটিন অনুযায়ী নির্ধারিত বার ও তারিখ (ক্লিক করলে তারিখ অটো সেট হবে):</span>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-xs font-black text-indigo-800">
+                      <Calendar className="w-4 h-4 text-indigo-600" />
+                      <span>রুটিন অনুযায়ী নির্ধারিত বার ও তারিখ (ক্লিক করলে তারিখ অটো সেট হবে):</span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Select value={routineMonthFilter} onValueChange={setRoutineMonthFilter}>
+                        <SelectTrigger className="w-36 h-8 text-xs font-bold bg-white border-2 border-indigo-300">
+                          <SelectValue placeholder="সব মাস" />
+                        </SelectTrigger>
+                        <SelectContent className="font-kalpurush border-2 border-black">
+                          <SelectItem value="all" className="font-bold text-xs">সব মাস</SelectItem>
+                          {MONTHS_BN.map(m => (
+                            <SelectItem key={m.id} value={m.id} className="font-bold text-xs">{m.name}</SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                      {routineMonthFilter !== 'all' && selectedMonthRoutineDates.length > 0 && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          onClick={() => applyAllDatesToPlanRows(selectedMonthRoutineDates.map(d => d.date))}
+                          className="h-8 text-xs font-black bg-indigo-600 hover:bg-indigo-700 text-white px-2.5"
+                        >
+                          + সবগুলো পরিকল্পনায় যোগ করুন ({toBengaliNumber(selectedMonthRoutineDates.length)})
+                        </Button>
+                      )}
+                    </div>
                   </div>
-                  {linkedRoutineSchedule.days.length === 0 && linkedRoutineSchedule.dates.length === 0 ? (
+                  {routineMonthFilter !== 'all' ? (
+                    selectedMonthRoutineDates.length === 0 ? (
+                      <p className="text-xs font-bold text-slate-500 italic">
+                        নির্বাচিত মাসে রুটিন অনুযায়ী এই বিষয়ের কোনো ক্লাস পাওয়া যায়নি।
+                      </p>
+                    ) : (
+                      <div className="flex flex-wrap gap-2">
+                        {selectedMonthRoutineDates.map((item, idx) => {
+                          const dObj = new Date(item.date.replace(/-/g, '/'));
+                          const monthName = !isNaN(dObj.getTime()) ? (MONTHS_BN.find(m => m.id === format(dObj, 'MM'))?.name || '') : '';
+                          const dateLabel = isNaN(dObj.getTime()) ? item.date : `${toBengaliNumber(format(dObj, 'dd'))} ${monthName} ${toBengaliNumber(format(dObj, 'yyyy'))}`;
+                          return (
+                            <button
+                              key={`month-date-${idx}`}
+                              type="button"
+                              onClick={() => applyDateToPlanRow(item.date)}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-50 border-2 border-emerald-400 hover:bg-emerald-100 text-xs font-black text-emerald-900 transition-all shadow-xs cursor-pointer"
+                            >
+                              <span>📆 {dateLabel} ({item.dayName} • {toBengaliNumber(item.period)}ম পিরিয়ড)</span>
+                              {item.teacher && <span className="text-[10px] font-bold text-slate-600">• {item.teacher}</span>}
+                              <Badge variant="outline" className="text-[9px] py-0 px-1.5 border-emerald-300 bg-white text-emerald-700">{item.source}</Badge>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )
+                  ) : linkedRoutineSchedule.days.length === 0 && linkedRoutineSchedule.dates.length === 0 ? (
                     <p className="text-xs font-bold text-slate-500 italic">
                       এই শ্রেণি ও বিষয়ের জন্য রুটিনে এখনো কোনো নির্ধারিত দিন বা তারিখ পাওয়া যায়নি।
                     </p>
@@ -747,7 +945,9 @@ export default function TeacherDiaryPage() {
                       ))}
                       {linkedRoutineSchedule.dates.map((item, idx) => {
                         const dObj = new Date(item.date.replace(/-/g, '/'));
-                        const dateLabel = isNaN(dObj.getTime()) ? item.date : toBengaliNumber(format(dObj, 'dd-MM-yyyy'));
+                        const monthName = !isNaN(dObj.getTime()) ? (MONTHS_BN.find(m => m.id === format(dObj, 'MM'))?.name || '') : '';
+                        const dateLabel = isNaN(dObj.getTime()) ? item.date : `${toBengaliNumber(format(dObj, 'dd'))} ${monthName} ${toBengaliNumber(format(dObj, 'yyyy'))}`;
+                        const dayName = !isNaN(dObj.getTime()) ? (Object.keys(DAY_INDEX_MAP).find(k => DAY_INDEX_MAP[k] === dObj.getDay()) || '') : '';
                         return (
                           <button
                             key={`date-${idx}`}
@@ -755,7 +955,7 @@ export default function TeacherDiaryPage() {
                             onClick={() => applyDateToPlanRow(item.date)}
                             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-50 border-2 border-emerald-400 hover:bg-emerald-100 text-xs font-black text-emerald-900 transition-all shadow-xs cursor-pointer"
                           >
-                            <span>📆 {dateLabel} ({toBengaliNumber(item.period)}ম পিরিয়ড)</span>
+                            <span>📆 {dateLabel} ({dayName ? `${dayName} • ` : ''}{toBengaliNumber(item.period)}ম পিরিয়ড)</span>
                             {item.teacher && <span className="text-[10px] font-bold text-slate-600">• {item.teacher}</span>}
                             <Badge variant="outline" className="text-[9px] py-0 px-1.5 border-emerald-300 bg-white text-emerald-700">{item.source}</Badge>
                           </button>
@@ -832,10 +1032,41 @@ export default function TeacherDiaryPage() {
                   </p>
                 </div>
               ) : (
+                <>
+                <div className="px-4 py-2 bg-indigo-50/80 border-b-2 border-black flex flex-wrap items-center justify-between gap-2 text-xs font-black text-indigo-950">
+                  <span className="flex items-center gap-1.5">
+                    📚 {formData.subject} — {routineMonthFilter === 'all' ? 'সকল মাস' : (MONTHS_BN.find(m => m.id === routineMonthFilter)?.name || '')}
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <Badge className="bg-indigo-600 hover:bg-indigo-600 text-white font-black text-xs px-2.5 py-0.5">
+                      মোট ক্লাস: {toBengaliNumber(visiblePlanRows.length)}টি
+                    </Badge>
+                    {routineMonthFilter !== 'all' && selectedMonthRoutineDates.length > 0 && (
+                      <Badge variant="outline" className="bg-white border-emerald-500 text-emerald-800 font-black text-xs px-2.5 py-0.5">
+                        রুটিন অনুযায়ী: {toBengaliNumber(selectedMonthRoutineDates.length)}টি ক্লাস
+                      </Badge>
+                    )}
+                  </div>
+                  {Object.keys(monthlyChapterCounts).length > 0 && (
+                    <div className="w-full flex flex-wrap items-center gap-1.5 pt-1.5 border-t border-indigo-200">
+                      <span className="text-[11px] font-black text-indigo-800">অধ্যায়ভিত্তিক ক্লাস:</span>
+                      {Object.entries(monthlyChapterCounts).map(([ch, cnt]) => (
+                        <Badge
+                          key={ch}
+                          variant="outline"
+                          className="bg-white border-indigo-300 text-indigo-900 font-bold text-[10px] px-2 py-0.5"
+                        >
+                          {ch}: <span className="font-black text-indigo-700 ml-1">{toBengaliNumber(cnt)} বার</span>
+                        </Badge>
+                      ))}
+                    </div>
+                  )}
+                </div>
                 <div className="overflow-x-auto border-b-2 border-black">
                   <table className="w-full text-left border-collapse min-w-[900px]">
                     <thead>
                       <tr className="bg-slate-100 border-b-2 border-black text-xs font-black text-slate-800">
+                        <th className="p-3 border-r-2 border-black w-14 text-center">ক্রমিক</th>
                         <th className="p-3 border-r-2 border-black w-[20%] min-w-[180px]">
                           {formData.entryType === 'exam-suggestion' ? '১ম কলাম: তারিখ / প্রস্তুতি' : formData.entryType === 'lesson-plan' ? '১ম কলাম: পরিকল্পিত তারিখ/বার' : '১ম কলাম: তারিখ বা বার'}
                         </th>
@@ -848,13 +1079,22 @@ export default function TeacherDiaryPage() {
                       </tr>
                     </thead>
                     <tbody className="divide-y-2 divide-black bg-white">
-                      {planRows.map((row, rowIdx) => {
+                      {visiblePlanRows.length === 0 ? (
+                        <tr>
+                          <td colSpan={6} className="p-6 text-center text-xs font-bold text-slate-500 bg-slate-50/40">
+                            এই মাসে এখনো কোনো পরিকল্পনা তৈরি করা হয়নি। উপরের <span className="text-indigo-700 font-black">"+ সবগুলো পরিকল্পনায় যোগ করুন"</span> বা নিচের <span className="text-indigo-700 font-black">"আরও একটি তারিখ / পরিকল্পনা যোগ করুন"</span> বাটনে ক্লিক করে নতুন পরিকল্পনা তৈরি করুন।
+                          </td>
+                        </tr>
+                      ) : visiblePlanRows.map((row, rowIdx) => {
                         const dateRoutineInfo = getRoutineForDate(row.date);
                         const savedMatch = existingPlansForSubject.find(p => p.id === row.existingId || p.date === row.date);
-                        const isDuplicateDate = Boolean(row.date && planRows.filter(r => r.date === row.date).length > 1);
+                        const isDuplicateDate = Boolean(row.date && visiblePlanRows.filter(r => r.date === row.date).length > 1);
 
                         return (
                           <tr key={row.id} className="hover:bg-slate-50/60 transition-colors">
+                            <td className="p-3 align-top border-r-2 border-black bg-indigo-50/40 text-center font-black text-sm text-indigo-900">
+                              {toBengaliNumber(rowIdx + 1)}
+                            </td>
                             {/* ১ম কলাম: তারিখ বা বার */}
                             <td className="p-3 align-top border-r-2 border-black bg-slate-50/50 space-y-2">
                               <div className="flex items-center justify-between gap-1 flex-wrap">
@@ -935,7 +1175,14 @@ export default function TeacherDiaryPage() {
                             {/* ২য় কলাম: অধ্যায়ের ড্রপডাউন বাটন ও অবস্থা */}
                             <td className="p-3 align-top border-r-2 border-black space-y-2">
                               <div className="space-y-1">
-                                <label className="text-[10px] font-black text-slate-500 uppercase block">অধ্যায় নির্বাচন:</label>
+                                <div className="flex items-center justify-between gap-1">
+                                  <label className="text-[10px] font-black text-slate-500 uppercase">অধ্যায় নির্বাচন:</label>
+                                  {row.topic && monthlyChapterCounts[row.topic.trim()] > 0 && (
+                                    <Badge className="bg-indigo-100 hover:bg-indigo-100 text-indigo-900 border border-indigo-300 text-[9px] font-black px-1.5 py-0">
+                                      {routineMonthFilter === 'all' ? 'মোট' : 'এই মাসে'}: {toBengaliNumber(monthlyChapterCounts[row.topic.trim()])} বার
+                                    </Badge>
+                                  )}
+                                </div>
                                 {chaptersList.length > 0 ? (
                                   <Select
                                     value={row.topic}
@@ -1117,6 +1364,7 @@ export default function TeacherDiaryPage() {
                     </tbody>
                   </table>
                 </div>
+                </>
               )}
 
               {!editingId && formData.classId && formData.subject && (
@@ -1126,15 +1374,35 @@ export default function TeacherDiaryPage() {
                     variant="outline"
                     onClick={() => {
                       const usedDates = new Set(planRows.map(r => r.date));
-                      const lastDate = planRows[planRows.length - 1]?.date || format(new Date(), 'yyyy-MM-dd');
-                      let d = new Date(lastDate.replace(/-/g, '/'));
-                      if (isNaN(d.getTime())) d = new Date();
-                      let candidate = format(addDays(d, 1), 'yyyy-MM-dd');
-                      let guard = 0;
-                      while (usedDates.has(candidate) && guard < 365) {
-                        d = addDays(d, 1);
+                      let candidate = '';
+                      if (routineMonthFilter !== 'all') {
+                        const unusedRoutine = selectedMonthRoutineDates.find(item => !usedDates.has(item.date));
+                        if (unusedRoutine) {
+                          candidate = unusedRoutine.date;
+                        } else {
+                          const baseYear = parseInt(academicYear || selectedYear || format(new Date(), 'yyyy'), 10);
+                          const monthNum = parseInt(routineMonthFilter, 10);
+                          const daysInMonth = new Date(baseYear, monthNum, 0).getDate();
+                          for (let day = 1; day <= daysInMonth; day++) {
+                            const c = format(new Date(baseYear, monthNum - 1, day), 'yyyy-MM-dd');
+                            if (!usedDates.has(c)) {
+                              candidate = c;
+                              break;
+                            }
+                          }
+                          if (!candidate) candidate = `${baseYear}-${routineMonthFilter}-01`;
+                        }
+                      } else {
+                        const lastDate = planRows[planRows.length - 1]?.date || format(new Date(), 'yyyy-MM-dd');
+                        let d = new Date(lastDate.replace(/-/g, '/'));
+                        if (isNaN(d.getTime())) d = new Date();
                         candidate = format(addDays(d, 1), 'yyyy-MM-dd');
-                        guard++;
+                        let guard = 0;
+                        while (usedDates.has(candidate) && guard < 365) {
+                          d = addDays(d, 1);
+                          candidate = format(addDays(d, 1), 'yyyy-MM-dd');
+                          guard++;
+                        }
                       }
                       const saved = existingPlansForSubject.find(p => p.date === candidate);
                       setPlanRows(prev => [
@@ -1184,11 +1452,18 @@ export default function TeacherDiaryPage() {
               </div>
               <div className="space-y-1.5">
                 <label className="text-[10px] font-black text-indigo-700 uppercase ml-1">বছর</label>
-                <Input 
-                  value={selectedYear} 
-                  onChange={e => setSelectedYear(e.target.value)} 
-                  className="w-full sm:w-28 font-bold border-2 border-black bg-white h-11 text-center"
-                />
+                <Select value={selectedYear} onValueChange={setSelectedYear}>
+                  <SelectTrigger className="w-full sm:w-28 font-bold border-2 border-black bg-white h-11">
+                    <SelectValue placeholder="বছর" />
+                  </SelectTrigger>
+                  <SelectContent className="font-kalpurush border-2 border-black">
+                    {yearOptions.map(y => (
+                      <SelectItem key={y} value={y} className="font-bold">
+                        {toBengaliNumber(y)}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </div>
               <div className="space-y-1.5">
                 <label className="text-[10px] font-black text-indigo-700 uppercase ml-1">শ্রেণি ফিল্টার</label>
