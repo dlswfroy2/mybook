@@ -21,7 +21,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { CLASSES } from '@/lib/constants';
 import { toBengaliNumber } from '@/lib/utils';
 import { toast } from '@/hooks/use-toast';
@@ -75,6 +74,7 @@ export function DiaryWeeklyExamDialog({
   const [examDate, setExamDate] = useState<string>(todayStr);
   const [examTitle, setExamTitle] = useState<string>('সাপ্তাহিক পরীক্ষা');
   const [examFormats, setExamFormats] = useState<string[]>(['সাপ্তাহিক পরীক্ষা', 'মিশ্র (MCQ + সৃজনশীল)']);
+  const [formatDropdownOpen, setFormatDropdownOpen] = useState(false);
   const EXAM_FORMAT_OPTIONS = ['সাপ্তাহিক পরীক্ষা', 'ক্লাস পরীক্ষা', 'মিশ্র (MCQ + সৃজনশীল)', 'MCQ', 'সৃজনশীল (CQ)', 'সংক্ষিপ্ত প্রশ্ন'];
   const [selectedSubjects, setSelectedSubjects] = useState<Record<string, boolean>>({});
   const [savingExam, setSavingExam] = useState(false);
@@ -545,61 +545,78 @@ export function DiaryWeeklyExamDialog({
               </div>
               <div className="space-y-1">
                 <label className="text-[11px] font-black text-slate-700 block">পরীক্ষা ও প্রশ্নের ধরন (একাধিক)</label>
-                <Popover>
-                  <PopoverTrigger asChild>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      className="w-full justify-between h-9 bg-white border-2 border-black font-bold text-xs px-2.5"
-                    >
-                      <span className="truncate text-left">
-                        {examFormats.length === 0
-                          ? '-- ধরন সিলেক্ট করুন --'
-                          : examFormats.length === 1
-                            ? examFormats[0]
-                            : `${toBengaliNumber(examFormats.length)}টি ধরন নির্বাচিত`}
-                      </span>
-                      <ChevronDown className="w-3.5 h-3.5 shrink-0 opacity-60 ml-1" />
-                    </Button>
-                  </PopoverTrigger>
-                  <PopoverContent className="w-64 p-2 border-2 border-black font-kalpurush z-[170]" align="start">
-                    <div className="flex items-center justify-between pb-1.5 mb-1.5 border-b border-slate-200 text-[11px] font-black text-purple-900">
-                      <span>ধরন সিলেক্ট ({toBengaliNumber(examFormats.length)})</span>
-                      {examFormats.length > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => setExamFormats([])}
-                          className="text-rose-600 hover:underline text-[10px]"
-                        >
-                          মুছুন
-                        </button>
-                      )}
-                    </div>
-                    <div className="space-y-1">
-                      {EXAM_FORMAT_OPTIONS.map((opt) => {
-                        const checked = examFormats.includes(opt);
-                        return (
-                          <label
-                            key={opt}
-                            className={`flex items-center gap-2 p-1.5 rounded-md cursor-pointer text-xs font-bold select-none ${
-                              checked ? 'bg-purple-50 text-purple-950' : 'hover:bg-slate-50 text-slate-800'
-                            }`}
+                <div className="relative">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => setFormatDropdownOpen((v) => !v)}
+                    className="w-full justify-between h-9 bg-white border-2 border-black font-bold text-xs px-2.5"
+                  >
+                    <span className="truncate text-left">
+                      {examFormats.length === 0
+                        ? '-- ধরন সিলেক্ট করুন --'
+                        : examFormats.length === 1
+                          ? examFormats[0]
+                          : `${toBengaliNumber(examFormats.length)}টি ধরন নির্বাচিত`}
+                    </span>
+                    <ChevronDown className={`w-3.5 h-3.5 shrink-0 opacity-60 ml-1 transition-transform ${formatDropdownOpen ? 'rotate-180' : ''}`} />
+                  </Button>
+                  {formatDropdownOpen && (
+                    <div className="absolute bottom-full mb-1.5 right-0 w-64 p-2 rounded-xl border-2 border-black bg-white shadow-2xl font-kalpurush z-50">
+                      <div className="flex items-center justify-between pb-1.5 mb-1.5 border-b border-slate-200 text-[11px] font-black text-purple-900">
+                        <span>ধরন সিলেক্ট ({toBengaliNumber(examFormats.length)})</span>
+                        <div className="flex items-center gap-2">
+                          {examFormats.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => setExamFormats([])}
+                              className="text-rose-600 hover:underline text-[10px]"
+                            >
+                              মুছুন
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => setFormatDropdownOpen(false)}
+                            className="text-indigo-700 hover:underline text-[10px]"
                           >
-                            <Checkbox
-                              checked={checked}
-                              onCheckedChange={(v) => {
+                            বন্ধ
+                          </button>
+                        </div>
+                      </div>
+                      <div className="space-y-1 max-h-56 overflow-y-auto">
+                        {EXAM_FORMAT_OPTIONS.map((opt) => {
+                          const checked = examFormats.includes(opt);
+                          return (
+                            <button
+                              key={opt}
+                              type="button"
+                              onClick={() => {
                                 setExamFormats((prev) =>
-                                  v ? (prev.includes(opt) ? prev : [...prev, opt]) : prev.filter((x) => x !== opt)
+                                  prev.includes(opt) ? prev.filter((x) => x !== opt) : [...prev, opt]
                                 );
                               }}
-                            />
-                            <span>{opt}</span>
-                          </label>
-                        );
-                      })}
+                              className={`w-full flex items-center gap-2 p-1.5 rounded-md cursor-pointer text-xs font-bold text-left select-none ${
+                                checked ? 'bg-purple-50 text-purple-950' : 'hover:bg-slate-50 text-slate-800'
+                              }`}
+                            >
+                              <span
+                                className={`w-4 h-4 rounded border flex items-center justify-center text-[10px] font-black shrink-0 ${
+                                  checked
+                                    ? 'bg-purple-700 border-purple-700 text-white'
+                                    : 'bg-white border-slate-400 text-transparent'
+                                }`}
+                              >
+                                ✓
+                              </span>
+                              <span>{opt}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
                     </div>
-                  </PopoverContent>
-                </Popover>
+                  )}
+                </div>
                 {examFormats.length > 0 && (
                   <div className="flex flex-wrap gap-1 pt-1">
                     {examFormats.map((fmt) => (
