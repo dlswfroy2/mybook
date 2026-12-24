@@ -26,7 +26,8 @@ import {
   AlertTriangle,
   ExternalLink,
   MessageSquare,
-  Phone
+  Phone,
+  CalendarCheck
 } from 'lucide-react';
 import { CLASSES, getSubjectsForClass, getChaptersForSubject, HIGHER_SUBJECTS } from '@/lib/constants';
 import { toast } from '@/hooks/use-toast';
@@ -37,6 +38,7 @@ import { Badge } from '@/components/ui/badge';
 import { useAcademicYear } from '@/context/AcademicYearContext';
 import { getFullRoutine, getDateRoutine, getStandaloneRoutine, ClassRoutine, DateRoutineRow, StandaloneClassRoutine } from '@/lib/routine-data';
 import { normalizeSubjectName } from '@/lib/subjects';
+import { DiaryWeeklyExamDialog } from '@/components/DiaryWeeklyExamDialog';
 
 type ChapterStatus = 'planned' | 'running' | 'completed';
 type EntryType = 'class-record' | 'lesson-plan' | 'exam-suggestion';
@@ -127,6 +129,7 @@ export default function TeacherDiaryPage() {
   const canViewDiary = canManageDiary || hasPermission('view:diary');
   const { selectedYear: academicYear, availableYears } = useAcademicYear();
   const [isAdding, setIsAdding] = useState(false);
+  const [weeklyExamOpen, setWeeklyExamOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   
   const [selectedMonth, setSelectedMonth] = useState(format(new Date(), 'MM'));
@@ -1504,13 +1507,22 @@ export default function TeacherDiaryPage() {
                 </Select>
               </div>
             </div>
-            <Button 
-              onClick={() => window.print()}
-              variant="outline"
-              className="w-full sm:w-auto gap-2 font-black border-2 border-black hover:bg-black hover:text-white transition-all h-11 px-6 shadow-md bg-white"
-            >
-              <Printer className="w-4 h-4" /> প্রিন্ট করুন
-            </Button>
+            <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+              <Button
+                type="button"
+                onClick={() => setWeeklyExamOpen(true)}
+                className="w-full sm:w-auto gap-2 font-black bg-purple-700 hover:bg-purple-800 text-white border-2 border-black transition-all h-11 px-4 shadow-md"
+              >
+                <CalendarCheck className="w-4 h-4" /> সাপ্তাহিক পরীক্ষা ও সারসংক্ষেপ
+              </Button>
+              <Button 
+                onClick={() => window.print()} 
+                variant="outline"
+                className="w-full sm:w-auto gap-2 font-black border-2 border-black hover:bg-black hover:text-white transition-all h-11 px-6 shadow-md bg-white"
+              >
+                <Printer className="w-4 h-4" /> প্রিন্ট করুন
+              </Button>
+            </div>
           </div>
 
           <div className="print-area">
@@ -1659,6 +1671,14 @@ export default function TeacherDiaryPage() {
         </div>
       )}
 
+      <DiaryWeeklyExamDialog
+        open={weeklyExamOpen}
+        onOpenChange={setWeeklyExamOpen}
+        diaryEntries={diaryEntries || []}
+        db={db}
+        userId={user?.uid}
+        defaultClassId={filterClass}
+      />
       <style jsx global>{`
         @media print {
           @page { size: A4 portrait; margin: 7mm 8mm; }
