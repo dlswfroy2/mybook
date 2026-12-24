@@ -157,7 +157,8 @@ export default function TeacherDiaryPage() {
   const [routineRecords, setRoutineRecords] = useState<ClassRoutine[]>([]);
   const [dateRoutineRows, setDateRoutineRows] = useState<DateRoutineRow[]>([]);
   const [standaloneRoutine, setStandaloneRoutine] = useState<StandaloneClassRoutine | null>(null);
-  const [routineSourceFilter, setRoutineSourceFilter] = useState<'main' | 'standalone' | 'both'>('main');
+  const [allStandaloneRoutines, setAllStandaloneRoutines] = useState<Record<string, StandaloneClassRoutine>>({});
+  const [routineSourceFilter, setRoutineSourceFilter] = useState<'main' | 'standalone' | 'both'>('both');
   const [routineMonthFilter, setRoutineMonthFilter] = useState<string>('all');
   const [chapterExamFilter, setChapterExamFilter] = useState<'all' | 'tested' | 'untested'>('all');
 
@@ -189,15 +190,21 @@ export default function TeacherDiaryPage() {
   }, [user, userLoading]);
 
   useEffect(() => {
-    if (!db || !academicYear) return;
+    const yr = selectedYear || academicYear;
+    if (!db || !yr) return;
+    const allCls = ['6', '7', '8', '9', '10'];
     Promise.all([
-      getFullRoutine(db, academicYear),
-      getDateRoutine(db, academicYear)
-    ]).then(([full, dateRows]) => {
+      getFullRoutine(db, yr),
+      getDateRoutine(db, yr),
+      Promise.all(allCls.map(c => getStandaloneRoutine(db, yr, c).then(res => [c, res] as const))),
+    ]).then(([full, dateRows, stEntries]) => {
       setRoutineRecords(full);
       setDateRoutineRows(dateRows);
+      const stMap: Record<string, StandaloneClassRoutine> = {};
+      stEntries.forEach(([c, res]) => { stMap[c] = res; });
+      setAllStandaloneRoutines(stMap);
     });
-  }, [db, academicYear]);
+  }, [db, selectedYear, academicYear]);
 
   useEffect(() => {
     if (!db || !academicYear || !formData.classId) {
@@ -247,7 +254,7 @@ export default function TeacherDiaryPage() {
   }, [diaryEntries, selectedMonth, selectedYear, filterClass, filterSubject, filterEntryType, searchQuery]);
 
   const monthClassSubjectStatus = useMemo(() => {
-    const counts: Record<string, number> = {};
+    const plannedCounts: Record<string, number> = {};
     const entriesInMonthYear = (diaryEntries || []).filter((entry) => {
       if (!entry.date) return false;
       const d = new Date(entry.date);
@@ -262,22 +269,118 @@ export default function TeacherDiaryPage() {
     entriesInMonthYear.forEach((entry) => {
       const sub = String(entry.subject || '').trim();
       if (!sub) return;
-      counts[sub] = (counts[sub] || 0) + 1;
+      plannedCounts[sub] = (plannedCounts[sub] || 0) + 1;
     });
 
-    const classSubjects = filterClass !== 'all' ? getSubjectsForClass(filterClass) : [];
-    const plannedList = Object.entries(counts)
-      .map(([subject, count]) => ({ subject, count }))
+    const routineCounts: Record<string, number> = {};
+    const routineSampleClass: Record<string, string> = {};
+    const monthNum = parseInt(selectedMonth, 10);
+    const yearNum = parseInt(selectedYear, 10);
+    const daysInMonth = (!isNaN(monthNum) && !isNaN(yearNum)) ? new Date(yearNum, monthNum, 0).getDate() : 0;
+
+    const weekdayCounts: Record<number, number> = {};
+    for (let day = 1; day <= daysInMonth; day++) {
+      const idx = new Date(yearNum, monthNum - 1, day).getDay();
+      weekdayCounts[idx] = (weekdayCounts[idx] || 0) + 1;
+    }
+
+    const extractSubjectsFromCell = (cell: string): string[] => {
+      if (!cell || !cell.trim()) return [];
+      const parts = cell.trim().split(' - ');
+      const subjPart = (parts.length > 1 ? parts.slice(0, -1).join(' - ') : parts[0]).trim();
+      if (!subjPart) return [];
+      return subjPart.split('/').map(s => normalizeSubjectName(s.trim())).filter(Boolean);
+    };
+
+    const addRoutineCell = (cell: string, clsId: string, weight = 1) => {
+      extractSubjectsFromCell(cell).forEach((sub) => {
+        routineCounts[sub] = (routineCounts[sub] || 0) + weight;
+        if (!routineSampleClass[sub]) routineSampleClass[sub] = clsId;
+      });
+    };
+
+    if (routineSourceFilter === 'main' || routineSourceFilter === 'both') {
+      routineRecords
+        .filter(r => filterClass === 'all' || r.className === filterClass)
+      .forEach((r) => {
+        const dIdx = DAY_INDEX_MAP[r.day];
+        const occ = dIdx !== undefined ? (weekdayCounts[dIdx] || 0) : 0;
+        if (occ <= 0) return;
+          (r.periods || []).forEach((cell) => addRoutineCell(cell, r.className, occ));
+        });
+    }
+
+    if (routineSourceFilter === 'main' || routineSourceFilter === 'both') {
+      dateRoutineRows.forEach((row) => {
+      if (!row.date) return;
+      const dt = new Date(row.date.replace(/-/g, '/'));
+      if (isNaN(dt.getTime())) return;
+      if (format(dt, 'MM') !== selectedMonth || format(dt, 'yyyy') !== selectedYear) return;
+      Object.entries(row.classes || {}).forEach(([clsId, periods]) => {
+        if (filterClass !== 'all' && clsId !== filterClass) return;
+          (periods || []).forEach((cell) => addRoutineCell(cell, clsId, 1));
+        });
+      });
+    }
+
+    if (routineSourceFilter === 'standalone' || routineSourceFilter === 'both') {
+      Object.entries(allStandaloneRoutines).forEach(([clsId, st]) => {
+      if (filterClass !== 'all' && clsId !== filterClass) return;
+      if (st?.dayData) {
+        Object.entries(st.dayData).forEach(([dayName, periods]) => {
+          const dIdx = DAY_INDEX_MAP[dayName];
+          const occ = dIdx !== undefined ? (weekdayCounts[dIdx] || 0) : 0;
+          if (occ <= 0) return;
+          (periods || []).forEach((cell) => addRoutineCell(cell, clsId, occ));
+        });
+      }
+      if (st?.dateRows) {
+        st.dateRows.forEach((row) => {
+          if (!row.date) return;
+          const dt = new Date(row.date.replace(/-/g, '/'));
+          if (isNaN(dt.getTime())) return;
+          if (format(dt, 'MM') !== selectedMonth || format(dt, 'yyyy') !== selectedYear) return;
+            (row.periods || []).forEach((cell) => addRoutineCell(cell, clsId, 1));
+          });
+        }
+      });
+    }
+
+    const getRoutineCountForPlanned = (sub: string): number => {
+      if (routineCounts[sub] !== undefined) return routineCounts[sub];
+      const norm = normalizeSubjectName(sub);
+      return routineCounts[norm] || 0;
+    };
+
+    const plannedList = Object.entries(plannedCounts)
+      .map(([subject, count]) => ({
+        subject,
+        count,
+        routineCount: getRoutineCountForPlanned(subject),
+      }))
       .sort((a, b) => b.count - a.count || a.subject.localeCompare(b.subject));
 
-    const unplannedList = classSubjects.filter((sub) => !counts[sub]);
+    const plannedNormSet = new Set(Object.keys(plannedCounts).map(s => normalizeSubjectName(s)));
+    const unplannedRoutineList = Object.entries(routineCounts)
+      .filter(([sub]) => !plannedCounts[sub] && !plannedNormSet.has(normalizeSubjectName(sub)))
+      .map(([subject, routineCount]) => ({
+        subject,
+        routineCount,
+        classId: routineSampleClass[subject] || (filterClass !== 'all' ? filterClass : '10'),
+      }))
+      .sort((a, b) => b.routineCount - a.routineCount || a.subject.localeCompare(b.subject));
+
+    const classSubjects = filterClass !== 'all' ? getSubjectsForClass(filterClass) : [];
+    const extraUnplanned = classSubjects
+      .filter(sub => !plannedCounts[sub] && !unplannedRoutineList.some(u => normalizeSubjectName(u.subject) === normalizeSubjectName(sub)))
+      .map(sub => ({ subject: sub, routineCount: 0, classId: filterClass }));
 
     return {
       plannedList,
-      unplannedList,
+      unplannedList: [...unplannedRoutineList, ...extraUnplanned],
       totalEntries: entriesInMonthYear.length,
     };
-  }, [diaryEntries, selectedMonth, selectedYear, filterClass]);
+  }, [diaryEntries, selectedMonth, selectedYear, filterClass, routineRecords, dateRoutineRows, allStandaloneRoutines, routineSourceFilter]);
 
   const formClassSubjectCounts = useMemo(() => {
     const counts: Record<string, number> = {};
@@ -1979,12 +2082,13 @@ export default function TeacherDiaryPage() {
         </Card>
       ) : (
         <div className="space-y-6">
-          <div className="flex flex-col sm:flex-row gap-3 sm:gap-4 items-stretch sm:items-end justify-between bg-indigo-50 p-4 rounded-2xl border-2 border-indigo-200 no-print">
-            <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-3 sm:gap-4 items-end w-full sm:w-auto">
-              <div className="space-y-1.5">
-                <label className="text-[10px] font-black text-indigo-700 uppercase ml-1">মাস</label>
+          <div className="bg-indigo-50 p-3 sm:p-4 rounded-2xl border-2 border-indigo-200 space-y-3 no-print">
+            {/* Row 1: Responsive Filter Controls */}
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 items-end">
+              <div className="space-y-1">
+                <label className="text-[10px] font-black text-indigo-700 uppercase ml-1 block">মাস</label>
                 <Select value={selectedMonth} onValueChange={setSelectedMonth}>
-                  <SelectTrigger className="w-full sm:w-36 font-bold border-2 border-black bg-white h-11">
+                  <SelectTrigger className="w-full font-bold border-2 border-black bg-white h-10 text-xs">
                     <SelectValue placeholder="মাস" />
                   </SelectTrigger>
                   <SelectContent className="font-kalpurush border-2 border-black">
@@ -1992,10 +2096,10 @@ export default function TeacherDiaryPage() {
                   </SelectContent>
                 </Select>
               </div>
-              <div className="space-y-1.5">
-                <label className="text-[10px] font-black text-indigo-700 uppercase ml-1">বছর</label>
+              <div className="space-y-1">
+                <label className="text-[10px] font-black text-indigo-700 uppercase ml-1 block">বছর</label>
                 <Select value={selectedYear} onValueChange={setSelectedYear}>
-                  <SelectTrigger className="w-full sm:w-28 font-bold border-2 border-black bg-white h-11">
+                  <SelectTrigger className="w-full font-bold border-2 border-black bg-white h-10 text-xs">
                     <SelectValue placeholder="বছর" />
                   </SelectTrigger>
                   <SelectContent className="font-kalpurush border-2 border-black">
@@ -2007,10 +2111,10 @@ export default function TeacherDiaryPage() {
                   </SelectContent>
                 </Select>
               </div>
-              <div className="space-y-1.5">
-                <label className="text-[10px] font-black text-indigo-700 uppercase ml-1">শ্রেণি ফিল্টার</label>
+              <div className="space-y-1">
+                <label className="text-[10px] font-black text-indigo-700 uppercase ml-1 block">শ্রেণি ফিল্টার</label>
                 <Select value={filterClass} onValueChange={v => { setFilterClass(v); setFilterSubject('all'); }}>
-                  <SelectTrigger className="w-full sm:w-36 font-bold border-2 border-black bg-white h-11">
+                  <SelectTrigger className="w-full font-bold border-2 border-black bg-white h-10 text-xs">
                     <SelectValue placeholder="সব শ্রেণি" />
                   </SelectTrigger>
                   <SelectContent className="font-kalpurush border-2 border-black">
@@ -2019,10 +2123,10 @@ export default function TeacherDiaryPage() {
                   </SelectContent>
                 </Select>
               </div>
-              <div className="space-y-1.5">
-                <label className="text-[10px] font-black text-indigo-700 uppercase ml-1">বিষয় ফিল্টার</label>
+              <div className="space-y-1">
+                <label className="text-[10px] font-black text-indigo-700 uppercase ml-1 block">বিষয় ফিল্টার</label>
                 <Select value={filterSubject} onValueChange={setFilterSubject}>
-                  <SelectTrigger className="w-full sm:w-40 font-bold border-2 border-black bg-white h-11">
+                  <SelectTrigger className="w-full font-bold border-2 border-black bg-white h-10 text-xs">
                     <SelectValue placeholder="সব বিষয়" />
                   </SelectTrigger>
                   <SelectContent className="font-kalpurush border-2 border-black">
@@ -2031,10 +2135,10 @@ export default function TeacherDiaryPage() {
                   </SelectContent>
                 </Select>
               </div>
-              <div className="space-y-1.5">
-                <label className="text-[10px] font-black text-indigo-700 uppercase ml-1">ধরনের ফিল্টার</label>
+              <div className="space-y-1">
+                <label className="text-[10px] font-black text-indigo-700 uppercase ml-1 block">ধরনের ফিল্টার</label>
                 <Select value={filterEntryType} onValueChange={(v: any) => setFilterEntryType(v)}>
-                  <SelectTrigger className="w-full sm:w-44 font-bold border-2 border-black bg-white h-11">
+                  <SelectTrigger className="w-full font-bold border-2 border-black bg-white h-10 text-xs">
                     <SelectValue placeholder="সব ধরন" />
                   </SelectTrigger>
                   <SelectContent className="font-kalpurush border-2 border-black">
@@ -2045,49 +2149,51 @@ export default function TeacherDiaryPage() {
                   </SelectContent>
                 </Select>
               </div>
-              <div className="space-y-1.5 flex-1 min-w-[180px]">
-                <label className="text-[10px] font-black text-indigo-700 uppercase ml-1">খুঁজুন (টপিক/অংশ)</label>
+              <div className="space-y-1 col-span-2 sm:col-span-1">
+                <label className="text-[10px] font-black text-indigo-700 uppercase ml-1 block">খুঁজুন (টপিক/অংশ)</label>
                 <div className="relative">
-                  <Search className="w-4 h-4 text-slate-400 absolute left-2.5 top-3.5" />
+                  <Search className="w-4 h-4 text-slate-400 absolute left-2.5 top-3" />
                   <Input
                     value={searchQuery}
                     onChange={e => setSearchQuery(e.target.value)}
-                    placeholder="অধ্যায়, পৃষ্ঠা বা নোট লিখুন..."
-                    className="pl-8 font-bold border-2 border-black bg-white h-11 text-xs"
+                    placeholder="অধ্যায়, পৃষ্ঠা বা নোট..."
+                    className="pl-8 font-bold border-2 border-black bg-white h-10 text-xs w-full"
                   />
                 </div>
               </div>
             </div>
-            <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+
+            {/* Row 2: Action Buttons (Responsive Grid on Mobile, Aligned Row on Desktop) */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 lg:flex lg:flex-wrap lg:justify-end gap-2 pt-2.5 border-t border-indigo-200/80">
               <Button
                 type="button"
                 variant="outline"
                 onClick={() => handleShareWhatsAppSummary(filteredEntries)}
-                className="w-full sm:w-auto gap-1.5 font-black border-2 border-emerald-600 text-emerald-800 hover:bg-emerald-50 h-11 px-4 shadow-md bg-white"
+                className="w-full lg:w-auto gap-1.5 font-black border-2 border-emerald-600 text-emerald-800 hover:bg-emerald-50 h-10 px-4 shadow-xs bg-white text-xs"
               >
                 <Share2 className="w-4 h-4" /> WhatsApp শেয়ার
               </Button>
               <Button
                 type="button"
                 onClick={() => setWeeklyExamOpen(true)}
-                className="w-full sm:w-auto gap-2 font-black bg-purple-700 hover:bg-purple-800 text-white border-2 border-black transition-all h-11 px-4 shadow-md"
+                className="w-full lg:w-auto gap-1.5 font-black bg-purple-700 hover:bg-purple-800 text-white border-2 border-black transition-all h-10 px-4 shadow-xs text-xs"
               >
                 <CalendarCheck className="w-4 h-4" /> সাপ্তাহিক পরীক্ষা ও সারসংক্ষেপ
               </Button>
               <Button 
                 onClick={() => window.print()} 
                 variant="outline"
-                className="w-full sm:w-auto gap-2 font-black border-2 border-black hover:bg-black hover:text-white transition-all h-11 px-6 shadow-md bg-white"
+                className="w-full lg:w-auto gap-1.5 font-black border-2 border-black hover:bg-black hover:text-white transition-all h-10 px-5 shadow-xs bg-white text-xs"
               >
                 <Printer className="w-4 h-4" /> প্রিন্ট করুন
               </Button>
             </div>
           </div>
 
-          <div className="p-4 rounded-2xl border-2 border-emerald-300 bg-emerald-50/40 space-y-2.5 no-print">
+          <div className="p-3 sm:p-4 rounded-2xl border-2 border-emerald-300 bg-emerald-50/40 space-y-2.5 no-print">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-xs font-black text-emerald-950">
-                <BookOpen className="w-4 h-4 text-emerald-700" />
+                <BookOpen className="w-4 h-4 text-emerald-700 shrink-0" />
                 <span>
                   {MONTHS_BN.find(m => m.id === selectedMonth)?.name} {toBengaliNumber(selectedYear)} —{' '}
                   {filterClass === 'all'
@@ -2095,11 +2201,21 @@ export default function TeacherDiaryPage() {
                     : `${CLASSES.find(c => c.id === filterClass)?.label} শ্রেণিতে সেট করা বিষয়সমূহ`}
                 </span>
               </div>
-              <div className="flex items-center gap-1.5 text-[11px] font-black">
+              <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-black">
+                <Select value={routineSourceFilter} onValueChange={(v: any) => setRoutineSourceFilter(v)}>
+                  <SelectTrigger className="h-7 w-40 bg-white border border-emerald-500 text-emerald-950 font-black text-[11px] px-2">
+                    <SelectValue placeholder="রুটিনের ধরন" />
+                  </SelectTrigger>
+                  <SelectContent className="font-kalpurush border-2 border-black">
+                    <SelectItem value="both" className="font-bold text-xs">📋 উভয় রুটিন (সব)</SelectItem>
+                    <SelectItem value="main" className="font-bold text-xs">🔗 মেইন রুটিন</SelectItem>
+                    <SelectItem value="standalone" className="font-bold text-xs text-indigo-700">📌 স্বতন্ত্র রুটিন</SelectItem>
+                  </SelectContent>
+                </Select>
                 <Badge className="bg-emerald-600 text-white">
                   পরিকল্পনা আছে: {toBengaliNumber(monthClassSubjectStatus.plannedList.length)}টি বিষয়
                 </Badge>
-                {filterClass !== 'all' && (
+                {monthClassSubjectStatus.unplannedList.length > 0 && (
                   <Badge variant="outline" className="bg-white border-rose-300 text-rose-700">
                     বাকি: {toBengaliNumber(monthClassSubjectStatus.unplannedList.length)}টি
                   </Badge>
@@ -2107,14 +2223,17 @@ export default function TeacherDiaryPage() {
               </div>
             </div>
 
-            {monthClassSubjectStatus.plannedList.length === 0 ? (
+            {monthClassSubjectStatus.plannedList.length === 0 && monthClassSubjectStatus.unplannedList.length === 0 ? (
               <p className="text-xs font-bold text-slate-500">
-                এই মাসে এখনো কোনো বিষয়ের পরিকল্পনা বা রেকর্ড সেট করা হয়নি।
+                এই মাসে এখনো কোনো বিষয়ের পরিকল্পনা বা রুটিন পাওয়া যায়নি।
               </p>
             ) : (
               <div className="flex flex-wrap gap-1.5">
                 {monthClassSubjectStatus.plannedList.map((item) => {
                   const active = filterSubject === item.subject;
+                  const countText = item.routineCount > 0
+                    ? `${toBengaliNumber(item.count)}/${toBengaliNumber(item.routineCount)}`
+                    : `${toBengaliNumber(item.count)}টি`;
                   return (
                     <button
                       key={item.subject}
@@ -2126,30 +2245,36 @@ export default function TeacherDiaryPage() {
                           ? "bg-indigo-600 text-white border-indigo-700 shadow-xs"
                           : "bg-white text-emerald-900 border-emerald-400 hover:bg-emerald-100"
                       )}
-                      title="ক্লিক করে শুধু এই বিষয়ের তালিকা দেখুন"
+                      title={
+                        item.routineCount > 0
+                          ? `পরিকল্পনা: ${toBengaliNumber(item.count)}টি / রুটিনে আছে: ${toBengaliNumber(item.routineCount)} বার`
+                          : 'ক্লিক করে শুধু এই বিষয়ের তালিকা দেখুন'
+                      }
                     >
                       <span>✅ {item.subject}</span>
                       <span className={cn("text-[10px] font-black px-1.5 py-0 rounded", active ? "bg-white/20 text-white" : "bg-emerald-100 text-emerald-800")}>
-                        {toBengaliNumber(item.count)}টি
+                        {countText}
                       </span>
                     </button>
                   );
                 })}
-                {filterClass !== 'all' && monthClassSubjectStatus.unplannedList.map((sub) => (
+                {monthClassSubjectStatus.unplannedList.map((u) => (
                   <button
-                    key={sub}
+                    key={u.subject}
                     type="button"
                     onClick={() => {
-                      setFormData(prev => ({ ...prev, classId: filterClass, subject: sub }));
+                      setFormData(prev => ({ ...prev, classId: u.classId, subject: u.subject }));
                       setRoutineMonthFilter(selectedMonth);
                       setIsAdding(true);
                       setEditingId(null);
                     }}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-dashed border-rose-300 bg-white/80 hover:bg-rose-50 text-xs font-bold text-rose-700 transition-all cursor-pointer"
-                    title="ক্লিক করে এই বিষয়ের নতুন পরিকল্পনা তৈরি করুন"
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-dashed border-rose-300 bg-white/80 hover:bg-rose-50 text-xs font-bold text-rose-700 transition-all cursor-pointer"
+                    title="পরিকল্পনা করা হয়নি — ক্লিক করে তৈরি করুন"
                   >
-                    <span>○ {sub}</span>
-                    <span className="text-[10px] font-black">(নেই • +তৈরি)</span>
+                    <span>○ {u.subject}</span>
+                    <span className="text-[10px] font-black px-1.5 py-0 rounded bg-rose-100 text-rose-800">
+                      {u.routineCount > 0 ? `০/${toBengaliNumber(u.routineCount)}` : 'নেই • +তৈরি'}
+                    </span>
                   </button>
                 ))}
               </div>
