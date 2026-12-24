@@ -2,6 +2,7 @@
 "use client";
 
 import { useState, useMemo, useEffect, useRef } from 'react';
+import Link from 'next/link';
 import { useFirestore, useUser, useCollection } from '@/firebase';
 import { useAuth } from '@/hooks/useAuth';
 import { PermissionNotice } from '@/components/PermissionNotice';
@@ -31,7 +32,13 @@ import {
   Phone,
   CalendarCheck,
   ChevronDown,
-  X
+  X,
+  Sparkles,
+  Copy,
+  Share2,
+  Search,
+  CheckCircle2,
+  CalendarPlus
 } from 'lucide-react';
 import { CLASSES, getSubjectsForClass, getChaptersForSubject, HIGHER_SUBJECTS } from '@/lib/constants';
 import { toast } from '@/hooks/use-toast';
@@ -40,9 +47,11 @@ import { bn } from 'date-fns/locale';
 import { cn } from '@/lib/utils';
 import { Badge } from '@/components/ui/badge';
 import { useAcademicYear } from '@/context/AcademicYearContext';
+import { useSchoolInfo } from '@/context/SchoolInfoContext';
 import { getFullRoutine, getDateRoutine, getStandaloneRoutine, ClassRoutine, DateRoutineRow, StandaloneClassRoutine } from '@/lib/routine-data';
 import { normalizeSubjectName } from '@/lib/subjects';
 import { DiaryWeeklyExamDialog } from '@/components/DiaryWeeklyExamDialog';
+import { runUniversalAi } from '@/ai/flows/universal-ai-flow';
 
 type ChapterStatus = 'planned' | 'running' | 'completed';
 type EntryType = 'class-record' | 'lesson-plan' | 'exam-suggestion';
@@ -132,8 +141,11 @@ export default function TeacherDiaryPage() {
   const canManageDiary = hasPermission('manage:diary');
   const canViewDiary = canManageDiary || hasPermission('view:diary');
   const { selectedYear: academicYear, availableYears } = useAcademicYear();
+  const { schoolInfo } = useSchoolInfo();
   const [isAdding, setIsAdding] = useState(false);
   const [weeklyExamOpen, setWeeklyExamOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [aiGeneratingRowId, setAiGeneratingRowId] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   
   const [selectedMonth, setSelectedMonth] = useState(format(new Date(), 'MM'));
@@ -227,9 +239,61 @@ export default function TeacherDiaryPage() {
       const matchSubject = filterSubject === 'all' || entry.subject === filterSubject;
       const matchEntryType = filterEntryType === 'all' || (entry.entryType || 'class-record') === filterEntryType;
       
-      return matchMonth && matchClass && matchSubject && matchEntryType;
+      const q = searchQuery.trim().toLowerCase();
+      const matchSearch = !q || [entry.topic, entry.notes, entry.coveredPortion, entry.subject, ...(Array.isArray(entry.lessonTypes) ? entry.lessonTypes : [])]
+        .some(val => String(val || '').toLowerCase().includes(q));
+      return matchMonth && matchClass && matchSubject && matchEntryType && matchSearch;
     });
-  }, [diaryEntries, selectedMonth, selectedYear, filterClass, filterSubject, filterEntryType]);
+  }, [diaryEntries, selectedMonth, selectedYear, filterClass, filterSubject, filterEntryType, searchQuery]);
+
+  const monthClassSubjectStatus = useMemo(() => {
+    const counts: Record<string, number> = {};
+    const entriesInMonthYear = (diaryEntries || []).filter((entry) => {
+      if (!entry.date) return false;
+      const d = new Date(entry.date);
+      if (isNaN(d.getTime())) return false;
+      const m = format(d, 'MM');
+      const y = format(d, 'yyyy');
+      if (m !== selectedMonth || y !== selectedYear) return false;
+      if (filterClass !== 'all' && entry.classId !== filterClass) return false;
+      return true;
+    });
+
+    entriesInMonthYear.forEach((entry) => {
+      const sub = String(entry.subject || '').trim();
+      if (!sub) return;
+      counts[sub] = (counts[sub] || 0) + 1;
+    });
+
+    const classSubjects = filterClass !== 'all' ? getSubjectsForClass(filterClass) : [];
+    const plannedList = Object.entries(counts)
+      .map(([subject, count]) => ({ subject, count }))
+      .sort((a, b) => b.count - a.count || a.subject.localeCompare(b.subject));
+
+    const unplannedList = classSubjects.filter((sub) => !counts[sub]);
+
+    return {
+      plannedList,
+      unplannedList,
+      totalEntries: entriesInMonthYear.length,
+    };
+  }, [diaryEntries, selectedMonth, selectedYear, filterClass]);
+
+  const formClassSubjectCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    if (!formData.classId || !diaryEntries) return counts;
+    diaryEntries.forEach((entry) => {
+      if (entry.classId !== formData.classId) return;
+      if (routineMonthFilter !== 'all' && entry.date) {
+        const dt = new Date(String(entry.date).replace(/-/g, '/'));
+        if (isNaN(dt.getTime()) || format(dt, 'MM') !== routineMonthFilter) return;
+      }
+      const sub = String(entry.subject || '').trim();
+      if (!sub) return;
+      counts[sub] = (counts[sub] || 0) + 1;
+    });
+    return counts;
+  }, [diaryEntries, formData.classId, routineMonthFilter]);
 
   const subjectsList = useMemo(() => formData.classId ? getSubjectsForClass(formData.classId) : [], [formData.classId]);
   const chaptersList = useMemo(() => (formData.classId && formData.subject) ? getChaptersForSubject(formData.classId, formData.subject) : [], [formData.classId, formData.subject]);
@@ -392,6 +456,30 @@ export default function TeacherDiaryPage() {
       setPlanRows([{ id: 'row_1', date: format(new Date(), 'yyyy-MM-dd'), topic: '', notes: '', lessonTypes: [], chapterStatus: 'running', coveredPortion: '' }]);
     }
   }, [isAdding, editingId, formData.classId, formData.subject, existingPlansForSubject]);
+
+  useEffect(() => {
+    if (!isAdding || editingId || !formData.classId || !formData.subject) return;
+    const draftKey = `diary_draft_v1_${formData.classId}_${formData.subject}`;
+    try {
+      const raw = localStorage.getItem(draftKey);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          setPlanRows(parsed);
+        }
+      }
+    } catch {}
+  }, [isAdding, editingId, formData.classId, formData.subject]);
+
+  useEffect(() => {
+    if (!isAdding || editingId || !formData.classId || !formData.subject) return;
+    const draftKey = `diary_draft_v1_${formData.classId}_${formData.subject}`;
+    const hasUnsavedContent = planRows.some(r => !r.existingId && (r.topic || r.notes || r.coveredPortion || r.lessonTypes.length > 0));
+    if (!hasUnsavedContent) return;
+    try {
+      localStorage.setItem(draftKey, JSON.stringify(planRows));
+    } catch {}
+  }, [isAdding, editingId, formData.classId, formData.subject, planRows]);
 
   const linkedRoutineSchedule = useMemo(() => {
     if (!formData.classId || !formData.subject) return { days: [] as { day: string; period: number; teacher: string; source: string }[], dates: [] as { date: string; period: number; teacher: string; source: string }[] };
@@ -690,6 +778,88 @@ export default function TeacherDiaryPage() {
     return getSubjectsForClass(filterClass);
   }, [filterClass]);
 
+  const handleAiSuggestRow = async (row: PlanRow) => {
+    if (!formData.classId || !formData.subject) return;
+    setAiGeneratingRowId(row.id);
+    try {
+      const clsLabel = CLASSES.find(c => c.id === formData.classId)?.label || formData.classId;
+      const typesText = row.lessonTypes?.length ? row.lessonTypes.join(', ') : 'মূল পাঠ ও অনুশীলন';
+      const prompt = `শ্রেণি: ${clsLabel} শ্রেণি, বিষয়: ${formData.subject}, অধ্যায়: ${row.topic || 'নির্ধারিত অধ্যায়'}, পাঠের ধরন: ${typesText}${row.coveredPortion ? `, অংশ: ${row.coveredPortion}` : ''}।\nএই ক্লাসের জন্য বাংলায় সংক্ষিপ্ত ৩-৪ লাইনের (১) শ্রেণিতে করণীয়/আলোচ্য বিষয় এবং (২) শিক্ষার্থীদের জন্য বাড়ির কাজ তৈরি করে দিন। অতিরিক্ত ভূমিকা ছাড়া সরাসরি পয়েন্ট আকারে লিখুন।`;
+      const res = await runUniversalAi({
+        query: prompt,
+        academicYear: academicYear || selectedYear,
+        institutionName: schoolInfo?.name || 'টপ গ্রেড টিউটোরিয়ালস',
+        currentPage: '/diary',
+      });
+      if (res?.response) {
+        setPlanRows(prev => prev.map(r => r.id === row.id ? { ...r, notes: res.response.trim() } : r));
+        toast({ title: 'AI পাঠপরিকল্পনা তৈরি হয়েছে ✨' });
+      }
+    } catch (err: any) {
+      toast({ variant: 'destructive', title: 'AI ব্যর্থ হয়েছে', description: err?.message || 'আবার চেষ্টা করুন' });
+    } finally {
+      setAiGeneratingRowId(null);
+    }
+  };
+
+  const handleToggleEntryStatus = async (entry: any) => {
+    if (!db) return;
+    const nextStatus: ChapterStatus = entry.chapterStatus === 'completed' ? 'running' : 'completed';
+    try {
+      await updateDoc(doc(db, 'diary', entry.id), {
+        chapterStatus: nextStatus,
+        updatedAt: serverTimestamp(),
+      });
+      toast({ title: nextStatus === 'completed' ? 'অধ্যায় সম্পন্ন মার্ক করা হয়েছে ✓' : 'চলমান হিসেবে চিহ্নিত করা হয়েছে' });
+    } catch {
+      toast({ variant: 'destructive', title: 'আপডেট করা যায়নি' });
+    }
+  };
+
+  const handleCarryForwardEntry = async (entry: any) => {
+    if (!db || !user) return;
+    try {
+      const base = new Date(String(entry.date || '').replace(/-/g, '/'));
+      const nextDate = isNaN(base.getTime()) ? format(addDays(new Date(), 1), 'yyyy-MM-dd') : format(addDays(base, 1), 'yyyy-MM-dd');
+      await addDoc(collection(db, 'diary'), {
+        date: nextDate,
+        classId: entry.classId,
+        subject: entry.subject,
+        entryType: entry.entryType || 'class-record',
+        topic: entry.topic || '',
+        lessonTypes: Array.isArray(entry.lessonTypes) ? entry.lessonTypes : [],
+        chapterStatus: 'running',
+        coveredPortion: entry.coveredPortion || '',
+        notes: entry.notes || '',
+        userId: user.uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      toast({ title: 'পরের দিনে স্থানান্তরিত ✓', description: `${nextDate} তারিখে নতুন এন্ট্রি তৈরি হয়েছে।` });
+    } catch {
+      toast({ variant: 'destructive', title: 'পিছিয়ে দেওয়া যায়নি' });
+    }
+  };
+
+  const handleShareWhatsAppSummary = async (entriesToShare: any[]) => {
+    if (!entriesToShare || entriesToShare.length === 0) {
+      toast({ variant: 'destructive', title: 'শেয়ার করার মতো কোনো রেকর্ড নেই' });
+      return;
+    }
+    const inst = schoolInfo?.name || 'টপ গ্রেড টিউটোরিয়ালস';
+    const monthName = MONTHS_BN.find(m => m.id === selectedMonth)?.name || '';
+    const lines = entriesToShare.slice(0, 15).map((e, i) => {
+      const cls = CLASSES.find(c => c.id === e.classId)?.label || e.classId;
+      return `${toBengaliNumber(i + 1)}. [${e.date}] ${cls} শ্রেণি - ${e.subject}\n   অধ্যায়: ${e.topic}${e.coveredPortion ? ` (${e.coveredPortion})` : ''}${e.notes ? `\n   বিস্তারিত: ${e.notes}` : ''}`;
+    });
+    const text = `📚 *${inst} — ডায়েরি সারসংক্ষেপ (${monthName} ${toBengaliNumber(selectedYear)})*\n\n${lines.join('\n\n')}`;
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {}
+    window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank', 'noopener,noreferrer');
+    toast({ title: 'WhatsApp শেয়ার প্রস্তুত ✓', description: 'বার্তাটি ক্লিপবোর্ডেও কপি করা হয়েছে।' });
+  };
+
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!db || !user) return;
@@ -815,6 +985,7 @@ export default function TeacherDiaryPage() {
         entryType: 'class-record'
       });
       setPlanRows([{ id: 'row_1', date: format(new Date(), 'yyyy-MM-dd'), topic: '', notes: '', lessonTypes: [], chapterStatus: 'running', coveredPortion: '' }]);
+      if (formData.classId && formData.subject) { try { localStorage.removeItem(`diary_draft_v1_${formData.classId}_${formData.subject}`); } catch {} }
       setIsAdding(false);
       setEditingId(null);
     } catch (error) {
@@ -960,6 +1131,42 @@ export default function TeacherDiaryPage() {
                   </Select>
                 </div>
               </div>
+
+              {formData.classId && subjectsList.length > 0 && (
+                <div className="px-4 py-2.5 bg-slate-50 border-b-2 border-black space-y-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-black text-slate-700">
+                    <span>
+                      📋 {CLASSES.find(c => c.id === formData.classId)?.label} শ্রেণির বিষয়ের অবস্থা ({routineMonthFilter === 'all' ? 'সকল মাস' : (MONTHS_BN.find(m => m.id === routineMonthFilter)?.name || '')}):
+                    </span>
+                    <span className="text-[10px] text-emerald-700">
+                      পরিকল্পনা তৈরি হয়েছে: {toBengaliNumber(subjectsList.filter(s => (formClassSubjectCounts[s] || 0) > 0).length)}/{toBengaliNumber(subjectsList.length)}টি বিষয়
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {subjectsList.map((sub) => {
+                      const cnt = formClassSubjectCounts[sub] || 0;
+                      const isActive = formData.subject === sub;
+                      return (
+                        <button
+                          key={sub}
+                          type="button"
+                          onClick={() => setFormData(prev => ({ ...prev, subject: sub }))}
+                          className={cn(
+                            "px-2 py-0.5 rounded-lg border text-[11px] font-bold transition-all cursor-pointer",
+                            isActive
+                              ? "bg-indigo-600 text-white border-indigo-700 shadow-xs"
+                              : cnt > 0
+                                ? "bg-emerald-50 text-emerald-900 border-emerald-400 hover:bg-emerald-100"
+                                : "bg-white text-slate-500 border-slate-300 hover:bg-slate-100"
+                          )}
+                        >
+                          {cnt > 0 ? '✅' : '○'} {sub} {cnt > 0 ? `(${toBengaliNumber(cnt)})` : ''}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
 
               {formData.classId && formData.subject && (
                 <div className="p-4 bg-indigo-50/70 border-b-2 border-black space-y-2.5">
@@ -1113,9 +1320,34 @@ export default function TeacherDiaryPage() {
                           title="যেসব অধ্যায়ের এখনো পরীক্ষা নেওয়া হয়নি"
                         >
                           ❗ পরীক্ষা বাকি: {toBengaliNumber(untestedCount)}টি
-                        </button>
-                      </div>
+                        </button>                      </div>
                     </div>
+                    {(() => {
+                      const compPct = Math.round((completedCount / chaptersList.length) * 100);
+                      const testPct = Math.round((testedCount / chaptersList.length) * 100);
+                      return (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[10px] font-black">
+                          <div className="bg-white p-1.5 rounded-lg border border-emerald-200 space-y-1">
+                            <div className="flex justify-between text-emerald-900">
+                              <span>সিলেবাস সম্পন্ন</span>
+                              <span>{toBengaliNumber(compPct)}% ({toBengaliNumber(completedCount)}/{toBengaliNumber(chaptersList.length)})</span>
+                            </div>
+                            <div className="h-2 w-full bg-emerald-100 rounded-full overflow-hidden">
+                              <div className="h-full bg-emerald-600 transition-all" style={{ width: `${compPct}%` }} />
+                            </div>
+                          </div>
+                          <div className="bg-white p-1.5 rounded-lg border border-purple-200 space-y-1">
+                            <div className="flex justify-between text-purple-900">
+                              <span>অধ্যায় পরীক্ষা সম্পন্ন</span>
+                              <span>{toBengaliNumber(testPct)}% ({toBengaliNumber(testedCount)}/{toBengaliNumber(chaptersList.length)})</span>
+                            </div>
+                            <div className="h-2 w-full bg-purple-100 rounded-full overflow-hidden">
+                              <div className="h-full bg-purple-600 transition-all" style={{ width: `${testPct}%` }} />
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })()}
                     <div className="flex flex-wrap gap-1.5 max-h-32 overflow-y-auto pr-1">
                       {filteredChapters.map(ch => {
                         const info = chapterProgressMap[ch];
@@ -1592,20 +1824,68 @@ export default function TeacherDiaryPage() {
 
                             {/* ৫ম কলাম: বিস্তারিত রেকর্ড / বাড়ির কাজ ও অ্যাকশন বাটন */}
                             <td className="p-3 align-top space-y-2">
-                              <div className="flex items-center justify-between gap-1">
+                              <div className="flex flex-wrap items-center justify-between gap-1">
                                 <label className="text-[10px] font-black text-slate-500 uppercase block">
                                   {formData.entryType === 'exam-suggestion' ? 'সাজেশন প্রশ্ন / বিশেষ দিকনির্দেশনা:' : formData.entryType === 'lesson-plan' ? 'পাঠপরিকল্পনা ও বাড়ির কাজ:' : 'ক্লাস রেকর্ড / বাড়ির কাজ:'}
                                 </label>
-                                {!editingId && planRows.length > 1 && !savedMatch && (
+                                <div className="flex flex-wrap items-center gap-1">
+                                  {rowIdx > 0 && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        const prevRow = visiblePlanRows[rowIdx - 1];
+                                        if (!prevRow) return;
+                                        setPlanRows(prev => prev.map(r => r.id === row.id ? {
+                                          ...r,
+                                          topic: prevRow.topic,
+                                          lessonTypes: [...(prevRow.lessonTypes || [])],
+                                          coveredPortion: prevRow.coveredPortion,
+                                          notes: prevRow.notes,
+                                        } : r));
+                                        toast({ title: 'আগের সারির তথ্য কপি হয়েছে ✓' });
+                                      }}
+                                      className="text-[10px] font-black text-indigo-700 hover:bg-indigo-50 px-1.5 py-0.5 rounded border border-indigo-300 flex items-center gap-0.5"
+                                      title="পূর্বের ক্লাসের তথ্য কপি করুন"
+                                    >
+                                      <Copy className="w-2.5 h-2.5" /> আগের মতোই
+                                    </button>
+                                  )}
                                   <button
                                     type="button"
-                                    onClick={() => setPlanRows(prev => prev.filter(r => r.id !== row.id))}
-                                    className="text-[10px] font-black text-rose-600 hover:text-rose-700 flex items-center gap-0.5 cursor-pointer hover:bg-rose-50 px-1.5 py-0.5 rounded border border-rose-200"
-                                    title="এই রো মুছুন"
+                                    onClick={() => handleAiSuggestRow(row)}
+                                    disabled={aiGeneratingRowId === row.id}
+                                    className="text-[10px] font-black text-purple-700 hover:bg-purple-50 px-1.5 py-0.5 rounded border border-purple-300 flex items-center gap-0.5"
+                                    title="AI দিয়ে পাঠপরিকল্পনা ও বাড়ির কাজ সাজান"
                                   >
-                                    <Trash2 className="w-3 h-3" /> মুছুন
+                                    {aiGeneratingRowId === row.id ? <Loader2 className="w-2.5 h-2.5 animate-spin" /> : <Sparkles className="w-2.5 h-2.5" />} AI সাজান
                                   </button>
-                                )}
+                                  <Link
+                                    href={`/create-question?classId=${encodeURIComponent(formData.classId)}&subject=${encodeURIComponent(formData.subject)}&chapter=${encodeURIComponent(row.topic || '')}`}
+                                    target="_blank"
+                                    className="text-[10px] font-black text-emerald-700 hover:bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-300"
+                                    title="এই অধ্যায়ের প্রশ্ন তৈরি করুন"
+                                  >
+                                    প্রশ্ন
+                                  </Link>
+                                  <Link
+                                    href={`/create-lecture-sheet?classId=${encodeURIComponent(formData.classId)}&subject=${encodeURIComponent(formData.subject)}&topic=${encodeURIComponent(row.topic || '')}`}
+                                    target="_blank"
+                                    className="text-[10px] font-black text-amber-700 hover:bg-amber-50 px-1.5 py-0.5 rounded border border-amber-300"
+                                    title="এই অধ্যায়ের লেকচার শিট তৈরি করুন"
+                                  >
+                                    শিট
+                                  </Link>
+                                  {!editingId && planRows.length > 1 && !savedMatch && (
+                                    <button
+                                      type="button"
+                                      onClick={() => setPlanRows(prev => prev.filter(r => r.id !== row.id))}
+                                      className="text-[10px] font-black text-rose-600 hover:text-rose-700 flex items-center gap-0.5 cursor-pointer hover:bg-rose-50 px-1.5 py-0.5 rounded border border-rose-200"
+                                      title="এই রো মুছুন"
+                                    >
+                                      <Trash2 className="w-3 h-3" /> মুছুন
+                                    </button>
+                                  )}
+                                </div>
                               </div>
                               <Textarea 
                                 value={row.notes} 
@@ -1765,8 +2045,28 @@ export default function TeacherDiaryPage() {
                   </SelectContent>
                 </Select>
               </div>
+              <div className="space-y-1.5 flex-1 min-w-[180px]">
+                <label className="text-[10px] font-black text-indigo-700 uppercase ml-1">খুঁজুন (টপিক/অংশ)</label>
+                <div className="relative">
+                  <Search className="w-4 h-4 text-slate-400 absolute left-2.5 top-3.5" />
+                  <Input
+                    value={searchQuery}
+                    onChange={e => setSearchQuery(e.target.value)}
+                    placeholder="অধ্যায়, পৃষ্ঠা বা নোট লিখুন..."
+                    className="pl-8 font-bold border-2 border-black bg-white h-11 text-xs"
+                  />
+                </div>
+              </div>
             </div>
             <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => handleShareWhatsAppSummary(filteredEntries)}
+                className="w-full sm:w-auto gap-1.5 font-black border-2 border-emerald-600 text-emerald-800 hover:bg-emerald-50 h-11 px-4 shadow-md bg-white"
+              >
+                <Share2 className="w-4 h-4" /> WhatsApp শেয়ার
+              </Button>
               <Button
                 type="button"
                 onClick={() => setWeeklyExamOpen(true)}
@@ -1784,22 +2084,79 @@ export default function TeacherDiaryPage() {
             </div>
           </div>
 
-          <div className="print-area">
-            <div className="hidden print:block text-center space-y-2 mb-6 print:space-y-0.5 print:mb-1.5">
-              <h1 className="text-3xl print:text-lg font-black underline leading-tight">
-                {filterEntryType === 'exam-suggestion'
-                  ? 'বিষয়ভিত্তিক পরীক্ষার সাজেশন'
-                  : filterEntryType === 'lesson-plan'
-                    ? 'শিক্ষকের বিষয়ভিত্তিক পাঠপরিকল্পনা (Lesson Plan)'
-                    : 'মাসিক টিচার্স ডায়েরি রেকর্ড'}
-              </h1>
-              <p className="text-lg print:text-xs font-bold leading-tight">
-                মাস: {MONTHS_BN.find(m => m.id === selectedMonth)?.name} | বছর: {toBengaliNumber(selectedYear)}
-                {filterClass !== 'all' && ` | শ্রেণি: ${CLASSES.find(c => c.id === filterClass)?.label} শ্রেণি`}
-                {filterSubject !== 'all' && ` | বিষয়: ${filterSubject}`}
-                {filterEntryType !== 'all' && ` | ধরন: ${ENTRY_TYPE_META[filterEntryType]?.shortLabel}`}
-              </p>
+          <div className="p-4 rounded-2xl border-2 border-emerald-300 bg-emerald-50/40 space-y-2.5 no-print">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs font-black text-emerald-950">
+                <BookOpen className="w-4 h-4 text-emerald-700" />
+                <span>
+                  {MONTHS_BN.find(m => m.id === selectedMonth)?.name} {toBengaliNumber(selectedYear)} —{' '}
+                  {filterClass === 'all'
+                    ? 'সকল শ্রেণিতে সেট করা বিষয়সমূহ'
+                    : `${CLASSES.find(c => c.id === filterClass)?.label} শ্রেণিতে সেট করা বিষয়সমূহ`}
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5 text-[11px] font-black">
+                <Badge className="bg-emerald-600 text-white">
+                  পরিকল্পনা আছে: {toBengaliNumber(monthClassSubjectStatus.plannedList.length)}টি বিষয়
+                </Badge>
+                {filterClass !== 'all' && (
+                  <Badge variant="outline" className="bg-white border-rose-300 text-rose-700">
+                    বাকি: {toBengaliNumber(monthClassSubjectStatus.unplannedList.length)}টি
+                  </Badge>
+                )}
+              </div>
             </div>
+
+            {monthClassSubjectStatus.plannedList.length === 0 ? (
+              <p className="text-xs font-bold text-slate-500">
+                এই মাসে এখনো কোনো বিষয়ের পরিকল্পনা বা রেকর্ড সেট করা হয়নি।
+              </p>
+            ) : (
+              <div className="flex flex-wrap gap-1.5">
+                {monthClassSubjectStatus.plannedList.map((item) => {
+                  const active = filterSubject === item.subject;
+                  return (
+                    <button
+                      key={item.subject}
+                      type="button"
+                      onClick={() => setFilterSubject(active ? 'all' : item.subject)}
+                      className={cn(
+                        "inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-bold transition-all cursor-pointer",
+                        active
+                          ? "bg-indigo-600 text-white border-indigo-700 shadow-xs"
+                          : "bg-white text-emerald-900 border-emerald-400 hover:bg-emerald-100"
+                      )}
+                      title="ক্লিক করে শুধু এই বিষয়ের তালিকা দেখুন"
+                    >
+                      <span>✅ {item.subject}</span>
+                      <span className={cn("text-[10px] font-black px-1.5 py-0 rounded", active ? "bg-white/20 text-white" : "bg-emerald-100 text-emerald-800")}>
+                        {toBengaliNumber(item.count)}টি
+                      </span>
+                    </button>
+                  );
+                })}
+                {filterClass !== 'all' && monthClassSubjectStatus.unplannedList.map((sub) => (
+                  <button
+                    key={sub}
+                    type="button"
+                    onClick={() => {
+                      setFormData(prev => ({ ...prev, classId: filterClass, subject: sub }));
+                      setRoutineMonthFilter(selectedMonth);
+                      setIsAdding(true);
+                      setEditingId(null);
+                    }}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-dashed border-rose-300 bg-white/80 hover:bg-rose-50 text-xs font-bold text-rose-700 transition-all cursor-pointer"
+                    title="ক্লিক করে এই বিষয়ের নতুন পরিকল্পনা তৈরি করুন"
+                  >
+                    <span>○ {sub}</span>
+                    <span className="text-[10px] font-black">(নেই • +তৈরি)</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="print-area">
 
             {diaryError && (diaryError.code === 'failed-precondition' || diaryError.message.includes('index')) ? (
               <div className="text-center py-10 space-y-4 max-w-2xl mx-auto font-kalpurush border-2 border-dashed border-destructive rounded-2xl bg-destructive/5 p-6 no-print">
@@ -1832,11 +2189,45 @@ export default function TeacherDiaryPage() {
               </div>
             ) : (
               <div
-                className="w-full overflow-x-auto touch-auto border-2 border-black rounded-xl shadow-xl bg-white print:overflow-visible print:rounded-none print:shadow-none"
+                className="w-full overflow-x-auto touch-auto border-2 border-black rounded-xl shadow-xl bg-white print:border-0 print:overflow-visible print:rounded-none print:shadow-none"
                 style={{ touchAction: 'pan-x pan-y' }}
               >
                 <table className="w-full min-w-[680px] print:min-w-full border-collapse">
                   <thead>
+                    <tr className="hidden print:table-row diary-print-brand-row">
+                      <th colSpan={4} className="diary-print-brand-cell">
+                        <div className="flex items-center justify-center gap-3 pb-2">
+                          <img
+                            src={schoolInfo?.logoUrl || '/icon.png'}
+                            alt="Logo"
+                            className="w-11 h-11 object-contain"
+                          />
+                          <div className="text-center">
+                            <div className="text-lg font-black leading-tight text-black">
+                              {schoolInfo?.name || 'টপ গ্রেড টিউটোরিয়ালস'}
+                            </div>
+                            {schoolInfo?.address && (
+                              <div className="text-[10px] font-bold text-slate-700 leading-tight">
+                                {schoolInfo.address}
+                              </div>
+                            )}
+                            <div className="text-sm font-black underline leading-tight mt-0.5 text-black">
+                              {filterEntryType === 'exam-suggestion'
+                                ? 'বিষয়ভিত্তিক পরীক্ষার সাজেশন'
+                                : filterEntryType === 'lesson-plan'
+                                  ? 'শিক্ষকের বিষয়ভিত্তিক পাঠপরিকল্পনা (Lesson Plan)'
+                                  : 'মাসিক টিচার্স ডায়েরি রেকর্ড'}
+                            </div>
+                            <div className="text-[10px] font-bold text-black leading-tight mt-0.5">
+                              মাস: {MONTHS_BN.find(m => m.id === selectedMonth)?.name} | বছর: {toBengaliNumber(selectedYear)}
+                              {filterClass !== 'all' && ` | শ্রেণি: ${CLASSES.find(c => c.id === filterClass)?.label} শ্রেণি`}
+                              {filterSubject !== 'all' && ` | বিষয়: ${filterSubject}`}
+                              {filterEntryType !== 'all' && ` | ধরন: ${ENTRY_TYPE_META[filterEntryType]?.shortLabel}`}
+                            </div>
+                          </div>
+                        </div>
+                      </th>
+                    </tr>
                     <tr className="bg-indigo-600 text-white border-b-2 border-black">
                       <th className="p-4 print:px-1.5 print:py-1 border-r-2 border-black text-sm print:text-[10px] font-black w-24 print:w-12">তারিখ</th>
                       <th className="p-4 print:px-1.5 print:py-1 border-r-2 border-black text-sm print:text-[10px] font-black w-32 print:w-16">শ্রেণি</th>
@@ -1904,6 +2295,24 @@ export default function TeacherDiaryPage() {
                             <div className="flex items-center justify-center gap-2">
                               {canManageDiary && (
                                 <>
+                                  <Button
+                                    variant="ghost"
+                                    size="icon"
+                                    onClick={() => handleToggleEntryStatus(entry)}
+                                    title={entry.chapterStatus === 'completed' ? 'চলমান হিসেবে চিহ্নিত করুন' : 'সম্পন্ন হিসেবে মার্ক করুন'}
+                                    className={cn("h-8 w-8", entry.chapterStatus === 'completed' ? "text-emerald-600 bg-emerald-50" : "text-slate-500 hover:bg-emerald-50 hover:text-emerald-600")}
+                                  >
+                                    <CheckCircle2 className="w-4 h-4" />
+                                  </Button>
+                                  <Button
+                                    variant="ghost"
+                                    size="icon"
+                                    onClick={() => handleCarryForwardEntry(entry)}
+                                    title="পরের দিনে (+১ দিন) পিছিয়ে নিন"
+                                    className="h-8 w-8 text-amber-600 hover:bg-amber-50"
+                                  >
+                                    <CalendarPlus className="w-4 h-4" />
+                                  </Button>
                                   <Button variant="ghost" size="icon" onClick={() => handleEdit(entry)} className="h-8 w-8 text-indigo-600 hover:bg-indigo-100">
                                     <Edit className="w-4 h-4" />
                                   </Button>
@@ -1922,9 +2331,17 @@ export default function TeacherDiaryPage() {
               </div>
             )}
             
-            <div className="hidden print:flex justify-between mt-10 print:mt-2 px-4 print:px-1 italic text-sm print:text-[10px] font-bold opacity-50">
+            <div className="hidden print:grid grid-cols-2 gap-12 mt-10 pt-4 px-4 text-xs font-bold text-black">
+              <div className="text-center">
+                <div className="border-t border-black pt-1 w-48 mx-auto">শিক্ষকের স্বাক্ষর ও তারিখ</div>
+              </div>
+              <div className="text-center">
+                <div className="border-t border-black pt-1 w-56 mx-auto">প্রিন্সিপাল / পরিচালকের স্বাক্ষর</div>
+              </div>
+            </div>
+            <div className="hidden print:flex justify-between mt-4 print:mt-2 px-4 print:px-1 italic text-sm print:text-[10px] font-bold opacity-60">
               <span>প্রিন্ট তারিখ: {format(new Date(), 'dd MMMM, yyyy', { locale: bn })}</span>
-              <span>ডিজিটাল টিচার্স ডায়েরি - স্মার্ট লার্নিং প্ল্যাটফর্ম</span>
+              <span>{schoolInfo?.name || 'টপ গ্রেড টিউটোরিয়ালস'} — ডিজিটাল টিচার্স ডায়েরি</span>
             </div>
           </div>
         </div>
@@ -1945,10 +2362,11 @@ export default function TeacherDiaryPage() {
           .print-area, .print-area * { visibility: visible; }
           .print-area { position: absolute; left: 0; top: 0; width: 100%; padding: 0 !important; }
           .no-print { display: none !important; }
-          .print-area table { border: 1.5pt solid black !important; width: 100% !important; }
+          .print-area table { border: none !important; border-collapse: collapse !important; width: 100% !important; }
           .print-area tr { page-break-inside: avoid; break-inside: avoid; }
           .print-area th, .print-area td { border: 0.75pt solid black !important; color: black !important; }
           .print-area th { background-color: #f1f5f9 !important; color: black !important; }
+          .print-area th.diary-print-brand-cell { background-color: #ffffff !important; border: none !important; border-bottom: 1.5pt solid black !important; padding: 4px 0 6px 0 !important; }
         }
       `}</style>
     </div>
