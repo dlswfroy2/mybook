@@ -768,3 +768,96 @@ export const clearRoutineDataByType = async (
         }
     }
 };
+
+/**
+ * Copies all routine data (main day, main date, standalone day/date per class,
+ * columns, days, settings, and subject limits) from sourceYear to targetYear.
+ */
+export const copyFullRoutineYear = async (
+  db: Firestore,
+  sourceYear: string,
+  targetYear: string
+): Promise<void> => {
+  if (!db || !sourceYear || !targetYear || sourceYear === targetYear) {
+    throw new Error('সঠিক বছর নির্বাচন করুন');
+  }
+
+  const allClasses = ['6', '7', '8', '9', '10'];
+
+  const [columns, days, settings, dateRows, mainDayRoutines, limitsByType] = await Promise.all([
+    getRoutineColumns(db, sourceYear),
+    getRoutineDays(db, sourceYear),
+    getRoutineSettings(db, sourceYear),
+    getDateRoutine(db, sourceYear),
+    getFullRoutine(db, sourceYear),
+    getAllSubjectClassLimitsByType(db, sourceYear),
+  ]);
+
+  await Promise.all([
+    saveRoutineColumns(db, targetYear, columns),
+    saveRoutineDays(db, targetYear, days),
+    saveRoutineSettings(db, targetYear, {
+      ...settings,
+      mainDayReset: mainDayRoutines.length === 0 ? true : Boolean(settings?.mainDayReset),
+    }),
+    saveDateRoutine(db, targetYear, dateRows),
+  ]);
+
+  // Delete existing main_day docs in targetYear so no stale rows remain
+  const existingTargetSnap = await getDocs(
+    query(collection(db, ROUTINE_COLLECTION), where('academicYear', '==', targetYear))
+  );
+  const toDelete = existingTargetSnap.docs.filter(
+    (d) =>
+      !d.id.startsWith('columns_') &&
+      !d.id.startsWith('date_') &&
+      !d.id.startsWith('standalone_') &&
+      !d.id.startsWith('limits_') &&
+      !d.id.startsWith('settings_') &&
+      !d.id.startsWith('days_') &&
+      d.data()?.className &&
+      d.data()?.day
+  );
+
+  for (let i = 0; i < toDelete.length; i += 400) {
+    const batch = writeBatch(db);
+    toDelete.slice(i, i + 400).forEach((d) => batch.delete(d.ref));
+    await batch.commit();
+  }
+
+  // Write main_day docs in chunks of 400, stripping old id
+  for (let i = 0; i < mainDayRoutines.length; i += 400) {
+    const batch = writeBatch(db);
+    mainDayRoutines.slice(i, i + 400).forEach((r) => {
+      const { id: _oldId, ...rest } = r as any;
+      const docId = `${targetYear}_${r.className}_${r.day}`;
+      batch.set(doc(db, ROUTINE_COLLECTION, docId), {
+        ...rest,
+        academicYear: targetYear,
+      });
+    });
+    await batch.commit();
+  }
+
+  // Copy standalone routines (day & date) for all classes
+  await Promise.all(
+    allClasses.map(async (cls) => {
+      const st = await getStandaloneRoutine(db, sourceYear, cls);
+      await saveStandaloneRoutine(db, {
+        ...st,
+        className: cls,
+        academicYear: targetYear,
+      });
+    })
+  );
+
+  // Copy subject limits per routine type & class
+  const limitTasks: Promise<void>[] = [];
+  (Object.keys(limitsByType) as RoutineTypeKey[]).forEach((rType) => {
+    const clsMap = limitsByType[rType] || {};
+    Object.entries(clsMap).forEach(([cls, limits]) => {
+      limitTasks.push(saveSubjectClassLimits(db, targetYear, cls, limits, rType));
+    });
+  });
+  await Promise.all(limitTasks);
+};

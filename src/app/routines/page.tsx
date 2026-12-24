@@ -13,7 +13,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { cn } from '@/lib/utils';
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
-import { getFullRoutine, saveRoutinesBatch, ClassRoutine, ROUTINE_COLLECTION, RoutineColumnConfig, DEFAULT_ROUTINE_COLUMNS, getRoutineColumns, saveRoutineColumns, DateRoutineRow, getDateRoutine, saveDateRoutine, StandaloneClassRoutine, getStandaloneRoutine, saveStandaloneRoutine, SubjectClassLimit, getSubjectClassLimits, saveSubjectClassLimits, RoutineSettings, getRoutineSettings, saveRoutineSettings, getRoutineDays, saveRoutineDays, RoutineScope, RoutineFormat, RoutineTypeKey, ALL_ROUTINE_TYPES, getRoutineTypeKey, ROUTINE_TYPE_LABELS, getAllSubjectClassLimitsByType, clearRoutineDataByType } from '@/lib/routine-data';
+import { getFullRoutine, saveRoutinesBatch, ClassRoutine, ROUTINE_COLLECTION, RoutineColumnConfig, DEFAULT_ROUTINE_COLUMNS, getRoutineColumns, saveRoutineColumns, DateRoutineRow, getDateRoutine, saveDateRoutine, StandaloneClassRoutine, getStandaloneRoutine, saveStandaloneRoutine, SubjectClassLimit, getSubjectClassLimits, saveSubjectClassLimits, RoutineSettings, getRoutineSettings, saveRoutineSettings, getRoutineDays, saveRoutineDays, RoutineScope, RoutineFormat, RoutineTypeKey, ALL_ROUTINE_TYPES, getRoutineTypeKey, ROUTINE_TYPE_LABELS, getAllSubjectClassLimitsByType, clearRoutineDataByType, copyFullRoutineYear } from '@/lib/routine-data';
 import SubjectLimitsTab from './SubjectLimitsTab';
 import { useFirestore } from '@/firebase';
 import { useToast } from '@/hooks/use-toast';
@@ -3579,23 +3579,13 @@ export default function RoutinesPage() {
 
         setIsLoading(true);
         try {
-            await saveRoutineColumns(db, targetYear, columns);
-            const batch = writeBatch(db);
-            const currentRoutines = await getFullRoutine(db, selectedYear);
-            
-            currentRoutines.forEach(r => {
-                const docId = `${targetYear}_${r.className}_${r.day}`;
-                const docRef = doc(db, ROUTINE_COLLECTION, docId);
-                batch.set(docRef, { ...r, academicYear: targetYear }, { merge: true });
-            });
-
-            await batch.commit();
+            await copyFullRoutineYear(db, selectedYear, targetYear);
             toast({ title: `রুটিন সফলভাবে ${toBengaliNumber(targetYear)} সালে কপি হয়েছে।` });
             setSelectedYear(targetYear);
             setActiveSection('class-routine');
-        } catch (e) {
+        } catch (e: any) {
             console.error(e);
-            toast({ variant: 'destructive', title: 'কপি করা সম্ভব হয়নি।' });
+            toast({ variant: 'destructive', title: 'কপি করা সম্ভব হয়নি।', description: e?.message || 'আবার চেষ্টা করুন' });
         } finally {
             setIsLoading(false);
         }
