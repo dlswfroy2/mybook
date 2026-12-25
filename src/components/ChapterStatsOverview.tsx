@@ -53,6 +53,7 @@ export function ChapterStatsOverview({
   } = useChapterStats({ db, userId, classId, subject, chapters });
 
   const [detailsOpen, setDetailsOpen] = useState(false);
+  const [collapsed, setCollapsed] = useState(false);
 
   if (!hasSelection) {
     return null;
@@ -106,9 +107,18 @@ export function ChapterStatsOverview({
             >
               <ListChecks className="w-3 h-3" /> বিস্তারিত
             </button>
+            <button
+              type="button"
+              onClick={() => setCollapsed(v => !v)}
+              className="text-[10px] font-black text-indigo-700 hover:bg-indigo-100 px-1.5 py-0.5 rounded transition-colors"
+              title={collapsed ? 'সারসংক্ষেপ দেখান' : 'সারসংক্ষেপ লুকান'}
+            >
+              {collapsed ? 'দেখান ▼' : 'লুকান ▲'}
+            </button>
           </div>
         </div>
 
+        {!collapsed && (
         <div className="grid grid-cols-2 gap-1.5 text-[10px]">
           <div className="rounded-lg bg-white border border-purple-100 px-2 py-1.5 col-span-2">
             <div className="flex items-center justify-between font-black text-purple-800">
@@ -165,6 +175,7 @@ export function ChapterStatsOverview({
             )}
           </div>
         </div>
+        )}
       </div>
 
       <Dialog open={detailsOpen} onOpenChange={setDetailsOpen}>
