@@ -2504,6 +2504,14 @@ export default function Home() {
           </div>
         </Link>
         )}
+        {hasAnyPermission(['view:syllabus', 'manage:syllabus', 'view:diary', 'manage:diary']) && (
+        <Link href="/syllabus" className="block w-full">
+          <div className="bg-[#7c3aed] hover:bg-[#6d28d9] border-b-[6px] border-[#5b21b6] text-white h-10 md:h-11 px-1 sm:px-1.5 md:px-2 rounded-xl shadow-md hover:shadow-lg transition-all duration-200 flex items-center justify-center gap-1 sm:gap-1.5 group active:translate-y-1 w-full">
+            <BookOpen className="w-3.5 h-3.5 md:w-4 md:h-4 text-white shrink-0 group-hover:scale-110 transition-transform drop-shadow-md" />
+            <span className="font-black text-[9.5px] sm:text-[10px] md:text-[10.5px] xl:text-[11px] leading-normal text-center whitespace-nowrap drop-shadow-sm">সিলেবাস নির্মাতা</span>
+          </div>
+        </Link>
+        )}
 
         {hasAnyPermission(['view:student-profile', 'view:students']) && (
         <Link href="/student-profile" className="block w-full">

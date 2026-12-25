@@ -42,14 +42,19 @@ import {
   Save,
   Sparkles,
   Trash2,
+  Upload,
+  Image as ImageIcon,
+  X,
+  Layers,
 } from 'lucide-react';
 
 const EXAM_OPTIONS_BY_CLASS: Record<string, string[]> = {
-  '6': ['১ম সাময়িক পরীক্ষা', 'অর্ধ-বার্ষিক পরীক্ষা', '২য় সাময়িক পরীক্ষা', 'বার্ষিক পরীক্ষা'],
-  '7': ['১ম সাময়িক পরীক্ষা', 'অর্ধ-বার্ষিক পরীক্ষা', '২য় সাময়িক পরীক্ষা', 'বার্ষিক পরীক্ষা'],
-  '8': ['১ম সাময়িক পরীক্ষা', 'অর্ধ-বার্ষিক পরীক্ষা', '২য় সাময়িক পরীক্ষা', 'বার্ষিক পরীক্ষা'],
-  '9': ['১ম সাময়িক পরীক্ষা', 'অর্ধ-বার্ষিক পরীক্ষা', '২য় সাময়িক পরীক্ষা', 'বার্ষিক পরীক্ষা'],
+  '6': ['সম্পূর্ণ বছরের সমন্বিত সিলেবাস (সকল পরীক্ষা)', '১ম সাময়িক পরীক্ষা', 'অর্ধ-বার্ষিক পরীক্ষা', '২য় সাময়িক পরীক্ষা', 'বার্ষিক পরীক্ষা'],
+  '7': ['সম্পূর্ণ বছরের সমন্বিত সিলেবাস (সকল পরীক্ষা)', '১ম সাময়িক পরীক্ষা', 'অর্ধ-বার্ষিক পরীক্ষা', '২য় সাময়িক পরীক্ষা', 'বার্ষিক পরীক্ষা'],
+  '8': ['সম্পূর্ণ বছরের সমন্বিত সিলেবাস (সকল পরীক্ষা)', '১ম সাময়িক পরীক্ষা', 'অর্ধ-বার্ষিক পরীক্ষা', '২য় সাময়িক পরীক্ষা', 'বার্ষিক পরীক্ষা'],
+  '9': ['সম্পূর্ণ বছরের সমন্বিত সিলেবাস (সকল পরীক্ষা)', '১ম সাময়িক পরীক্ষা', 'অর্ধ-বার্ষিক পরীক্ষা', '২য় সাময়িক পরীক্ষা', 'বার্ষিক পরীক্ষা'],
   '10': [
+    'সম্পূর্ণ বছরের সমন্বিত সিলেবাস (সকল পরীক্ষা)',
     'প্রাক-নির্বাচনী পরীক্ষা (Pre-Test)',
     'নির্বাচনী পরীক্ষা (Test Exam)',
     'পূর্ণাঙ্গ এসএসসি বোর্ড সিলেবাস',
@@ -82,6 +87,12 @@ export default function SyllabusPage() {
   const [loadingSaved, setLoadingSaved] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [batchProgress, setBatchProgress] = useState<string>('');
+  const [gazetteFileName, setGazetteFileName] = useState<string>('');
+  const [gazetteDataUri, setGazetteDataUri] = useState<string>('');
+  const [customInstName, setCustomInstName] = useState<string>('');
+  const [customInstAddress, setCustomInstAddress] = useState<string>('');
+  const [customLogoUrl, setCustomLogoUrl] = useState<string>('');
 
   useEffect(() => {
     if (selectedYear) setSessionYear(selectedYear);
@@ -167,6 +178,14 @@ export default function SyllabusPage() {
           : `${CLASSES.find((c) => c.id === classId)?.label || classId} শ্রেণি`;
 
       const refs = await fetchClassSubjectReferences(db, classId, subject);
+      const mergedUrls = [
+        ...(gazetteDataUri ? [gazetteDataUri] : []),
+        ...(refs.referencePdfUrls || []),
+      ];
+      const mergedTitles = [
+        ...(gazetteFileName ? [`সরকারি গেজেট / সার্কুলার: ${gazetteFileName}`] : []),
+        ...(refs.referenceTitles || []),
+      ];
       const res = await generateNctbSyllabus({
         academicYear: sessionYear,
         classId,
@@ -174,8 +193,8 @@ export default function SyllabusPage() {
         subject,
         examName,
         availableChapters,
-        referencePdfUrls: refs.referencePdfUrls,
-        referenceTitles: refs.referenceTitles,
+        referencePdfUrls: mergedUrls,
+        referenceTitles: mergedTitles,
         customInstruction,
       });
 
@@ -200,6 +219,105 @@ export default function SyllabusPage() {
         description: err?.message || 'আবার চেষ্টা করুন',
       });
     } finally {
+      setGenerating(false);
+    }
+  };
+
+  const handleGazetteUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (file.size > 6 * 1024 * 1024) {
+      toast({ variant: 'destructive', title: 'ফাইল বড়', description: 'অনুগ্রহ করে ৬ মেগাবাইটের কম আকারের PDF বা ছবি দিন।' });
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = String(reader.result || '');
+      setGazetteDataUri(result);
+      setGazetteFileName(file.name);
+      toast({ title: 'গেজেট / সার্কুলার সংযুক্ত হয়েছে ✓', description: file.name });
+    };
+    reader.readAsDataURL(file);
+    e.target.value = '';
+  };
+
+  const handleLogoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      setCustomLogoUrl(String(reader.result || ''));
+      toast({ title: 'প্রিন্ট লোগো আপডেট হয়েছে ✓' });
+    };
+    reader.readAsDataURL(file);
+    e.target.value = '';
+  };
+
+  const handleBatchGenerateAllSubjects = async () => {
+    if (!db || !classId || !examName || subjectsList.length === 0) return;
+    setGenerating(true);
+    const clsLabel =
+      classId === '10'
+        ? 'দশম / এসএসসি'
+        : `${CLASSES.find((c) => c.id === classId)?.label || classId} শ্রেণি`;
+    let successCount = 0;
+    try {
+      for (let i = 0; i < subjectsList.length; i++) {
+        const sub = subjectsList[i];
+        setBatchProgress(`${toBengaliNumber(i + 1)}/${toBengaliNumber(subjectsList.length)}: ${sub}...`);
+        try {
+          const chaps = getChaptersForSubject(classId, sub);
+          const refs = await fetchClassSubjectReferences(db, classId, sub);
+          const mergedUrls = [...(gazetteDataUri ? [gazetteDataUri] : []), ...(refs.referencePdfUrls || [])];
+          const mergedTitles = [...(gazetteFileName ? [`গেজেট/সার্কুলার: ${gazetteFileName}`] : []), ...(refs.referenceTitles || [])];
+          const res = await generateNctbSyllabus({
+            academicYear: sessionYear,
+            classId,
+            classLabel: clsLabel,
+            subject: sub,
+            examName,
+            availableChapters: chaps,
+            referencePdfUrls: mergedUrls,
+            referenceTitles: mergedTitles,
+            customInstruction,
+          });
+          await saveSyllabus(db, {
+            academicYear: sessionYear,
+            examName,
+            className: classId,
+            subjectName: sub,
+            chapters: res.chapters,
+            chapterTopics: res.chapterTopics,
+            chapterComments: res.chapterComments,
+            marksDistribution: res.marksDistribution,
+            totalMarks: res.totalMarks,
+            questionStructureNote: res.questionStructureNote,
+            monthlyPlan: res.monthlyPlan,
+            aiSummary: res.aiSummary,
+          });
+          successCount += 1;
+          if (sub === subject) {
+            setSelectedChapters(res.chapters);
+            setChapterTopics(res.chapterTopics);
+            setChapterComments(res.chapterComments);
+            setMarksDistribution(res.marksDistribution);
+            setTotalMarks(res.totalMarks);
+            setQuestionStructureNote(res.questionStructureNote);
+            setMonthlyPlan(res.monthlyPlan);
+            setAiSummary(res.aiSummary);
+          }
+        } catch (err) {
+          console.warn(`Batch syllabus failed for ${sub}:`, err);
+        }
+      }
+      const allForClass = await listSyllabiForClass(db, sessionYear, classId, examName);
+      setSavedList(allForClass);
+      toast({
+        title: `সব বিষয়ের সিলেবাস সম্পন্ন! (${toBengaliNumber(successCount)}/${toBengaliNumber(subjectsList.length)})`,
+        description: `${clsLabel} — ${examName} এর সিলেবাস সংরক্ষিত হয়েছে।`,
+      });
+    } finally {
+      setBatchProgress('');
       setGenerating(false);
     }
   };
@@ -373,15 +491,98 @@ export default function SyllabusPage() {
                 className="h-10 border-2 border-black bg-white font-bold text-xs"
               />
             </div>
-            <Button
-              type="button"
-              onClick={handleGenerateAiSyllabus}
-              disabled={generating}
-              className="h-10 px-5 bg-purple-700 hover:bg-purple-800 text-white border-2 border-black font-black gap-2 shrink-0"
-            >
-              {generating ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
-              ✨ AI দিয়ে NCTB সিলেবাস তৈরি করুন
-            </Button>
+            <div className="flex flex-wrap gap-2 shrink-0">
+              <Button
+                type="button"
+                onClick={handleGenerateAiSyllabus}
+                disabled={generating}
+                className="h-10 px-4 bg-purple-700 hover:bg-purple-800 text-white border-2 border-black font-black gap-2 text-xs"
+              >
+                {generating && !batchProgress ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
+                ✨ AI দিয়ে NCTB সিলেবাস তৈরি
+              </Button>
+              <Button
+                type="button"
+                onClick={handleBatchGenerateAllSubjects}
+                disabled={generating}
+                className="h-10 px-4 bg-indigo-700 hover:bg-indigo-800 text-white border-2 border-black font-black gap-2 text-xs"
+                title="এই শ্রেণির সব বিষয়ের সিলেবাস একসাথে তৈরি ও সেভ করুন"
+              >
+                {batchProgress ? <Loader2 className="w-4 h-4 animate-spin" /> : <Layers className="w-4 h-4" />}
+                {batchProgress ? batchProgress : `সব বিষয় একসাথে (${toBengaliNumber(subjectsList.length)})`}
+              </Button>
+            </div>
+          </div>
+
+          {/* Gazette PDF Upload + Print Brand (Name & Logo) Customization */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 pt-2 border-t border-slate-200">
+            {/* Gazette PDF */}
+            <div className="p-2.5 rounded-xl border border-indigo-200 bg-indigo-50/50 space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-[11px] font-black text-indigo-950 flex items-center gap-1.5">
+                  <Upload className="w-3.5 h-3.5 text-indigo-600" />
+                  গুরুত্বপূর্ণ গেজেট / সার্কুলার PDF বা ছবি যুক্ত করুন (ঐচ্ছিক)
+                </label>
+                {gazetteFileName && (
+                  <button
+                    type="button"
+                    onClick={() => { setGazetteFileName(''); setGazetteDataUri(''); }}
+                    className="text-[10px] font-black text-rose-600 hover:underline flex items-center gap-0.5"
+                  >
+                    <X className="w-3 h-3" /> সরান
+                  </button>
+                )}
+              </div>
+              <div className="flex items-center gap-2">
+                <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border-2 border-black bg-white hover:bg-slate-50 text-xs font-black cursor-pointer shrink-0">
+                  <Upload className="w-3.5 h-3.5 text-indigo-700" />
+                  {gazetteFileName ? 'ফাইল পরিবর্তন' : 'গেজেট PDF আপলোড'}
+                  <input type="file" accept="application/pdf,image/*" onChange={handleGazetteUpload} className="hidden" />
+                </label>
+                <span className="text-[11px] font-bold text-slate-600 truncate">
+                  {gazetteFileName ? `✓ সংযুক্ত: ${gazetteFileName}` : 'গেজেট/সার্কুলার দিলে AI ১০০% সেটি দেখেই সিলেবাস বানাবে'}
+                </span>
+              </div>
+            </div>
+
+            {/* Print Name & Logo */}
+            <div className="p-2.5 rounded-xl border border-emerald-200 bg-emerald-50/50 space-y-1.5">
+              <label className="text-[11px] font-black text-emerald-950 flex items-center gap-1.5">
+                <ImageIcon className="w-3.5 h-3.5 text-emerald-700" />
+                প্রিন্টের নাম, ঠিকানা ও লোগো পরিবর্তন করুন
+              </label>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
+                <Input
+                  value={customInstName}
+                  onChange={(e) => setCustomInstName(e.target.value)}
+                  placeholder={schoolInfo?.name || 'প্রতিষ্ঠানের নাম...'}
+                  className="h-8 text-xs font-bold bg-white border-slate-300"
+                />
+                <Input
+                  value={customInstAddress}
+                  onChange={(e) => setCustomInstAddress(e.target.value)}
+                  placeholder={schoolInfo?.address || 'ঠিকানা / উপ-শিরোনাম...'}
+                  className="h-8 text-xs font-bold bg-white border-slate-300"
+                />
+                <div className="flex items-center gap-1">
+                  <label className="flex-1 inline-flex items-center justify-center gap-1 h-8 px-2 rounded-md border border-black bg-white hover:bg-slate-50 text-[11px] font-black cursor-pointer truncate">
+                    <ImageIcon className="w-3 h-3 text-emerald-700 shrink-0" />
+                    <span className="truncate">{customLogoUrl ? 'লোগো বদলান' : 'নতুন লোগো'}</span>
+                    <input type="file" accept="image/*" onChange={handleLogoUpload} className="hidden" />
+                  </label>
+                  {customLogoUrl && (
+                    <button
+                      type="button"
+                      onClick={() => setCustomLogoUrl('')}
+                      className="h-8 px-2 rounded-md border border-rose-300 bg-white text-rose-600 text-[10px] font-black"
+                      title="মূল লোগো ফিরিয়ে আনুন"
+                    >
+                      রিসেট
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
           </div>
 
           {/* Saved Subjects Strip for this Session + Class + Exam */}
@@ -565,16 +766,16 @@ export default function SyllabusPage() {
       <div className="print-area bg-white border-2 border-black rounded-xl p-6 print:border-0 print:p-0 space-y-4">
         <div className="flex items-center justify-center gap-3 border-b-2 border-black pb-3">
           <img
-            src={schoolInfo?.logoUrl || '/icon.png'}
+            src={customLogoUrl || schoolInfo?.logoUrl || '/icon.png'}
             alt="Logo"
             className="w-12 h-12 object-contain"
           />
           <div className="text-center">
             <h2 className="text-xl font-black text-black leading-tight">
-              {schoolInfo?.name || 'টপ গ্রেড টিউটোরিয়ালস'}
+              {customInstName.trim() || schoolInfo?.name || 'টপ গ্রেড টিউটোরিয়ালস'}
             </h2>
-            {schoolInfo?.address && (
-              <p className="text-xs font-bold text-slate-700">{schoolInfo.address}</p>
+            {(customInstAddress.trim() || schoolInfo?.address) && (
+              <p className="text-xs font-bold text-slate-700">{customInstAddress.trim() || schoolInfo?.address}</p>
             )}
             <div className="text-base font-black underline mt-0.5 text-black">
               শিক্ষাবর্ষ {toBengaliNumber(sessionYear)} — {examName} সিলেবাস ও প্রশ্নকাঠামো
