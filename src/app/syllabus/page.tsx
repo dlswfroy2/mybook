@@ -14,6 +14,7 @@ import {
   type Syllabus,
   type SyllabusMarksItem,
   type SyllabusMonthlyItem,
+  type SyllabusTermSection,
 } from '@/lib/syllabus-data';
 import { generateNctbSyllabus } from '@/ai/flows/generate-syllabus-flow';
 import { toBengaliNumber } from '@/lib/utils';
@@ -46,6 +47,7 @@ import {
   Image as ImageIcon,
   X,
   Layers,
+  Calendar,
 } from 'lucide-react';
 
 const EXAM_OPTIONS_BY_CLASS: Record<string, string[]> = {
@@ -81,6 +83,11 @@ export default function SyllabusPage() {
   const [totalMarks, setTotalMarks] = useState<number>(100);
   const [questionStructureNote, setQuestionStructureNote] = useState<string>('');
   const [monthlyPlan, setMonthlyPlan] = useState<SyllabusMonthlyItem[]>([]);
+  const [termBreakdown, setTermBreakdown] = useState<SyllabusTermSection[]>([
+    { termName: '১ম সাময়িক পরীক্ষা', examStartDate: '', chapters: [], topics: '', marksNote: '' },
+    { termName: '২য় সাময়িক / অর্ধ-বার্ষিক পরীক্ষা', examStartDate: '', chapters: [], topics: '', marksNote: '' },
+    { termName: 'বার্ষিক / নির্বাচনী পরীক্ষা', examStartDate: '', chapters: [], topics: '', marksNote: '' },
+  ]);
   const [aiSummary, setAiSummary] = useState<string>('');
 
   const [savedList, setSavedList] = useState<Syllabus[]>([]);
@@ -144,6 +151,11 @@ export default function SyllabusPage() {
         setTotalMarks(existing.totalMarks || 100);
         setQuestionStructureNote(existing.questionStructureNote || '');
         setMonthlyPlan(existing.monthlyPlan || []);
+        setTermBreakdown(Array.isArray(existing.termBreakdown) && existing.termBreakdown.length > 0 ? existing.termBreakdown : [
+          { termName: '১ম সাময়িক পরীক্ষা', examStartDate: '', chapters: [], topics: '', marksNote: '' },
+          { termName: '২য় সাময়িক / অর্ধ-বার্ষিক পরীক্ষা', examStartDate: '', chapters: [], topics: '', marksNote: '' },
+          { termName: 'বার্ষিক / নির্বাচনী পরীক্ষা', examStartDate: '', chapters: [], topics: '', marksNote: '' },
+        ]);
         setAiSummary(existing.aiSummary || '');
       } else {
         setSelectedChapters([]);
@@ -153,6 +165,11 @@ export default function SyllabusPage() {
         setTotalMarks(100);
         setQuestionStructureNote('');
         setMonthlyPlan([]);
+        setTermBreakdown([
+          { termName: '১ম সাময়িক পরীক্ষা', examStartDate: '', chapters: [], topics: '', marksNote: '' },
+          { termName: '২য় সাময়িক / অর্ধ-বার্ষিক পরীক্ষা', examStartDate: '', chapters: [], topics: '', marksNote: '' },
+          { termName: 'বার্ষিক / নির্বাচনী পরীক্ষা', examStartDate: '', chapters: [], topics: '', marksNote: '' },
+        ]);
         setAiSummary('');
       }
     } finally {
@@ -205,6 +222,7 @@ export default function SyllabusPage() {
       setTotalMarks(res.totalMarks);
       setQuestionStructureNote(res.questionStructureNote);
       setMonthlyPlan(res.monthlyPlan);
+      if (Array.isArray(res.termBreakdown) && res.termBreakdown.length > 0) setTermBreakdown(res.termBreakdown);
       setAiSummary(res.aiSummary);
 
       toast({
@@ -293,6 +311,7 @@ export default function SyllabusPage() {
             totalMarks: res.totalMarks,
             questionStructureNote: res.questionStructureNote,
             monthlyPlan: res.monthlyPlan,
+            termBreakdown: res.termBreakdown,
             aiSummary: res.aiSummary,
           });
           successCount += 1;
@@ -304,6 +323,7 @@ export default function SyllabusPage() {
             setTotalMarks(res.totalMarks);
             setQuestionStructureNote(res.questionStructureNote);
             setMonthlyPlan(res.monthlyPlan);
+            if (Array.isArray(res.termBreakdown) && res.termBreakdown.length > 0) setTermBreakdown(res.termBreakdown);
             setAiSummary(res.aiSummary);
           }
         } catch (err) {
@@ -342,6 +362,7 @@ export default function SyllabusPage() {
         totalMarks,
         questionStructureNote,
         monthlyPlan,
+        termBreakdown,
         aiSummary,
       });
       toast({ title: 'সিলেবাস সংরক্ষিত হয়েছে ✓' });
@@ -762,6 +783,117 @@ export default function SyllabusPage() {
         </Card>
       </div>
 
+      {/* Term-wise Exam Breakdown & Start Date Editor (No-Print) */}
+      <Card className="border-2 border-black no-print">
+        <CardHeader className="py-2.5 px-4 bg-purple-50 border-b-2 border-black flex flex-row items-center justify-between">
+          <CardTitle className="text-sm font-black text-purple-950 flex items-center gap-1.5">
+            <Calendar className="w-4 h-4 text-purple-700" />
+            পরীক্ষাভিত্তিক সিলেবাস বিভাজন (১ম সাময়িক / ২য় সাময়িক / বার্ষিক) ও পরীক্ষা শুরুর তারিখ
+          </CardTitle>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() =>
+              setTermBreakdown((prev) => [
+                ...prev,
+                { termName: '', examStartDate: '', chapters: [], topics: '', marksNote: '' },
+              ])
+            }
+            className="h-7 text-[11px] font-black border-black gap-1 bg-white"
+          >
+            <Plus className="w-3 h-3" /> পরীক্ষা যোগ করুন
+          </Button>
+        </CardHeader>
+        <CardContent className="p-3 space-y-3">
+          {termBreakdown.map((term, idx) => (
+            <div key={idx} className="p-3 rounded-xl border-2 border-slate-300 bg-slate-50/60 space-y-2">
+              <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end">
+                <div className="sm:col-span-5 space-y-1">
+                  <label className="text-[10px] font-black text-slate-600 block">পরীক্ষার নাম</label>
+                  <Input
+                    value={term.termName}
+                    onChange={(e) =>
+                      setTermBreakdown((prev) =>
+                        prev.map((t, i) => (i === idx ? { ...t, termName: e.target.value } : t))
+                      )
+                    }
+                    placeholder="যেমন: ১ম সাময়িক পরীক্ষা"
+                    className="h-8 text-xs font-black bg-white border-slate-400"
+                  />
+                </div>
+                <div className="sm:col-span-3 space-y-1">
+                  <label className="text-[10px] font-black text-purple-800 block">পরীক্ষা শুরুর তারিখ</label>
+                  <Input
+                    type="date"
+                    value={term.examStartDate || ''}
+                    onChange={(e) =>
+                      setTermBreakdown((prev) =>
+                        prev.map((t, i) => (i === idx ? { ...t, examStartDate: e.target.value } : t))
+                      )
+                    }
+                    className="h-8 text-xs font-bold bg-white border-purple-400"
+                  />
+                </div>
+                <div className="sm:col-span-3 space-y-1">
+                  <label className="text-[10px] font-black text-slate-600 block">মানবণ্টন / নোট</label>
+                  <Input
+                    value={term.marksNote || ''}
+                    onChange={(e) =>
+                      setTermBreakdown((prev) =>
+                        prev.map((t, i) => (i === idx ? { ...t, marksNote: e.target.value } : t))
+                      )
+                    }
+                    placeholder="যেমন: পূর্ণমান ১০০"
+                    className="h-8 text-xs font-bold bg-white border-slate-300"
+                  />
+                </div>
+                <div className="sm:col-span-1 flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => setTermBreakdown((prev) => prev.filter((_, i) => i !== idx))}
+                    className="p-1.5 text-rose-600 hover:bg-rose-50 rounded border border-rose-200"
+                    title="মুছুন"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <div className="space-y-1">
+                  <label className="text-[10px] font-black text-slate-600 block">অধ্যায়সমূহ (কমা বা নতুন লাইনে লিখুন)</label>
+                  <Input
+                    value={(term.chapters || []).join(', ')}
+                    onChange={(e) => {
+                      const arr = e.target.value.split(',').map((s) => s.trim()).filter(Boolean);
+                      setTermBreakdown((prev) =>
+                        prev.map((t, i) => (i === idx ? { ...t, chapters: arr } : t))
+                      );
+                    }}
+                    placeholder="যেমন: ১ম অধ্যায়, ২য় অধ্যায়"
+                    className="h-8 text-xs font-bold bg-white border-slate-300"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-[10px] font-black text-slate-600 block">পঠিতব্য মূল টপিক / অংশ</label>
+                  <Input
+                    value={term.topics || ''}
+                    onChange={(e) =>
+                      setTermBreakdown((prev) =>
+                        prev.map((t, i) => (i === idx ? { ...t, topics: e.target.value } : t))
+                      )
+                    }
+                    placeholder="যেমন: অনুশীলনী ১.১ থেকে ১.৪..."
+                    className="h-8 text-xs font-bold bg-white border-slate-300"
+                  />
+                </div>
+              </div>
+            </div>
+          ))}
+        </CardContent>
+      </Card>
+
       {/* Printable Official Syllabus Sheet */}
       <div className="print-area bg-white border-2 border-black rounded-xl p-6 print:border-0 print:p-0 space-y-4">
         <div className="flex items-center justify-center gap-3 border-b-2 border-black pb-3">
@@ -858,6 +990,40 @@ export default function SyllabusPage() {
                   <td className="border border-black p-2 text-center">{toBengaliNumber(totalMarks)}</td>
                   <td className="border border-black p-2"></td>
                 </tr>
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        {/* Term-wise Exam Breakdown Table */}
+        {termBreakdown.some((t) => t.termName || (t.chapters && t.chapters.length > 0)) && (
+          <div>
+            <h3 className="text-sm font-black mb-1.5 text-black">পরীক্ষাভিত্তিক সিলেবাস বিভাজন ও শুরুর তারিখ:</h3>
+            <table className="w-full border-collapse text-xs">
+              <thead>
+                <tr className="bg-slate-100">
+                  <th className="border border-black p-2 w-40 text-left">পরীক্ষার নাম</th>
+                  <th className="border border-black p-2 w-32 text-center">পরীক্ষা শুরুর তারিখ</th>
+                  <th className="border border-black p-2 text-left">নির্ধারিত অধ্যায় ও পড়ার অংশ</th>
+                  <th className="border border-black p-2 w-28 text-center">মানবণ্টন</th>
+                </tr>
+              </thead>
+              <tbody>
+                {termBreakdown
+                  .filter((t) => t.termName || (t.chapters && t.chapters.length > 0))
+                  .map((t, i) => (
+                    <tr key={i}>
+                      <td className="border border-black p-2 font-black">{t.termName}</td>
+                      <td className="border border-black p-2 text-center font-bold">
+                        {t.examStartDate ? toBengaliNumber(t.examStartDate) : 'নির্ধারিত হয়নি'}
+                      </td>
+                      <td className="border border-black p-2 space-y-0.5">
+                        {t.chapters?.length > 0 && <div className="font-bold">{t.chapters.join(', ')}</div>}
+                        {t.topics && <div className="text-[11px] text-slate-700">{t.topics}</div>}
+                      </td>
+                      <td className="border border-black p-2 text-center font-bold">{t.marksNote || ''}</td>
+                    </tr>
+                  ))}
               </tbody>
             </table>
           </div>

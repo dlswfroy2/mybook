@@ -4,7 +4,7 @@ import { createAiClient, getAvailableApiKeys, CANDIDATE_MODELS } from '@/ai/genk
 import { resolveReferenceMediaParts } from '@/ai/question-standards';
 import { getBoardItemsForSubject } from '@/lib/board-question-items';
 import { getSubjectCategory } from '@/lib/subject-utils';
-import type { SyllabusMarksItem, SyllabusMonthlyItem } from '@/lib/syllabus-data';
+import type { SyllabusMarksItem, SyllabusMonthlyItem, SyllabusTermSection } from '@/lib/syllabus-data';
 
 export interface GenerateNctbSyllabusInput {
   academicYear: string;
@@ -26,6 +26,7 @@ export interface GenerateNctbSyllabusOutput {
   totalMarks: number;
   questionStructureNote: string;
   monthlyPlan: SyllabusMonthlyItem[];
+  termBreakdown: SyllabusTermSection[];
   aiSummary: string;
 }
 
@@ -74,6 +75,7 @@ ${boardPatternHint}
 ৩. NCTB ও শিক্ষা বোর্ডের ${input.academicYear} সেশনের প্রশ্নকাঠামো অনুযায়ী "marksDistribution" (যেমন: সৃজনশীল ৭০, বহুনির্বাচনী ৩০ — অথবা ব্যবহারিক থাকলে ৫০+২৫+২৫, অথবা বাংলা ১ম/২য় ও ইংরেজি ১ম/২য়-এর প্রশ্ন নম্বরভিত্তিক পূর্ণাঙ্গ মানবণ্টন) এবং "totalMarks" নির্ধারণ কর।
 ৪. "questionStructureNote"-এ প্রশ্নের কাঠামো (কয়টি প্রশ্ন থাকবে, কয়টি উত্তর দিতে হবে, সময় কত) স্পষ্ট করে লিখ।
 ৫. "monthlyPlan"-এ শিক্ষাবর্ষ অনুযায়ী কোন মাসে কোন অধ্যায় পড়ানো হবে তার মাসিক বিভাজন দাও।
+৬. "termBreakdown"-এ প্রথম সাময়িক পরীক্ষা, দ্বিতীয় সাময়িক / অর্ধ-বার্ষিক পরীক্ষা এবং বার্ষিক / নির্বাচনী পরীক্ষার জন্য সিলেবাস স্পষ্টভাবে আলাদা ভাগ করে দাও (কোন পরীক্ষায় কোন কোন অধ্যায় পড়তে হবে তা যেন সহজেই বোঝা যায়)।
 
 Output strictly in valid JSON (no markdown backticks):
 {
@@ -92,6 +94,26 @@ Output strictly in valid JSON (no markdown backticks):
   "questionStructureNote": "পূর্ণমান ১০০, সময় ৩ ঘণ্টা (MCQ ৩০ মিনিট + CQ ২ ঘণ্টা ৩০ মিনিট)...",
   "monthlyPlan": [
     { "month": "জানুয়ারি - ফেব্রুয়ারি", "chapters": ["অধ্যায়ের হুবহু নাম ১"], "focus": "মৌলিক ধারণা ও অনুশীলন" }
+  ],
+  "termBreakdown": [
+    {
+      "termName": "১ম সাময়িক পরীক্ষা",
+      "chapters": ["অধ্যায়ের হুবহু নাম ১"],
+      "topics": "মূল অধ্যায় ও অনুশীলনীর অংশ",
+      "marksNote": "সৃজনশীল + বহুনির্বাচনি"
+    },
+    {
+      "termName": "২য় সাময়িক / অর্ধ-বার্ষিক পরীক্ষা",
+      "chapters": ["অধ্যায়ের হুবহু নাম ২"],
+      "topics": "মূল অধ্যায় ও অনুশীলনীর অংশ",
+      "marksNote": "পূর্ণমান ১০০"
+    },
+    {
+      "termName": "বার্ষিক পরীক্ষা",
+      "chapters": ["সকল অধ্যায়"],
+      "topics": "সম্পূর্ণ বইয়ের পুনরালোচনা",
+      "marksNote": "পূর্ণমান ১০০"
+    }
   ],
   "aiSummary": "সিলেবাসের সংক্ষিপ্ত সারসংক্ষেপ..."
 }`;
@@ -150,6 +172,7 @@ Output strictly in valid JSON (no markdown backticks):
     totalMarks: Number(parsed?.totalMarks || 100),
     questionStructureNote: String(parsed?.questionStructureNote || ''),
     monthlyPlan: Array.isArray(parsed?.monthlyPlan) ? parsed.monthlyPlan : [],
+    termBreakdown: Array.isArray(parsed?.termBreakdown) ? parsed.termBreakdown : [],
     aiSummary: String(parsed?.aiSummary || ''),
   };
 }

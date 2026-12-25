@@ -25,6 +25,14 @@ export interface SyllabusMarksItem {
   details?: string;
 }
 
+export interface SyllabusTermSection {
+  termName: string;
+  examStartDate?: string;
+  chapters: string[];
+  topics?: string;
+  marksNote?: string;
+}
+
 export interface SyllabusMonthlyItem {
   month: string;
   chapters: string[];
@@ -44,6 +52,7 @@ export interface Syllabus {
   totalMarks?: number;
   questionStructureNote?: string;
   monthlyPlan?: SyllabusMonthlyItem[];
+  termBreakdown?: SyllabusTermSection[];
   aiSummary?: string;
   createdAt?: Date;
   updatedAt: Date;
