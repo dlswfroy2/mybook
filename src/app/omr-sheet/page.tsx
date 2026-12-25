@@ -6,12 +6,13 @@ import { useFirestore, useDoc, useUser } from '@/firebase';
 import { doc, getDoc, collection, addDoc, serverTimestamp, getDocs, query, orderBy } from 'firebase/firestore';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Printer, ArrowLeft, Scissors, LayoutGrid, FileText, CheckCircle2, RefreshCw, Camera, Key, ChevronDown, ChevronUp, BarChart2, Save, Loader2 } from 'lucide-react';
+import { Printer, ArrowLeft, Scissors, LayoutGrid, FileText, CheckCircle2, RefreshCw, Camera, Key, ChevronDown, ChevronUp, BarChart2, Save, Loader2, Plus, Trash2, Layers } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { OmrScannerDialog } from '@/components/OmrScannerDialog';
 import { CLASSES, getSubjectsForClass } from '@/lib/constants';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useAcademicYear } from '@/context/AcademicYearContext';
+import { useSchoolInfo } from '@/context/SchoolInfoContext';
 import { useAuth } from '@/hooks/useAuth';
 import { PermissionNotice } from '@/components/PermissionNotice';
 
@@ -22,6 +23,13 @@ function toBengaliNumber(n: number | string | undefined | null): string {
 }
 
 // Single OMR Sheet component (reusable for 2-in-1 landscape or 1-in-1 portrait)
+export interface OmrSubjectSection {
+  id: string;
+  subject: string;
+  startSerial: number;
+  count: number;
+}
+
 interface SingleOmrSheetProps {
   examTitle: string;
   examSubtitle: string;
@@ -30,6 +38,11 @@ interface SingleOmrSheetProps {
   rollDigits?: number;
   subjectDigits?: number;
   isCompact?: boolean;
+  templateFormat?: 'board' | 'topgrade_reg';
+  institutionName?: string;
+  logoUrl?: string;
+  multiSubjectEnabled?: boolean;
+  subjectSections?: OmrSubjectSection[];
 }
 
 function SingleOmrCard({
@@ -40,6 +53,11 @@ function SingleOmrCard({
   rollDigits = 4,
   subjectDigits = 3,
   isCompact = true,
+  templateFormat = 'board',
+  institutionName = 'টপ গ্রেড টিউটোরিয়ালস',
+  logoUrl = '/icon.png',
+  multiSubjectEnabled = false,
+  subjectSections = [],
 }: SingleOmrSheetProps) {
   // Determine MCQ columns
   // For 30 questions (SSC standard): 3 cols x 10 rows
@@ -59,9 +77,246 @@ function SingleOmrCard({
     return ranges;
   }, [questionCount, numColumns, rowsPerColumn]);
 
+  const buildSectionColumns = (startSerial: number, count: number) => {
+    const colsCount = count <= 10 ? 2 : count <= 21 ? 3 : count <= 30 ? 3 : count <= 50 ? 5 : 3;
+    const perCol = Math.ceil(count / colsCount);
+    const cols: { start: number; end: number; count: number }[] = [];
+    for (let c = 0; c < colsCount; c++) {
+      const s = startSerial + c * perCol;
+      const e = Math.min(s + perCol - 1, startSerial + count - 1);
+      if (s <= e) cols.push({ start: s, end: e, count: e - s + 1 });
+    }
+    return { cols, perCol };
+  };
+
+  const renderMcqGrid = (
+    cols: { start: number; end: number; count: number }[],
+    perCol: number,
+    shadedHeader: boolean
+  ) => (
+    <div
+      className="grid gap-1.5"
+      style={{ gridTemplateColumns: `repeat(${Math.max(1, cols.length)}, minmax(0, 1fr))` }}
+    >
+      {cols.map((col, colIdx) => (
+        <div key={colIdx} className="border border-black bg-white box-border">
+          <div className="divide-y divide-slate-300">
+            {Array.from({ length: perCol }).map((_, rIdx) => {
+              const qNum = col.start + rIdx;
+              const isValid = qNum <= col.end;
+              if (!isValid) {
+                return (
+                  <div key={rIdx} className="grid grid-cols-12 py-1 bg-slate-50/50 opacity-20">
+                    <div className="col-span-4 text-center border-r border-black text-[10px] font-black">-</div>
+                    <div className="col-span-8 flex justify-around px-0.5"></div>
+                  </div>
+                );
+              }
+              return (
+                <div key={qNum} className={cn("grid grid-cols-12 items-center bg-white", isCompact && activeSections.length > 0 ? "py-[1px]" : "py-[2px]")}>
+                  <div
+                    className={cn(
+                      "col-span-4 text-center border-r border-black font-black text-[10px] text-black",
+                      shadedHeader && "bg-[#fbe5d6]"
+                    )}
+                  >
+                    {toBengaliNumber(qNum)}
+                  </div>
+                  <div className="col-span-8 flex justify-around items-center px-1">
+                    {bubbleOptions.map((opt) => (
+                      <div
+                        key={opt}
+                        className="w-[14px] h-[14px] rounded-full border border-black flex items-center justify-center text-[8.5px] font-black text-black leading-none bg-white"
+                      >
+                        {opt}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+
   const bubbleOptions = ['ক', 'খ', 'গ', 'ঘ'];
   const digitRange = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
 
+  const activeSections = (multiSubjectEnabled && subjectSections.length > 0)
+    ? subjectSections.filter(s => s.count > 0)
+    : [];
+
+  if (templateFormat === 'topgrade_reg') {
+    const isWeekly = /সাপ্তাহিক/i.test(examTitle);
+    const isModel = /মডেল/i.test(examTitle);
+    return (
+      <div className={cn(
+        "omr-card flex-1 h-full flex flex-col justify-between bg-white text-black font-kalpurush select-none",
+        isCompact ? "w-full max-w-[5.45in] px-2 py-1.5" : "w-full max-w-[7.5in] p-4"
+      )}>
+        {/* Top Header: Logo + Centered Institution Name + Exam Checkboxes */}
+        <div className={cn("relative flex items-center justify-center mb-1", isCompact ? "min-h-[38px]" : "min-h-[46px]")}>
+          <img
+            src={logoUrl || '/icon.png'}
+            alt="Logo"
+            className={cn("object-contain absolute left-0 top-0", isCompact ? "w-9 h-9" : "w-11 h-11")}
+          />
+          <div className="text-center px-12">
+            <h2 className="text-[19px] sm:text-[21px] font-black text-black leading-tight">
+              {institutionName || 'টপ গ্রেড টিউটোরিয়ালস'}
+            </h2>
+            <div className="inline-flex items-stretch border border-black mt-0.5 text-[10.5px] font-black">
+              <div className="flex items-center gap-1.5 px-2.5 py-0.5 border-r border-black">
+                <span className={cn("w-3.5 h-3.5 rounded-full border border-black inline-block", isModel && "bg-black")} />
+                <span>মডেল টেস্ট</span>
+              </div>
+              <div className="flex items-center gap-1.5 px-2.5 py-0.5">
+                <span className={cn("w-3.5 h-3.5 rounded-full border border-black inline-block", isWeekly && "bg-black")} />
+                <span>সাপ্তাহিক পরীক্ষা</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Instruction Lines */}
+        <div className={cn("text-center space-y-0.5", isCompact ? "mb-1" : "mb-1.5")}>
+          <div className="text-[8.5px] font-bold text-black">
+            [উত্তরপত্রে নির্ধারিত স্থান ব্যতীত কোন স্থানে অবাঞ্ছিত দাগ বা কোনো কিছু লেখা যাবে না।]
+          </div>
+          <div className="inline-block border border-black px-3 py-0.5 text-[10px] font-black">
+            অবশ্যই কালো বল পয়েন্ট কলম দিয়ে বৃত্ত ভরাট করতে হবে।
+          </div>
+        </div>
+
+        {/* Student Info Lines */}
+        <div className={cn("font-black", isCompact ? "text-[11px] space-y-1.5 mb-1.5" : "text-[12px] space-y-2 mb-2.5")}>
+          <div className="flex items-end gap-2">
+            <span className="shrink-0 leading-none">নামঃ</span>
+            <div className={cn("flex-1 border-b border-dotted border-black", isCompact ? "h-4" : "h-5")} />
+            <span className="shrink-0 leading-none">শ্রেণিঃ</span>
+            <div className={cn("border-b border-dotted border-black", isCompact ? "w-28 h-4" : "w-32 h-5")} />
+          </div>
+          <div className="flex items-end gap-2">
+            <span className="shrink-0 leading-none">বিভাগঃ</span>
+            <div className={cn("border-b border-dotted border-black", isCompact ? "w-32 h-4" : "w-40 h-5")} />
+            <span className="shrink-0 leading-none">তারিখঃ</span>
+            <div className={cn("flex-1 border-b border-dotted border-black", isCompact ? "h-4" : "h-5")} />
+          </div>
+        </div>
+
+        {/* Top Boxes: Single-subject shows রোল (6) | রেজি (6) | বিষয় কোড (3) | সেট; Multi-subject hides big বিষয় কোড */}
+        <div className={cn("grid grid-cols-12 gap-1.5", isCompact ? "mb-1" : "mb-2")}>
+          <div className={cn("border border-black bg-white", activeSections.length > 0 ? "col-span-5" : "col-span-4")}>
+            <div className="bg-[#fbe5d6] border-b border-black text-center text-[9.5px] font-black py-0.5">
+              রোল নং
+            </div>
+            <div className="grid grid-cols-6 divide-x divide-black border-b border-black h-5">
+              {Array.from({ length: 6 }).map((_, i) => <div key={i} />)}
+            </div>
+            <div className="grid grid-cols-6 divide-x divide-black">
+              {Array.from({ length: 6 }).map((_, c) => (
+                <div key={c} className="flex flex-col items-center py-0.5 gap-[1.5px]">
+                  {digitRange.map((d) => (
+                    <div key={d} className="w-[13px] h-[13px] rounded-full border border-black flex items-center justify-center text-[7.5px] font-black leading-none">
+                      {toBengaliNumber(d)}
+                    </div>
+                  ))}
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div className={cn("border border-black bg-white", activeSections.length > 0 ? "col-span-5" : "col-span-4")}>
+            <div className="bg-[#fbe5d6] border-b border-black text-center text-[9.5px] font-black py-0.5">
+              রেজিস্ট্রেশন নম্বর
+            </div>
+            <div className="grid grid-cols-6 divide-x divide-black border-b border-black h-5">
+              {Array.from({ length: 6 }).map((_, i) => <div key={i} />)}
+            </div>
+            <div className="grid grid-cols-6 divide-x divide-black">
+              {Array.from({ length: 6 }).map((_, c) => (
+                <div key={c} className="flex flex-col items-center py-0.5 gap-[1.5px]">
+                  {digitRange.map((d) => (
+                    <div key={d} className="w-[13px] h-[13px] rounded-full border border-black flex items-center justify-center text-[7.5px] font-black leading-none">
+                      {toBengaliNumber(d)}
+                    </div>
+                  ))}
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {activeSections.length === 0 && (
+            <div className="col-span-3 border border-black bg-white">
+              <div className="bg-[#fbe5d6] border-b border-black text-center text-[9.5px] font-black py-0.5">
+                বিষয় কোড
+              </div>
+              <div className="grid grid-cols-3 divide-x divide-black border-b border-black h-5">
+                {Array.from({ length: 3 }).map((_, i) => <div key={i} />)}
+              </div>
+              <div className="grid grid-cols-3 divide-x divide-black">
+                {Array.from({ length: 3 }).map((_, c) => (
+                  <div key={c} className="flex flex-col items-center py-0.5 gap-[1.5px]">
+                    {digitRange.map((d) => (
+                      <div key={d} className="w-[13px] h-[13px] rounded-full border border-black flex items-center justify-center text-[7.5px] font-black leading-none">
+                        {toBengaliNumber(d)}
+                      </div>
+                    ))}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <div className={cn("border border-black bg-white flex flex-col", activeSections.length > 0 ? "col-span-2" : "col-span-1")}>
+            <div className="bg-[#fbe5d6] border-b border-black text-center text-[9.5px] font-black py-0.5">
+              সেট
+            </div>
+            <div className="flex-1 flex flex-col justify-around items-center py-1">
+              {bubbleOptions.map((s) => (
+                <div key={s} className="w-[15px] h-[15px] rounded-full border border-black flex items-center justify-center text-[8.5px] font-black leading-none">
+                  {s}
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        {/* MCQ Answer Grid (Single or Multi-Subject) */}
+        {activeSections.length > 0 ? (
+          <div className={cn("flex-1 flex flex-col justify-between", isCompact ? "gap-1.5 mt-1" : "gap-2.5 mt-1.5")}>
+            {activeSections.map((sec) => {
+              const { cols, perCol } = buildSectionColumns(sec.startSerial, sec.count);
+              const endNum = sec.startSerial + sec.count - 1;
+              return (
+                <div key={sec.id} className="space-y-0.5">
+                  <div className="bg-[#fbe5d6] border border-black px-2 py-0.5 text-[9.5px] font-black flex items-center justify-between gap-2">
+                    <span>বিষয়: {sec.subject || 'বিষয়'}</span>
+                    <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-1">
+                        <span className="text-[8.5px]">বিষয় কোড:</span>
+                        <div className="inline-grid grid-cols-3 divide-x divide-black border border-black bg-white h-4 w-12">
+                          <div />
+                          <div />
+                          <div />
+                        </div>
+                      </div>
+                      <span>({toBengaliNumber(sec.startSerial)} – {toBengaliNumber(endNum)})</span>
+                    </div>
+                  </div>
+                  {renderMcqGrid(cols, perCol, true)}
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          renderMcqGrid(columnRanges, rowsPerColumn, true)
+        )}
+      </div>
+    );
+  }
   return (
     <div className={cn(
       "omr-card flex flex-col justify-between bg-white text-black font-kalpurush select-none",
@@ -201,57 +456,68 @@ function SingleOmrCard({
       </div>
 
       {/* ── Bottom: MCQ Answer Tables (Side by Side Columns) ── */}
-      <div className={cn(
-        "grid gap-2 w-full",
-        numColumns === 2 ? "grid-cols-2" : numColumns === 3 ? "grid-cols-3" : numColumns === 5 ? "grid-cols-5" : "grid-cols-4"
-      )}>
-        {columnRanges.map((col, colIdx) => (
-          <div key={colIdx} className="border border-black rounded-none overflow-hidden bg-white">
-            {/* Table Header: Pink / Salmon tint (exact Word document style) */}
-            <div className="grid grid-cols-12 bg-[#fee2e2] border-b border-black text-center font-black text-[10.5px] py-0.5">
-              <div className="col-span-4 border-r border-black">প্রশ্ন</div>
-              <div className="col-span-8">উত্তর</div>
-            </div>
-
-            {/* Question Rows */}
-            <div className="divide-y divide-black/80">
-              {Array.from({ length: rowsPerColumn }).map((_, rIdx) => {
-                const qNum = col.start + rIdx;
-                const isValid = qNum <= col.end;
-
-                if (!isValid) {
+      {activeSections.length > 0 ? (
+        <div className="space-y-1.5 w-full">
+          {activeSections.map((sec) => {
+            const { cols, perCol } = buildSectionColumns(sec.startSerial, sec.count);
+            const endNum = sec.startSerial + sec.count - 1;
+            return (
+              <div key={sec.id} className="space-y-0.5">
+                <div className="bg-[#fee2e2] border border-black px-2 py-0.5 text-[9.5px] font-black flex justify-between">
+                  <span>বিষয়: {sec.subject || 'বিষয়'}</span>
+                  <span>({toBengaliNumber(sec.startSerial)} – {toBengaliNumber(endNum)})</span>
+                </div>
+                {renderMcqGrid(cols, perCol, false)}
+              </div>
+            );
+          })}
+        </div>
+      ) : (
+        <div className={cn(
+          "grid gap-2 w-full",
+          numColumns === 2 ? "grid-cols-2" : numColumns === 3 ? "grid-cols-3" : numColumns === 5 ? "grid-cols-5" : "grid-cols-4"
+        )}>
+          {columnRanges.map((col, colIdx) => (
+            <div key={colIdx} className="border border-black rounded-none overflow-hidden bg-white">
+              <div className="grid grid-cols-12 bg-[#fee2e2] border-b border-black text-center font-black text-[10.5px] py-0.5">
+                <div className="col-span-4 border-r border-black">প্রশ্ন</div>
+                <div className="col-span-8">উত্তর</div>
+              </div>
+              <div className="divide-y divide-black/80">
+                {Array.from({ length: rowsPerColumn }).map((_, rIdx) => {
+                  const qNum = col.start + rIdx;
+                  const isValid = qNum <= col.end;
+                  if (!isValid) {
+                    return (
+                      <div key={rIdx} className="grid grid-cols-12 py-1 bg-slate-50/50 opacity-20">
+                        <div className="col-span-4 text-center border-r border-black text-[10px] font-black">-</div>
+                        <div className="col-span-8 flex justify-around px-0.5"></div>
+                      </div>
+                    );
+                  }
                   return (
-                    <div key={rIdx} className="grid grid-cols-12 py-1 bg-slate-50/50 opacity-20">
-                      <div className="col-span-4 text-center border-r border-black text-[10px] font-black">-</div>
-                      <div className="col-span-8 flex justify-around px-0.5"></div>
+                    <div key={qNum} className="grid grid-cols-12 items-center py-[2px] bg-white hover:bg-slate-50 transition-colors">
+                      <div className="col-span-4 text-center border-r border-black font-black text-[10.5px] text-black">
+                        {toBengaliNumber(qNum)}
+                      </div>
+                      <div className="col-span-8 flex justify-around items-center px-1">
+                        {bubbleOptions.map((opt) => (
+                          <div
+                            key={opt}
+                            className="w-[14.5px] h-[14.5px] rounded-full border border-black flex items-center justify-center text-[8px] font-black text-black leading-none bg-white"
+                          >
+                            {opt}
+                          </div>
+                        ))}
+                      </div>
                     </div>
                   );
-                }
-
-                return (
-                  <div key={qNum} className="grid grid-cols-12 items-center py-[2px] bg-white hover:bg-slate-50 transition-colors">
-                    {/* Question Number */}
-                    <div className="col-span-4 text-center border-r border-black font-black text-[10.5px] text-black">
-                      {toBengaliNumber(qNum)}
-                    </div>
-                    {/* 4 Circles (ক, খ, গ, ঘ) */}
-                    <div className="col-span-8 flex justify-around items-center px-1">
-                      {bubbleOptions.map((opt) => (
-                        <div
-                          key={opt}
-                          className="w-[14.5px] h-[14.5px] rounded-full border border-black flex items-center justify-center text-[8px] font-black text-black leading-none bg-white"
-                        >
-                          {opt}
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                );
-              })}
+                })}
+              </div>
             </div>
-          </div>
-        ))}
-      </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -278,6 +544,12 @@ function OmrSheetContent() {
   });
 
   const [layoutMode, setLayoutMode] = useState<'landscape_2up' | 'portrait_1up'>('landscape_2up');
+  const [templateFormat, setTemplateFormat] = useState<'board' | 'topgrade_reg'>('topgrade_reg');
+  const [multiSubjectEnabled, setMultiSubjectEnabled] = useState<boolean>(false);
+  const [subjectSections, setSubjectSections] = useState<OmrSubjectSection[]>([
+    { id: 'sec_1', subject: 'বাংলা', startSerial: 1, count: 15 },
+    { id: 'sec_2', subject: 'ইংরেজি', startSerial: 1, count: 15 },
+  ]);
   const [classId, setClassId] = useState<string>('10');
   const [subject, setSubject] = useState<string>('গণিত');
   const [examType, setExamType] = useState<string>('মডেল টেস্ট');
@@ -303,7 +575,9 @@ function OmrSheetContent() {
 
   const softwareDocRef = React.useMemo(() => db ? doc(db, 'config', 'software') : null, [db]);
   const { data: softwareConfig } = useDoc(softwareDocRef);
-  const appName = softwareConfig?.appName || 'টপ গ্রেড টিউটোরিয়ালস';
+  const { schoolInfo } = useSchoolInfo();
+  const appName = schoolInfo?.name || softwareConfig?.appName || 'টপ গ্রেড টিউটোরিয়ালস';
+  const appLogo = schoolInfo?.logoUrl || softwareConfig?.appLogoUrl || '/icon.png';
 
   useEffect(() => {
     async function fetchMeta() {
@@ -490,6 +764,30 @@ function OmrSheetContent() {
               </button>
             </div>
 
+            {/* Template Format Toggle */}
+            <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-lg border">
+              <button
+                type="button"
+                onClick={() => setTemplateFormat('board')}
+                className={cn(
+                  "px-2.5 py-1 rounded-md text-xs font-black transition-all",
+                  templateFormat === 'board' ? "bg-indigo-600 text-white shadow-xs" : "text-slate-700 hover:text-slate-900"
+                )}
+              >
+                বোর্ড স্ট্যান্ডার্ড
+              </button>
+              <button
+                type="button"
+                onClick={() => setTemplateFormat('topgrade_reg')}
+                className={cn(
+                  "px-2.5 py-1 rounded-md text-xs font-black transition-all",
+                  templateFormat === 'topgrade_reg' ? "bg-amber-600 text-white shadow-xs" : "text-slate-700 hover:text-slate-900"
+                )}
+              >
+                টপ গ্রেড (রেজিস্ট্রেশনসহ)
+              </button>
+            </div>
+
             {/* Print Button */}
             <Button
               onClick={() => window.print()}
@@ -636,6 +934,145 @@ function OmrSheetContent() {
               </select>
             </div>
           </div>
+        </div>
+
+        {/* ── Multi-Subject MCQ Sections Setup ── */}
+        <div className="border-t pt-2.5 mt-1 space-y-2 no-print">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label className="flex items-center gap-2 cursor-pointer select-none text-xs font-black text-indigo-950">
+              <input
+                type="checkbox"
+                checked={multiSubjectEnabled}
+                onChange={(e) => setMultiSubjectEnabled(e.target.checked)}
+                className="w-4 h-4 rounded accent-indigo-600 cursor-pointer"
+              />
+              <Layers className="w-4 h-4 text-indigo-600" />
+              <span>একাধিক বিষয়ের MCQ সেকশন (প্রতিটি বিষয়ে আলাদা ক্রমিক ও প্রশ্ন সংখ্যা)</span>
+            </label>
+            {multiSubjectEnabled && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() =>
+                    setSubjectSections((prev) => prev.map((s) => ({ ...s, startSerial: 1 })))
+                  }
+                  className="h-7 text-[11px] font-black border-indigo-300 text-indigo-800"
+                >
+                  সব ১ থেকে শুরু
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    let cur = 1;
+                    setSubjectSections((prev) =>
+                      prev.map((s) => {
+                        const updated = { ...s, startSerial: cur };
+                        cur += Math.max(1, Number(s.count) || 1);
+                        return updated;
+                      })
+                    );
+                  }}
+                  className="h-7 text-[11px] font-black border-emerald-400 text-emerald-800"
+                >
+                  ধারাবাহিক ক্রমিক
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() =>
+                    setSubjectSections((prev) => {
+                      const nextSub = availableSubjects.find((s) => !prev.some((p) => p.subject === s)) || availableSubjects[0] || 'নতুন বিষয়';
+                      return [
+                        ...prev,
+                        { id: `sec_${Date.now()}`, subject: nextSub, startSerial: 1, count: 10 },
+                      ];
+                    })
+                  }
+                  className="h-7 text-[11px] font-black bg-indigo-600 hover:bg-indigo-700 text-white gap-1"
+                >
+                  <Plus className="w-3 h-3" /> বিষয় যোগ
+                </Button>
+              </div>
+            )}
+          </div>
+
+          {multiSubjectEnabled && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+              {subjectSections.map((sec, idx) => (
+                <div key={sec.id} className="p-2 rounded-lg border border-indigo-200 bg-indigo-50/50 flex items-end gap-1.5">
+                  <div className="flex-1 min-w-0 space-y-0.5">
+                    <label className="text-[10px] font-bold text-slate-600 block">বিষয় ({toBengaliNumber(idx + 1)})</label>
+                    <Select
+                      value={sec.subject}
+                      onValueChange={(val) =>
+                        setSubjectSections((prev) =>
+                          prev.map((s) => (s.id === sec.id ? { ...s, subject: val } : s))
+                        )
+                      }
+                    >
+                      <SelectTrigger className="h-7 text-xs font-bold bg-white">
+                        <SelectValue placeholder="বিষয় নির্বাচন" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {availableSubjects.map((subName) => (
+                          <SelectItem key={subName} value={subName} className="text-xs font-bold">
+                            {subName}
+                          </SelectItem>
+                        ))}
+                        {sec.subject && !availableSubjects.includes(sec.subject) && (
+                          <SelectItem value={sec.subject} className="text-xs font-bold">
+                            {sec.subject}
+                          </SelectItem>
+                        )}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div className="w-16 space-y-0.5">
+                    <label className="text-[10px] font-bold text-slate-600 block">শুরু</label>
+                    <Input
+                      type="number"
+                      min={1}
+                      value={sec.startSerial}
+                      onChange={(e) =>
+                        setSubjectSections((prev) =>
+                          prev.map((s) => (s.id === sec.id ? { ...s, startSerial: Math.max(1, parseInt(e.target.value, 10) || 1) } : s))
+                        )
+                      }
+                      className="h-7 text-xs font-black text-center bg-white"
+                    />
+                  </div>
+                  <div className="w-16 space-y-0.5">
+                    <label className="text-[10px] font-bold text-slate-600 block">সংখ্যা</label>
+                    <Input
+                      type="number"
+                      min={1}
+                      max={100}
+                      value={sec.count}
+                      onChange={(e) =>
+                        setSubjectSections((prev) =>
+                          prev.map((s) => (s.id === sec.id ? { ...s, count: Math.max(1, parseInt(e.target.value, 10) || 1) } : s))
+                        )
+                      }
+                      className="h-7 text-xs font-black text-center bg-white"
+                    />
+                  </div>
+                  {subjectSections.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => setSubjectSections((prev) => prev.filter((s) => s.id !== sec.id))}
+                      className="p-1.5 text-rose-600 hover:bg-rose-50 rounded border border-rose-200 bg-white"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
         </div>
 
         {/* ── Answer Key Setup Section ── */}
@@ -842,6 +1279,11 @@ function OmrSheetContent() {
                 fullMarks={fullMarks}
                 questionCount={questionCount}
                 isCompact={true}
+                templateFormat={templateFormat}
+                institutionName={appName}
+                logoUrl={appLogo}
+                multiSubjectEnabled={multiSubjectEnabled}
+                subjectSections={subjectSections}
               />
             </div>
 
@@ -865,6 +1307,11 @@ function OmrSheetContent() {
                 fullMarks={fullMarks}
                 questionCount={questionCount}
                 isCompact={true}
+                templateFormat={templateFormat}
+                institutionName={appName}
+                logoUrl={appLogo}
+                multiSubjectEnabled={multiSubjectEnabled}
+                subjectSections={subjectSections}
               />
             </div>
           </div>
@@ -886,6 +1333,11 @@ function OmrSheetContent() {
               fullMarks={fullMarks}
               questionCount={questionCount}
               isCompact={false}
+              templateFormat={templateFormat}
+              institutionName={appName}
+              logoUrl={appLogo}
+              multiSubjectEnabled={multiSubjectEnabled}
+              subjectSections={subjectSections}
             />
           </div>
         )}
@@ -896,7 +1348,7 @@ function OmrSheetContent() {
         @media print {
           @page {
             size: ${layoutMode === 'landscape_2up' ? 'A4 landscape' : 'A4 portrait'};
-            margin: 4mm 6mm;
+            margin: 3mm 5mm;
           }
           html, body {
             background: white !important;
@@ -912,7 +1364,7 @@ function OmrSheetContent() {
           }
           .omr-print-page {
             width: 100% !important;
-            min-height: 0 !important;
+            min-height: 7.75in !important;
             height: auto !important;
             box-shadow: none !important;
             border: none !important;
@@ -921,12 +1373,21 @@ function OmrSheetContent() {
           }
           .omr-print-page-portrait {
             width: 100% !important;
-            min-height: 0 !important;
+            min-height: 11.1in !important;
             height: auto !important;
             box-shadow: none !important;
             border: none !important;
             padding: 0 !important;
             margin: 0 !important;
+          }
+          .omr-print-page, .omr-print-page-portrait {
+            break-inside: avoid !important;
+            page-break-inside: avoid !important;
+          }
+          .omr-card {
+            width: 100% !important;
+            max-width: 100% !important;
+            box-sizing: border-box !important;
           }
         }
       `}</style>
