@@ -153,8 +153,8 @@ function SingleOmrCard({
     const isModel = /মডেল/i.test(examTitle);
     return (
       <div className={cn(
-        "omr-card flex-1 h-full flex flex-col justify-between bg-white text-black font-kalpurush select-none",
-        isCompact ? "w-full max-w-[5.45in] px-2 py-1.5" : "w-full max-w-[7.5in] p-4"
+        "omr-card flex-1 h-full flex flex-col bg-white text-black font-kalpurush select-none",
+        isCompact ? "w-full max-w-[5.45in] px-2 py-1.5 gap-1" : "w-full max-w-[7.5in] p-4 gap-1.5"
       )}>
         {/* Top Header: Logo + Centered Institution Name + Exam Checkboxes */}
         <div className={cn("relative flex items-center justify-center mb-1", isCompact ? "min-h-[38px]" : "min-h-[46px]")}>
