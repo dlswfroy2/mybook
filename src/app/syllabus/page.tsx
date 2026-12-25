@@ -1,0 +1,702 @@
+'use client';
+
+import React, { useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
+import { useFirestore, useUser } from '@/firebase';
+import { useAcademicYear } from '@/context/AcademicYearContext';
+import { useSchoolInfo } from '@/context/SchoolInfoContext';
+import { CLASSES, getChaptersForSubject, getSubjectsForClass } from '@/lib/constants';
+import { fetchClassSubjectReferences } from '@/lib/book-reference';
+import {
+  getSyllabus,
+  listSyllabiForClass,
+  saveSyllabus,
+  type Syllabus,
+  type SyllabusMarksItem,
+  type SyllabusMonthlyItem,
+} from '@/lib/syllabus-data';
+import { generateNctbSyllabus } from '@/ai/flows/generate-syllabus-flow';
+import { toBengaliNumber } from '@/lib/utils';
+import { toast } from '@/hooks/use-toast';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Input } from '@/components/ui/input';
+import { Textarea } from '@/components/ui/textarea';
+import { Badge } from '@/components/ui/badge';
+import { Checkbox } from '@/components/ui/checkbox';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import {
+  ArrowLeft,
+  BookOpen,
+  CheckSquare,
+  FileText,
+  Loader2,
+  Plus,
+  Printer,
+  Save,
+  Sparkles,
+  Trash2,
+} from 'lucide-react';
+
+const EXAM_OPTIONS_BY_CLASS: Record<string, string[]> = {
+  '6': ['১ম সাময়িক পরীক্ষা', 'অর্ধ-বার্ষিক পরীক্ষা', '২য় সাময়িক পরীক্ষা', 'বার্ষিক পরীক্ষা'],
+  '7': ['১ম সাময়িক পরীক্ষা', 'অর্ধ-বার্ষিক পরীক্ষা', '২য় সাময়িক পরীক্ষা', 'বার্ষিক পরীক্ষা'],
+  '8': ['১ম সাময়িক পরীক্ষা', 'অর্ধ-বার্ষিক পরীক্ষা', '২য় সাময়িক পরীক্ষা', 'বার্ষিক পরীক্ষা'],
+  '9': ['১ম সাময়িক পরীক্ষা', 'অর্ধ-বার্ষিক পরীক্ষা', '২য় সাময়িক পরীক্ষা', 'বার্ষিক পরীক্ষা'],
+  '10': [
+    'প্রাক-নির্বাচনী পরীক্ষা (Pre-Test)',
+    'নির্বাচনী পরীক্ষা (Test Exam)',
+    'পূর্ণাঙ্গ এসএসসি বোর্ড সিলেবাস',
+    'অর্ধ-বার্ষিক পরীক্ষা',
+  ],
+};
+
+export default function SyllabusPage() {
+  const db = useFirestore();
+  const { user, loading: userLoading } = useUser();
+  const { selectedYear, availableYears } = useAcademicYear();
+  const { schoolInfo } = useSchoolInfo();
+
+  const [sessionYear, setSessionYear] = useState<string>(selectedYear || '2026');
+  const [classId, setClassId] = useState<string>('10');
+  const [examName, setExamName] = useState<string>('নির্বাচনী পরীক্ষা (Test Exam)');
+  const [subject, setSubject] = useState<string>('বাংলা প্রথম');
+  const [customInstruction, setCustomInstruction] = useState<string>('');
+
+  const [selectedChapters, setSelectedChapters] = useState<string[]>([]);
+  const [chapterTopics, setChapterTopics] = useState<Record<string, string[]>>({});
+  const [chapterComments, setChapterComments] = useState<Record<string, string>>({});
+  const [marksDistribution, setMarksDistribution] = useState<SyllabusMarksItem[]>([]);
+  const [totalMarks, setTotalMarks] = useState<number>(100);
+  const [questionStructureNote, setQuestionStructureNote] = useState<string>('');
+  const [monthlyPlan, setMonthlyPlan] = useState<SyllabusMonthlyItem[]>([]);
+  const [aiSummary, setAiSummary] = useState<string>('');
+
+  const [savedList, setSavedList] = useState<Syllabus[]>([]);
+  const [loadingSaved, setLoadingSaved] = useState(false);
+  const [generating, setGenerating] = useState(false);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (selectedYear) setSessionYear(selectedYear);
+  }, [selectedYear]);
+
+  useEffect(() => {
+    if (!userLoading && !user) {
+      window.location.href = '/auth';
+    }
+  }, [user, userLoading]);
+
+  const examOptions = useMemo(
+    () => EXAM_OPTIONS_BY_CLASS[classId] || EXAM_OPTIONS_BY_CLASS['9'],
+    [classId]
+  );
+
+  const subjectsList = useMemo(() => getSubjectsForClass(classId), [classId]);
+  const availableChapters = useMemo(
+    () => (classId && subject ? getChaptersForSubject(classId, subject) : []),
+    [classId, subject]
+  );
+
+  useEffect(() => {
+    if (!examOptions.includes(examName)) {
+      setExamName(examOptions[0]);
+    }
+  }, [examOptions, examName]);
+
+  useEffect(() => {
+    if (subjectsList.length > 0 && !subjectsList.includes(subject)) {
+      setSubject(subjectsList[0]);
+    }
+  }, [subjectsList, subject]);
+
+  const loadCurrentSyllabus = async () => {
+    if (!db || !sessionYear || !classId || !examName || !subject) return;
+    setLoadingSaved(true);
+    try {
+      const [existing, allForClass] = await Promise.all([
+        getSyllabus(db, sessionYear, examName, classId, subject),
+        listSyllabiForClass(db, sessionYear, classId, examName),
+      ]);
+      setSavedList(allForClass);
+      if (existing) {
+        setSelectedChapters(existing.chapters || []);
+        setChapterTopics(existing.chapterTopics || {});
+        setChapterComments(existing.chapterComments || {});
+        setMarksDistribution(existing.marksDistribution || []);
+        setTotalMarks(existing.totalMarks || 100);
+        setQuestionStructureNote(existing.questionStructureNote || '');
+        setMonthlyPlan(existing.monthlyPlan || []);
+        setAiSummary(existing.aiSummary || '');
+      } else {
+        setSelectedChapters([]);
+        setChapterTopics({});
+        setChapterComments({});
+        setMarksDistribution([]);
+        setTotalMarks(100);
+        setQuestionStructureNote('');
+        setMonthlyPlan([]);
+        setAiSummary('');
+      }
+    } finally {
+      setLoadingSaved(false);
+    }
+  };
+
+  useEffect(() => {
+    loadCurrentSyllabus();
+  }, [db, sessionYear, classId, examName, subject]);
+
+  const handleGenerateAiSyllabus = async () => {
+    if (!classId || !subject || !examName) {
+      toast({ variant: 'destructive', title: 'শ্রেণি, পরীক্ষা ও বিষয় নির্বাচন করুন' });
+      return;
+    }
+
+    setGenerating(true);
+    try {
+      const clsLabel =
+        classId === '10'
+          ? 'দশম / এসএসসি'
+          : `${CLASSES.find((c) => c.id === classId)?.label || classId} শ্রেণি`;
+
+      const refs = await fetchClassSubjectReferences(db, classId, subject);
+      const res = await generateNctbSyllabus({
+        academicYear: sessionYear,
+        classId,
+        classLabel: clsLabel,
+        subject,
+        examName,
+        availableChapters,
+        referencePdfUrls: refs.referencePdfUrls,
+        referenceTitles: refs.referenceTitles,
+        customInstruction,
+      });
+
+      setSelectedChapters(res.chapters);
+      setChapterTopics(res.chapterTopics);
+      setChapterComments(res.chapterComments);
+      setMarksDistribution(res.marksDistribution);
+      setTotalMarks(res.totalMarks);
+      setQuestionStructureNote(res.questionStructureNote);
+      setMonthlyPlan(res.monthlyPlan);
+      setAiSummary(res.aiSummary);
+
+      toast({
+        title: 'NCTB সিলেবাস তৈরি সম্পন্ন! ✨',
+        description: `${toBengaliNumber(res.chapters.length)}টি অধ্যায় ও প্রশ্নকাঠামো যুক্ত হয়েছে।`,
+      });
+    } catch (err: any) {
+      console.error(err);
+      toast({
+        variant: 'destructive',
+        title: 'AI সিলেবাস তৈরি ব্যর্থ হয়েছে',
+        description: err?.message || 'আবার চেষ্টা করুন',
+      });
+    } finally {
+      setGenerating(false);
+    }
+  };
+
+  const handleSaveSyllabus = async () => {
+    if (!db) return;
+    if (selectedChapters.length === 0) {
+      toast({ variant: 'destructive', title: 'কমপক্ষে একটি অধ্যায় নির্বাচন করুন' });
+      return;
+    }
+    setSaving(true);
+    try {
+      await saveSyllabus(db, {
+        academicYear: sessionYear,
+        examName,
+        className: classId,
+        subjectName: subject,
+        chapters: selectedChapters,
+        chapterTopics,
+        chapterComments,
+        marksDistribution,
+        totalMarks,
+        questionStructureNote,
+        monthlyPlan,
+        aiSummary,
+      });
+      toast({ title: 'সিলেবাস সংরক্ষিত হয়েছে ✓' });
+      const allForClass = await listSyllabiForClass(db, sessionYear, classId, examName);
+      setSavedList(allForClass);
+    } catch (err: any) {
+      toast({ variant: 'destructive', title: 'সেভ করতে সমস্যা হয়েছে', description: err?.message });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const yearOptions = useMemo(() => {
+    const set = new Set<string>([...(availableYears || []), '2025', '2026', '2027', sessionYear]);
+    return Array.from(set).filter(Boolean).sort((a, b) => b.localeCompare(a));
+  }, [availableYears, sessionYear]);
+
+  const classDisplay =
+    classId === '10'
+      ? 'দশম / এসএসসি'
+      : `${CLASSES.find((c) => c.id === classId)?.label || classId} শ্রেণি`;
+
+  return (
+    <div className="max-w-7xl mx-auto p-3 sm:p-6 space-y-5 font-kalpurush pb-24">
+      {/* Top Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-3 no-print">
+        <div className="flex items-center gap-3">
+          <Link href="/">
+            <Button variant="outline" size="icon" className="border-2 border-black h-10 w-10">
+              <ArrowLeft className="w-4 h-4" />
+            </Button>
+          </Link>
+          <div>
+            <h1 className="text-xl sm:text-2xl font-black text-indigo-950 flex items-center gap-2">
+              <BookOpen className="w-6 h-6 text-indigo-600" />
+              শিক্ষাবর্ষভিত্তিক NCTB ও এসএসসি সিলেবাস নির্মাতা (AI)
+            </h1>
+            <p className="text-xs font-bold text-slate-500">
+              ৬ষ্ঠ–৯ম শ্রেণি ও এসএসসি পরীক্ষার সেশনভিত্তিক সিলেবাস, প্রশ্নকাঠামো ও মানবণ্টন
+            </p>
+          </div>
+        </div>
+        <div className="flex items-center gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => window.print()}
+            className="border-2 border-black font-black gap-1.5 h-10 bg-white"
+          >
+            <Printer className="w-4 h-4" /> প্রিন্ট করুন
+          </Button>
+          <Button
+            type="button"
+            onClick={handleSaveSyllabus}
+            disabled={saving || selectedChapters.length === 0}
+            className="bg-emerald-600 hover:bg-emerald-700 text-white border-2 border-black font-black gap-1.5 h-10"
+          >
+            {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
+            সংরক্ষণ করুন
+          </Button>
+        </div>
+      </div>
+
+      {/* Controls Card */}
+      <Card className="border-2 border-black shadow-md no-print">
+        <CardHeader className="py-3 px-4 bg-indigo-50 border-b-2 border-black">
+          <CardTitle className="text-sm font-black text-indigo-950">
+            সেশন, শ্রেণি, পরীক্ষা ও বিষয় নির্বাচন
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="p-4 space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="space-y-1">
+              <label className="text-[11px] font-black text-indigo-900 block">শিক্ষাবর্ষ (Session)</label>
+              <Select value={sessionYear} onValueChange={setSessionYear}>
+                <SelectTrigger className="h-10 border-2 border-black bg-white font-bold text-xs">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent className="font-kalpurush border-2 border-black">
+                  {yearOptions.map((y) => (
+                    <SelectItem key={y} value={y} className="font-bold">
+                      {toBengaliNumber(y)}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="space-y-1">
+              <label className="text-[11px] font-black text-indigo-900 block">শ্রেণি (৬ষ্ঠ – এসএসসি)</label>
+              <Select value={classId} onValueChange={setClassId}>
+                <SelectTrigger className="h-10 border-2 border-black bg-white font-bold text-xs">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent className="font-kalpurush border-2 border-black">
+                  {CLASSES.map((c) => (
+                    <SelectItem key={c.id} value={c.id} className="font-bold">
+                      {c.id === '10' ? '১০ম শ্রেণি / এসএসসি (SSC)' : `${c.label} শ্রেণি`}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="space-y-1">
+              <label className="text-[11px] font-black text-indigo-900 block">পরীক্ষার নাম</label>
+              <Select value={examName} onValueChange={setExamName}>
+                <SelectTrigger className="h-10 border-2 border-black bg-white font-bold text-xs">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent className="font-kalpurush border-2 border-black">
+                  {examOptions.map((ex) => (
+                    <SelectItem key={ex} value={ex} className="font-bold text-xs">
+                      {ex}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="space-y-1">
+              <label className="text-[11px] font-black text-indigo-900 block">বিষয়</label>
+              <Select value={subject} onValueChange={setSubject}>
+                <SelectTrigger className="h-10 border-2 border-black bg-white font-bold text-xs">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent className="font-kalpurush border-2 border-black max-h-64">
+                  {subjectsList.map((s) => (
+                    <SelectItem key={s} value={s} className="font-bold text-xs">
+                      {s}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+
+          <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-end">
+            <div className="flex-1 space-y-1">
+              <label className="text-[11px] font-black text-slate-700 block">
+                অতিরিক্ত নির্দেশনা (ঐচ্ছিক — যেমন: সংক্ষিপ্ত সিলেবাস, বা নির্দিষ্ট অধ্যায় সীমা)
+              </label>
+              <Input
+                value={customInstruction}
+                onChange={(e) => setCustomInstruction(e.target.value)}
+                placeholder="যেমন: ২০২৬ সেশনের সংক্ষিপ্ত সিলেবাস ও নতুন মানবণ্টন অনুযায়ী তৈরি করুন..."
+                className="h-10 border-2 border-black bg-white font-bold text-xs"
+              />
+            </div>
+            <Button
+              type="button"
+              onClick={handleGenerateAiSyllabus}
+              disabled={generating}
+              className="h-10 px-5 bg-purple-700 hover:bg-purple-800 text-white border-2 border-black font-black gap-2 shrink-0"
+            >
+              {generating ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
+              ✨ AI দিয়ে NCTB সিলেবাস তৈরি করুন
+            </Button>
+          </div>
+
+          {/* Saved Subjects Strip for this Session + Class + Exam */}
+          <div className="pt-2 border-t border-slate-200 flex flex-wrap items-center gap-1.5 text-xs">
+            <span className="font-black text-slate-700 mr-1">
+              সংরক্ষিত বিষয় ({toBengaliNumber(savedList.length)}):
+            </span>
+            {loadingSaved ? (
+              <span className="text-slate-400 font-bold">লোড হচ্ছে...</span>
+            ) : savedList.length === 0 ? (
+              <span className="text-slate-400 font-bold">এই পরীক্ষায় এখনো কোনো বিষয় সংরক্ষিত নেই।</span>
+            ) : (
+              savedList.map((item) => (
+                <button
+                  key={item.id || item.subjectName}
+                  type="button"
+                  onClick={() => setSubject(item.subjectName)}
+                  className={`px-2 py-0.5 rounded-lg border text-[11px] font-bold cursor-pointer ${
+                    subject === item.subjectName
+                      ? 'bg-indigo-600 text-white border-indigo-700'
+                      : 'bg-emerald-50 text-emerald-900 border-emerald-300 hover:bg-emerald-100'
+                  }`}
+                >
+                  ✓ {item.subjectName} ({toBengaliNumber(item.chapters?.length || 0)})
+                </button>
+              ))
+            )}
+          </div>
+        </CardContent>
+      </Card>
+
+      {/* Editable Builder (No-Print) */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 no-print">
+        {/* Chapter Checklist */}
+        <Card className="border-2 border-black">
+          <CardHeader className="py-2.5 px-4 bg-slate-100 border-b-2 border-black flex flex-row items-center justify-between">
+            <CardTitle className="text-sm font-black flex items-center gap-1.5">
+              <CheckSquare className="w-4 h-4 text-indigo-600" />
+              নির্বাচিত অধ্যায়সমূহ ({toBengaliNumber(selectedChapters.length)})
+            </CardTitle>
+            {availableChapters.length > 0 && (
+              <button
+                type="button"
+                onClick={() =>
+                  setSelectedChapters(
+                    selectedChapters.length === availableChapters.length ? [] : [...availableChapters]
+                  )
+                }
+                className="text-xs font-black text-indigo-700 hover:underline"
+              >
+                {selectedChapters.length === availableChapters.length ? 'সব মুছুন' : 'সব অধ্যায় নিন'}
+              </button>
+            )}
+          </CardHeader>
+          <CardContent className="p-3 max-h-96 overflow-y-auto space-y-2">
+            {(availableChapters.length > 0 ? availableChapters : selectedChapters).map((ch) => {
+              const checked = selectedChapters.includes(ch);
+              const topics = chapterTopics[ch] || [];
+              return (
+                <div
+                  key={ch}
+                  className={`p-2 rounded-lg border ${
+                    checked ? 'bg-indigo-50/70 border-indigo-300' : 'bg-white border-slate-200'
+                  } space-y-1`}
+                >
+                  <label className="flex items-center gap-2 cursor-pointer text-xs font-black text-slate-900">
+                    <Checkbox
+                      checked={checked}
+                      onCheckedChange={(v) =>
+                        setSelectedChapters((prev) =>
+                          v ? (prev.includes(ch) ? prev : [...prev, ch]) : prev.filter((x) => x !== ch)
+                        )
+                      }
+                    />
+                    <span>{ch}</span>
+                  </label>
+                  {topics.length > 0 && (
+                    <div className="pl-6 text-[11px] font-bold text-slate-600">
+                      টপিক: {topics.join(' • ')}
+                    </div>
+                  )}
+                  {checked && (
+                    <Input
+                      value={chapterComments[ch] || ''}
+                      onChange={(e) =>
+                        setChapterComments((prev) => ({ ...prev, [ch]: e.target.value }))
+                      }
+                      placeholder="অধ্যায়ভিত্তিক বিশেষ নির্দেশনা (ঐচ্ছিক)..."
+                      className="h-7 text-[11px] font-bold bg-white border-slate-300 mt-1"
+                    />
+                  )}
+                </div>
+              );
+            })}
+          </CardContent>
+        </Card>
+
+        {/* Question Structure & Marks Distribution */}
+        <Card className="border-2 border-black">
+          <CardHeader className="py-2.5 px-4 bg-slate-100 border-b-2 border-black flex flex-row items-center justify-between">
+            <CardTitle className="text-sm font-black flex items-center gap-1.5">
+              <FileText className="w-4 h-4 text-purple-600" />
+              NCTB প্রশ্নকাঠামো ও মানবণ্টন (মোট: {toBengaliNumber(totalMarks)} নম্বর)
+            </CardTitle>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() =>
+                setMarksDistribution((prev) => [...prev, { label: '', marks: 0, details: '' }])
+              }
+              className="h-7 text-[11px] font-black border-black gap-1"
+            >
+              <Plus className="w-3 h-3" /> অংশ যোগ
+            </Button>
+          </CardHeader>
+          <CardContent className="p-3 space-y-3">
+            <div className="space-y-1">
+              <label className="text-[11px] font-black text-slate-700 block">প্রশ্নকাঠামো নির্দেশনা ও সময়</label>
+              <Textarea
+                value={questionStructureNote}
+                onChange={(e) => setQuestionStructureNote(e.target.value)}
+                placeholder="যেমন: পূর্ণমান ১০০, সময় ৩ ঘণ্টা। সৃজনশীল ১১টি থেকে ৭টি (৭০ নম্বর) এবং বহুনির্বাচনি ৩০টি (৩০ নম্বর)..."
+                className="min-h-[70px] text-xs font-bold border-2 border-slate-300"
+              />
+            </div>
+
+            <div className="space-y-2 max-h-60 overflow-y-auto">
+              {marksDistribution.map((m, idx) => (
+                <div key={idx} className="grid grid-cols-12 gap-1.5 items-center bg-slate-50 p-2 rounded-lg border">
+                  <Input
+                    value={m.label}
+                    onChange={(e) =>
+                      setMarksDistribution((prev) =>
+                        prev.map((x, i) => (i === idx ? { ...x, label: e.target.value } : x))
+                      )
+                    }
+                    placeholder="অংশের নাম (CQ/MCQ)"
+                    className="col-span-4 h-8 text-xs font-bold bg-white"
+                  />
+                  <Input
+                    type="number"
+                    value={m.marks}
+                    onChange={(e) => {
+                      const val = parseInt(e.target.value, 10) || 0;
+                      setMarksDistribution((prev) => {
+                        const next = prev.map((x, i) => (i === idx ? { ...x, marks: val } : x));
+                        setTotalMarks(next.reduce((s, it) => s + (Number(it.marks) || 0), 0));
+                        return next;
+                      });
+                    }}
+                    className="col-span-2 h-8 text-xs font-black text-center bg-white"
+                  />
+                  <Input
+                    value={m.details || ''}
+                    onChange={(e) =>
+                      setMarksDistribution((prev) =>
+                        prev.map((x, i) => (i === idx ? { ...x, details: e.target.value } : x))
+                      )
+                    }
+                    placeholder="বিস্তারিত (যেমন: ৭×১০=৭০)"
+                    className="col-span-5 h-8 text-xs font-bold bg-white"
+                  />
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setMarksDistribution((prev) => prev.filter((_, i) => i !== idx))
+                    }
+                    className="col-span-1 text-rose-600 hover:bg-rose-50 p-1 rounded flex justify-center"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          </CardContent>
+        </Card>
+      </div>
+
+      {/* Printable Official Syllabus Sheet */}
+      <div className="print-area bg-white border-2 border-black rounded-xl p-6 print:border-0 print:p-0 space-y-4">
+        <div className="flex items-center justify-center gap-3 border-b-2 border-black pb-3">
+          <img
+            src={schoolInfo?.logoUrl || '/icon.png'}
+            alt="Logo"
+            className="w-12 h-12 object-contain"
+          />
+          <div className="text-center">
+            <h2 className="text-xl font-black text-black leading-tight">
+              {schoolInfo?.name || 'টপ গ্রেড টিউটোরিয়ালস'}
+            </h2>
+            {schoolInfo?.address && (
+              <p className="text-xs font-bold text-slate-700">{schoolInfo.address}</p>
+            )}
+            <div className="text-base font-black underline mt-0.5 text-black">
+              শিক্ষাবর্ষ {toBengaliNumber(sessionYear)} — {examName} সিলেবাস ও প্রশ্নকাঠামো
+            </div>
+            <div className="text-xs font-black mt-0.5 text-black">
+              শ্রেণি: {classDisplay} | বিষয়: {subject} | পূর্ণমান: {toBengaliNumber(totalMarks)}
+            </div>
+          </div>
+        </div>
+
+        {aiSummary && (
+          <p className="text-xs font-bold text-slate-700 bg-slate-50 p-2.5 rounded border border-slate-300">
+            {aiSummary}
+          </p>
+        )}
+
+        {/* Chapters Table */}
+        <div>
+          <h3 className="text-sm font-black mb-1.5 text-black">১. অধ্যায় ও পাঠ্যসূচি:</h3>
+          <table className="w-full border-collapse text-xs">
+            <thead>
+              <tr className="bg-slate-100">
+                <th className="border border-black p-2 w-12 text-center">ক্রমিক</th>
+                <th className="border border-black p-2 w-56">অধ্যায়ের নাম</th>
+                <th className="border border-black p-2">অন্তর্ভুক্ত মূল টপিক ও নির্দেশনা</th>
+              </tr>
+            </thead>
+            <tbody>
+              {selectedChapters.length === 0 ? (
+                <tr>
+                  <td colSpan={3} className="border border-black p-4 text-center text-slate-500 font-bold">
+                    এখনো কোনো অধ্যায় নির্বাচন করা হয়নি। উপরে "✨ AI দিয়ে NCTB সিলেবাস তৈরি করুন" বাটনে ক্লিক করুন।
+                  </td>
+                </tr>
+              ) : (
+                selectedChapters.map((ch, idx) => (
+                  <tr key={ch}>
+                    <td className="border border-black p-2 text-center font-black">{toBengaliNumber(idx + 1)}</td>
+                    <td className="border border-black p-2 font-black">{ch}</td>
+                    <td className="border border-black p-2 space-y-0.5">
+                      {chapterTopics[ch]?.length > 0 && (
+                        <div>• টপিক: {chapterTopics[ch].join(', ')}</div>
+                      )}
+                      {chapterComments[ch] && (
+                        <div className="text-slate-700 italic">• নির্দেশনা: {chapterComments[ch]}</div>
+                      )}
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+
+        {/* Marks Distribution Table */}
+        {marksDistribution.length > 0 && (
+          <div>
+            <h3 className="text-sm font-black mb-1.5 text-black">২. NCTB প্রশ্নকাঠামো ও মানবণ্টন:</h3>
+            {questionStructureNote && (
+              <p className="text-xs font-bold mb-2 text-black">{questionStructureNote}</p>
+            )}
+            <table className="w-full border-collapse text-xs">
+              <thead>
+                <tr className="bg-slate-100">
+                  <th className="border border-black p-2 text-left">প্রশ্নের অংশ</th>
+                  <th className="border border-black p-2 w-24 text-center">নম্বর</th>
+                  <th className="border border-black p-2 text-left">বিস্তারিত কাঠামো</th>
+                </tr>
+              </thead>
+              <tbody>
+                {marksDistribution.map((m, i) => (
+                  <tr key={i}>
+                    <td className="border border-black p-2 font-black">{m.label}</td>
+                    <td className="border border-black p-2 text-center font-black">{toBengaliNumber(m.marks)}</td>
+                    <td className="border border-black p-2">{m.details}</td>
+                  </tr>
+                ))}
+                <tr className="bg-slate-50 font-black">
+                  <td className="border border-black p-2">মোট পূর্ণমান</td>
+                  <td className="border border-black p-2 text-center">{toBengaliNumber(totalMarks)}</td>
+                  <td className="border border-black p-2"></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        {/* Monthly Plan Table */}
+        {monthlyPlan.length > 0 && (
+          <div>
+            <h3 className="text-sm font-black mb-1.5 text-black">৩. মাসভিত্তিক পাঠ-বিভাজন:</h3>
+            <table className="w-full border-collapse text-xs">
+              <thead>
+                <tr className="bg-slate-100">
+                  <th className="border border-black p-2 w-40 text-left">মাস / সময়কাল</th>
+                  <th className="border border-black p-2 text-left">নির্ধারিত অধ্যায়</th>
+                  <th className="border border-black p-2 text-left">লক্ষ্য ও অনুশীলন</th>
+                </tr>
+              </thead>
+              <tbody>
+                {monthlyPlan.map((mp, i) => (
+                  <tr key={i}>
+                    <td className="border border-black p-2 font-black">{mp.month}</td>
+                    <td className="border border-black p-2">{(mp.chapters || []).join(', ')}</td>
+                    <td className="border border-black p-2">{mp.focus || ''}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      <style jsx global>{`
+        @media print {
+          @page { size: A4 portrait; margin: 10mm; }
+          body * { visibility: hidden; background: white !important; }
+          .print-area, .print-area * { visibility: visible; }
+          .print-area { position: absolute; left: 0; top: 0; width: 100%; }
+          .no-print { display: none !important; }
+        }
+      `}</style>
+    </div>
+  );
+}

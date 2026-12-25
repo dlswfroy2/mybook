@@ -12,9 +12,24 @@ import {
   Firestore,
   serverTimestamp,
   Timestamp,
+  getDocs,
+  query,
+  where,
 } from 'firebase/firestore';
 import { errorEmitter } from '@/firebase/error-emitter';
 import { FirestorePermissionError, type SecurityRuleContext } from '@/firebase/errors';
+
+export interface SyllabusMarksItem {
+  label: string;
+  marks: number;
+  details?: string;
+}
+
+export interface SyllabusMonthlyItem {
+  month: string;
+  chapters: string[];
+  focus?: string;
+}
 
 export interface Syllabus {
   id?: string;
@@ -24,6 +39,12 @@ export interface Syllabus {
   subjectName: string;
   chapters: string[];
   chapterComments?: Record<string, string>;
+  chapterTopics?: Record<string, string[]>;
+  marksDistribution?: SyllabusMarksItem[];
+  totalMarks?: number;
+  questionStructureNote?: string;
+  monthlyPlan?: SyllabusMonthlyItem[];
+  aiSummary?: string;
   createdAt?: Date;
   updatedAt: Date;
 }
@@ -94,4 +115,36 @@ export const getSyllabus = async (db: Firestore, academicYear: string, examName:
         console.error("Error fetching syllabus:", e);
         return null;
     }
+};
+
+/**
+ * Lists all saved syllabi for a given academicYear and className (optionally filtered by examName).
+ */
+export const listSyllabiForClass = async (
+  db: Firestore,
+  academicYear: string,
+  className: string,
+  examName?: string
+): Promise<Syllabus[]> => {
+  if (!db || !academicYear || !className) return [];
+  try {
+    const constraints = [
+      where('academicYear', '==', academicYear),
+      where('className', '==', className),
+    ];
+    if (examName) constraints.push(where('examName', '==', examName));
+    const snap = await getDocs(query(collection(db, COLLECTION_NAME), ...constraints));
+    return snap.docs.map((d) => {
+      const data = d.data() as any;
+      return {
+        id: d.id,
+        ...data,
+        createdAt: data.createdAt instanceof Timestamp ? data.createdAt.toDate() : (data.createdAt ? new Date(data.createdAt) : undefined),
+        updatedAt: data.updatedAt instanceof Timestamp ? data.updatedAt.toDate() : (data.updatedAt ? new Date(data.updatedAt) : new Date()),
+      } as Syllabus;
+    });
+  } catch (e) {
+    console.error('Error listing syllabi:', e);
+    return [];
+  }
 };

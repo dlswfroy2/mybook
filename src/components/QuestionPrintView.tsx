@@ -2680,7 +2680,17 @@ export function QuestionPrintView({
     setGlobalFontSize(size);
     setCursorFontSize(size);
     setFontSizeDraft(String(size));
-    repaginateDocument({ newFontSize: size });
+    setPageStyles(prev => {
+      const next = { ...prev };
+      paginatedPages.forEach((_, i) => {
+        if (applyScope === 'single' && activeEditIdx !== null && i !== activeEditIdx) return;
+        next[i] = { ...(next[i] || next[0] || {}), fontSize: size };
+      });
+      return next;
+    });
+    if (applyScope !== 'single' || activeEditIdx === null) {
+      repaginateDocument({ newFontSize: size });
+    }
   };
 
   const handleGlobalLineHeightChange = (lhStr: string) => {
@@ -2799,6 +2809,17 @@ export function QuestionPrintView({
               setCursorFontSize(pt);
               setFontSizeDraft(String(pt));
               rootContentArea.dispatchEvent(new Event('input', { bubbles: true }));
+              const allAreas = document.querySelectorAll('.content-area');
+              if (allAreas.length > 0) {
+                setManualPages(prev => {
+                  const updated = { ...prev };
+                  allAreas.forEach((ca, idx) => {
+                    const html = (ca as HTMLElement).innerHTML?.trim();
+                    if (html) updated[idx] = html;
+                  });
+                  return updated;
+                });
+              }
               return;
             }
           }
@@ -3358,7 +3379,14 @@ export function QuestionPrintView({
                 min={6} max={72} step={0.5}
                 value={fontSizeDraft || (cursorFontSize ?? globalFontSize)}
                 onFocus={() => { isEditingFontSizeRef.current = true; }}
-                onChange={e => setFontSizeDraft(e.target.value)}
+                onChange={e => {
+                  const v = e.target.value;
+                  setFontSizeDraft(v);
+                  const num = parseFloat(v);
+                  if (!isNaN(num) && num >= 6 && num <= 72 && !v.endsWith('.')) {
+                    handleSmartFontSizeChange(num);
+                  }
+                }}
                 onBlur={e => {
                   isEditingFontSizeRef.current = false;
                   if (e.target.value) handleSmartFontSizeChange(e.target.value);
