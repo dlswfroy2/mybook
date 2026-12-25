@@ -2354,7 +2354,7 @@ export default function TeacherDiaryPage() {
                       </th>
                     </tr>
                     <tr className="bg-indigo-600 text-white border-b-2 border-black">
-                      <th className="p-4 print:px-1.5 print:py-1 border-r-2 border-black text-sm print:text-[10px] font-black w-24 print:w-12">তারিখ</th>
+                      <th className="p-4 print:px-1.5 print:py-1 border-r-2 border-black text-sm print:text-[10px] font-black w-28 print:w-16">তারিখ ও বার</th>
                       <th className="p-4 print:px-1.5 print:py-1 border-r-2 border-black text-sm print:text-[10px] font-black w-32 print:w-16">শ্রেণি</th>
                       <th className="p-4 print:px-1.5 print:py-1 border-r-2 border-black text-sm print:text-[10px] font-black w-40 print:w-24">বিষয়</th>
                       <th className="p-4 print:px-1.5 print:py-1 text-sm print:text-[10px] font-black">প্রতিদিনের ক্লাস রেকর্ড (টপিক ও বিস্তারিত)</th>
@@ -2371,10 +2371,25 @@ export default function TeacherDiaryPage() {
                     ) : (
                       filteredEntries.map((entry, index) => (
                         <tr key={entry.id} className={cn("border-b-2 border-black hover:bg-slate-50 transition-colors print:break-inside-avoid", index % 2 === 0 ? "bg-white" : "bg-slate-50/50")}>
-                          <td className="p-4 print:px-1 print:py-1 border-r-2 border-black text-center print:align-middle">
-                            <span className="text-xs print:text-[9.5px] font-black bg-indigo-100 text-indigo-800 px-2 py-1 print:px-0.5 print:py-0 rounded border border-indigo-200 print:border-0 print:bg-transparent">
-                              {format(new Date(entry.date), 'dd/MM', { locale: bn })}
-                            </span>
+                          <td className="p-3 sm:p-4 print:px-1 print:py-1 border-r-2 border-black text-center print:align-middle">
+                            {(() => {
+                              const d = new Date(String(entry.date || '').replace(/-/g, '/'));
+                              const dayName = !isNaN(d.getTime())
+                                ? (Object.keys(DAY_INDEX_MAP).find(k => DAY_INDEX_MAP[k] === d.getDay()) || '')
+                                : '';
+                              return (
+                                <div className="flex flex-col items-center gap-1 print:gap-0">
+                                  <span className="text-xs print:text-[9.5px] font-black bg-indigo-100 text-indigo-800 px-2 py-1 print:px-0.5 print:py-0 rounded border border-indigo-200 print:border-0 print:bg-transparent">
+                                    {!isNaN(d.getTime()) ? toBengaliNumber(format(d, 'dd/MM')) : entry.date}
+                                  </span>
+                                  {dayName && (
+                                    <span className="text-[11px] print:text-[8.5px] font-bold text-slate-700 print:text-black leading-tight">
+                                      {dayName}
+                                    </span>
+                                  )}
+                                </div>
+                              );
+                            })()}
                           </td>
                           <td className="p-4 print:px-1 print:py-1 border-r-2 border-black text-center font-black text-sm print:text-[10px] print:leading-tight print:align-middle">
                             {CLASSES.find(c => c.id === entry.classId)?.label} শ্রেণি
