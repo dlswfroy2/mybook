@@ -13,6 +13,8 @@ export interface GenerateNctbSyllabusInput {
   subject: string;
   examName: string;
   availableChapters: string[];
+  selectedChapters?: string[];
+  timePeriod?: string;
   referencePdfUrls?: string[];
   referenceTitles?: string[];
   customInstruction?: string;
@@ -58,10 +60,15 @@ export async function generateNctbSyllabus(
 শ্রেণি: ${input.classLabel} (${isSsc ? 'এসএসসি বোর্ড মান' : 'মাধ্যমিক শ্রেণি'})
 বিষয়: ${input.subject}
 পরীক্ষার নাম: ${input.examName}
+${input.timePeriod ? `নির্ধারিত সময়সীমা: ${input.timePeriod}` : ''}
 বিষয় ক্যাটাগরি: ${category}
 ${input.customInstruction?.trim() ? `বিশেষ নির্দেশনা: ${input.customInstruction.trim()}\n` : ''}
-এই বিষয়ের অনুমোদিত অধ্যায় তালিকা:
-${chaptersListText}
+${Array.isArray(input.selectedChapters) && input.selectedChapters.length > 0
+    ? `【বাধ্যতামূলক — শিক্ষক কর্তৃক নির্বাচিত অধ্যায়সমূহ (কঠোর নির্দেশনা)】:
+শিক্ষক নিচের অধ্যায়গুলো নিজে সিলেক্ট করে দিয়েছেন। তোমাকে **১০০% শুধুমাত্র এই নির্বাচিত অধ্যায়গুলো নিয়েই** সিলেবাস, টপিক, মানবণ্টন, মাসভিত্তিক পরিকল্পনা এবং পরীক্ষাভিত্তিক বিভাজন (termBreakdown) তৈরি করতে হবে। এর বাইরে কোনো নতুন অধ্যায় যোগ করবে না এবং এই তালিকা থেকে কোনো অধ্যায় বাদও দেবে না:
+${input.selectedChapters.map((c, i) => `  ${i + 1}. ${c}`).join('\n')}`
+    : `এই বিষয়ের অনুমোদিত অধ্যায় তালিকা:
+${chaptersListText}`}
 ${boardPatternHint}
 
 কাজ:
@@ -74,8 +81,11 @@ ${boardPatternHint}
 ২. প্রতিটি নির্বাচিত অধ্যায়ের জন্য মূল টপিকসমূহ ("chapterTopics") এবং সংক্ষিপ্ত পাঠ-নির্দেশনা ("chapterComments") লিখবে।
 ৩. NCTB ও শিক্ষা বোর্ডের ${input.academicYear} সেশনের প্রশ্নকাঠামো অনুযায়ী "marksDistribution" (যেমন: সৃজনশীল ৭০, বহুনির্বাচনী ৩০ — অথবা ব্যবহারিক থাকলে ৫০+২৫+২৫, অথবা বাংলা ১ম/২য় ও ইংরেজি ১ম/২য়-এর প্রশ্ন নম্বরভিত্তিক পূর্ণাঙ্গ মানবণ্টন) এবং "totalMarks" নির্ধারণ কর।
 ৪. "questionStructureNote"-এ প্রশ্নের কাঠামো (কয়টি প্রশ্ন থাকবে, কয়টি উত্তর দিতে হবে, সময় কত) স্পষ্ট করে লিখ।
-৫. "monthlyPlan"-এ শিক্ষাবর্ষ অনুযায়ী কোন মাসে কোন অধ্যায় পড়ানো হবে তার মাসিক বিভাজন দাও।
-৬. "termBreakdown"-এ প্রথম সাময়িক পরীক্ষা, দ্বিতীয় সাময়িক / অর্ধ-বার্ষিক পরীক্ষা এবং বার্ষিক / নির্বাচনী পরীক্ষার জন্য সিলেবাস স্পষ্টভাবে আলাদা ভাগ করে দাও (কোন পরীক্ষায় কোন কোন অধ্যায় পড়তে হবে তা যেন সহজেই বোঝা যায়)।
+৫. 【সময়সীমা ও পরীক্ষা অনুযায়ী কঠোর নিয়ম — অত্যন্ত গুরুত্বপূর্ণ】:
+   - নির্বাচিত পরীক্ষা ("${input.examName}") যদি কোনো **নির্দিষ্ট সাময়িক বা অর্ধ-বার্ষিক পরীক্ষা** হয় (যেমন: "১ম সাময়িক", "অর্ধ-বার্ষিক", "২য় সাময়িক", "প্রাক-নির্বাচনী"):
+     * "monthlyPlan" শুধুমাত্র ওই পরীক্ষার সময়সীমার মধ্যেই রাখবে (যেমন: ১ম সাময়িক হলে জানুয়ারি–মার্চ; অর্ধ-বার্ষিক হলে জানুয়ারি–জুন; ২য় সাময়িক হলে জুলাই–সেপ্টেম্বর; কখনোই পুরো ১২ মাসে ছড়িয়ে দেবে না!)।
+     * "termBreakdown"-এ শুধুমাত্র এই একটি পরীক্ষার (${input.examName}) তথ্যই রাখবে (অন্য পরীক্ষা বা বার্ষিক পরীক্ষা যোগ করবে না)।
+   - শুধুমাত্র যদি "সম্পূর্ণ বছরের সমন্বিত সিলেবাস (সকল পরীক্ষা)", "বার্ষিক পরীক্ষা" বা "পূর্ণাঙ্গ এসএসসি" হয়, তবেই পুরো শিক্ষাবর্ষ (জানুয়ারি–ডিসেম্বর) জুড়ে "monthlyPlan" এবং "termBreakdown"-এ (১ম সাময়িক, ২য় সাময়িক / অর্ধ-বার্ষিক, বার্ষিক / নির্বাচনী) আলাদা আলাদা ভাগ করে দেবে।
 
 Output strictly in valid JSON (no markdown backticks):
 {
@@ -158,9 +168,13 @@ Output strictly in valid JSON (no markdown backticks):
   const jsonSlice = s !== -1 && e > s ? clean.slice(s, e + 1) : clean;
   const parsed = JSON.parse(jsonSlice);
 
-  const validChapters: string[] = Array.isArray(parsed?.chapters)
+  const parsedChapters: string[] = Array.isArray(parsed?.chapters)
     ? parsed.chapters.map((c: any) => String(c || '').trim()).filter(Boolean)
     : [];
+  const validChapters: string[] =
+    Array.isArray(input.selectedChapters) && input.selectedChapters.length > 0
+      ? input.selectedChapters
+      : parsedChapters;
 
   return {
     chapters: validChapters,

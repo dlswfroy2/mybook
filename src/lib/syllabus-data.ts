@@ -15,6 +15,7 @@ import {
   getDocs,
   query,
   where,
+  deleteDoc,
 } from 'firebase/firestore';
 import { errorEmitter } from '@/firebase/error-emitter';
 import { FirestorePermissionError, type SecurityRuleContext } from '@/firebase/errors';
@@ -143,7 +144,7 @@ export const listSyllabiForClass = async (
     ];
     if (examName) constraints.push(where('examName', '==', examName));
     const snap = await getDocs(query(collection(db, COLLECTION_NAME), ...constraints));
-    return snap.docs.map((d) => {
+    return snap.docs.filter((d) => d.data()?.type !== 'central_gazette').map((d) => {
       const data = d.data() as any;
       return {
         id: d.id,
@@ -156,4 +157,84 @@ export const listSyllabiForClass = async (
     console.error('Error listing syllabi:', e);
     return [];
   }
+};
+
+export interface SyllabusGazette {
+  id: string;
+  type: 'central_gazette';
+  academicYear: string; // 'all' or '2026', '2027', etc.
+  classId: string; // 'all' or '6'..'10'
+  title: string;
+  fileName: string;
+  pdfUrl: string;
+  active: boolean;
+  uploadedBy?: string;
+  createdAt?: Date;
+}
+
+export const saveCentralGazette = async (
+  db: Firestore,
+  data: Omit<SyllabusGazette, 'id' | 'type' | 'createdAt'>
+): Promise<string> => {
+  const id = `gazette__${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  const docRef = doc(db, COLLECTION_NAME, id);
+  await setDoc(docRef, {
+    ...data,
+    type: 'central_gazette',
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+  return id;
+};
+
+export const listCentralGazettes = async (
+  db: Firestore,
+  academicYear?: string,
+  classId?: string
+): Promise<SyllabusGazette[]> => {
+  if (!db) return [];
+  try {
+    const snap = await getDocs(
+      query(collection(db, COLLECTION_NAME), where('type', '==', 'central_gazette'))
+    );
+    const list = snap.docs.map((d) => {
+      const data = d.data() as any;
+      return {
+        id: d.id,
+        type: 'central_gazette' as const,
+        academicYear: String(data.academicYear || 'all'),
+        classId: String(data.classId || 'all'),
+        title: String(data.title || data.fileName || 'প্রজ্ঞাপন'),
+        fileName: String(data.fileName || ''),
+        pdfUrl: String(data.pdfUrl || ''),
+        active: data.active !== false,
+        uploadedBy: data.uploadedBy || '',
+        createdAt: data.createdAt instanceof Timestamp ? data.createdAt.toDate() : new Date(),
+      };
+    });
+    return list
+      .filter((g) => {
+        const yearOk = !academicYear || g.academicYear === 'all' || g.academicYear === academicYear;
+        const classOk = !classId || g.classId === 'all' || g.classId === classId;
+        return yearOk && classOk;
+      })
+      .sort((a, b) => (b.createdAt?.getTime() || 0) - (a.createdAt?.getTime() || 0));
+  } catch (e) {
+    console.error('Error listing central gazettes:', e);
+    return [];
+  }
+};
+
+export const toggleCentralGazette = async (
+  db: Firestore,
+  id: string,
+  active: boolean
+): Promise<void> => {
+  if (!db || !id) return;
+  await setDoc(doc(db, COLLECTION_NAME, id), { active, updatedAt: serverTimestamp() }, { merge: true });
+};
+
+export const deleteCentralGazette = async (db: Firestore, id: string): Promise<void> => {
+  if (!db || !id) return;
+  await deleteDoc(doc(db, COLLECTION_NAME, id));
 };

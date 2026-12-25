@@ -15,6 +15,11 @@ import {
   type SyllabusMarksItem,
   type SyllabusMonthlyItem,
   type SyllabusTermSection,
+  type SyllabusGazette,
+  saveCentralGazette,
+  listCentralGazettes,
+  toggleCentralGazette,
+  deleteCentralGazette,
 } from '@/lib/syllabus-data';
 import { generateNctbSyllabus } from '@/ai/flows/generate-syllabus-flow';
 import { toBengaliNumber } from '@/lib/utils';
@@ -75,6 +80,15 @@ export default function SyllabusPage() {
   const [examName, setExamName] = useState<string>('নির্বাচনী পরীক্ষা (Test Exam)');
   const [subject, setSubject] = useState<string>('বাংলা প্রথম');
   const [customInstruction, setCustomInstruction] = useState<string>('');
+  const getDefaultTimePeriod = (ex: string) => {
+    if (/১ম সাময়িক/.test(ex)) return 'জানুয়ারি – মার্চ (১ম প্রান্তিক)';
+    if (/অর্ধ-বার্ষিক/.test(ex)) return 'জানুয়ারি – জুন (প্রথমার্ধ)';
+    if (/২য় সাময়িক/.test(ex)) return 'জুলাই – সেপ্টেম্বর';
+    if (/প্রাক-নির্বাচনী|Pre-Test/i.test(ex)) return 'জানুয়ারি – আগস্ট';
+    if (/নির্বাচনী|Test Exam/i.test(ex)) return 'জানুয়ারি – নভেম্বর';
+    return 'জানুয়ারি – ডিসেম্বর (সম্পূর্ণ শিক্ষাবর্ষ)';
+  };
+  const [timePeriod, setTimePeriod] = useState<string>('জানুয়ারি – ডিসেম্বর (সম্পূর্ণ শিক্ষাবর্ষ)');
 
   const [selectedChapters, setSelectedChapters] = useState<string[]>([]);
   const [chapterTopics, setChapterTopics] = useState<Record<string, string[]>>({});
@@ -97,6 +111,12 @@ export default function SyllabusPage() {
   const [batchProgress, setBatchProgress] = useState<string>('');
   const [gazetteFileName, setGazetteFileName] = useState<string>('');
   const [gazetteDataUri, setGazetteDataUri] = useState<string>('');
+  const [gazetteTitle, setGazetteTitle] = useState<string>('');
+  const [gazetteLinkInput, setGazetteLinkInput] = useState<string>('');
+  const [gazetteScopeYear, setGazetteScopeYear] = useState<string>('all');
+  const [gazetteScopeClass, setGazetteScopeClass] = useState<string>('all');
+  const [savingGazette, setSavingGazette] = useState<boolean>(false);
+  const [centralGazettes, setCentralGazettes] = useState<SyllabusGazette[]>([]);
   const [customInstName, setCustomInstName] = useState<string>('');
   const [customInstAddress, setCustomInstAddress] = useState<string>('');
   const [customLogoUrl, setCustomLogoUrl] = useState<string>('');
@@ -121,6 +141,10 @@ export default function SyllabusPage() {
     () => (classId && subject ? getChaptersForSubject(classId, subject) : []),
     [classId, subject]
   );
+
+  useEffect(() => {
+    setTimePeriod(getDefaultTimePeriod(examName));
+  }, [examName]);
 
   useEffect(() => {
     if (!examOptions.includes(examName)) {
@@ -165,17 +189,32 @@ export default function SyllabusPage() {
         setTotalMarks(100);
         setQuestionStructureNote('');
         setMonthlyPlan([]);
-        setTermBreakdown([
-          { termName: '১ম সাময়িক পরীক্ষা', examStartDate: '', chapters: [], topics: '', marksNote: '' },
-          { termName: '২য় সাময়িক / অর্ধ-বার্ষিক পরীক্ষা', examStartDate: '', chapters: [], topics: '', marksNote: '' },
-          { termName: 'বার্ষিক / নির্বাচনী পরীক্ষা', examStartDate: '', chapters: [], topics: '', marksNote: '' },
-        ]);
+        const isFullYear = /সম্পূর্ণ বছরের|পূর্ণাঙ্গ এসএসসি/.test(examName);
+        setTermBreakdown(
+          isFullYear
+            ? [
+                { termName: '১ম সাময়িক পরীক্ষা', examStartDate: '', chapters: [], topics: '', marksNote: '' },
+                { termName: '২য় সাময়িক / অর্ধ-বার্ষিক পরীক্ষা', examStartDate: '', chapters: [], topics: '', marksNote: '' },
+                { termName: 'বার্ষিক / নির্বাচনী পরীক্ষা', examStartDate: '', chapters: [], topics: '', marksNote: '' },
+              ]
+            : [{ termName: examName, examStartDate: '', chapters: [], topics: '', marksNote: '' }]
+        );
         setAiSummary('');
       }
     } finally {
       setLoadingSaved(false);
     }
   };
+
+  const reloadCentralGazettes = async () => {
+    if (!db) return;
+    const list = await listCentralGazettes(db, sessionYear, classId);
+    setCentralGazettes(list);
+  };
+
+  useEffect(() => {
+    reloadCentralGazettes();
+  }, [db, sessionYear, classId]);
 
   useEffect(() => {
     loadCurrentSyllabus();
@@ -195,11 +234,14 @@ export default function SyllabusPage() {
           : `${CLASSES.find((c) => c.id === classId)?.label || classId} শ্রেণি`;
 
       const refs = await fetchClassSubjectReferences(db, classId, subject);
+      const activeCentral = centralGazettes.filter((g) => g.active && g.pdfUrl);
       const mergedUrls = [
+        ...activeCentral.map((g) => g.pdfUrl),
         ...(gazetteDataUri ? [gazetteDataUri] : []),
         ...(refs.referencePdfUrls || []),
       ];
       const mergedTitles = [
+        ...activeCentral.map((g) => `কেন্দ্রীয় প্রজ্ঞাপন: ${g.title || g.fileName}`),
         ...(gazetteFileName ? [`সরকারি গেজেট / সার্কুলার: ${gazetteFileName}`] : []),
         ...(refs.referenceTitles || []),
       ];
@@ -210,6 +252,8 @@ export default function SyllabusPage() {
         subject,
         examName,
         availableChapters,
+        selectedChapters: selectedChapters.length > 0 ? selectedChapters : undefined,
+        timePeriod,
         referencePdfUrls: mergedUrls,
         referenceTitles: mergedTitles,
         customInstruction,
@@ -259,6 +303,46 @@ export default function SyllabusPage() {
     e.target.value = '';
   };
 
+  const handleSaveCentralGazette = async () => {
+    if (!db) return;
+    const urlToSave = (gazetteLinkInput.trim() || gazetteDataUri).trim();
+    if (!urlToSave) {
+      toast({ variant: 'destructive', title: 'প্রজ্ঞাপন ফাইল বা লিংক দিন' });
+      return;
+    }
+    if (urlToSave.startsWith('data:') && urlToSave.length > 900_000) {
+      toast({
+        variant: 'destructive',
+        title: 'ফাইলটি বড় (কেন্দ্রীয় সেভের জন্য)',
+        description: 'অনুগ্রহ করে ৭০০ KB-এর কম আকারের PDF দিন অথবা Google Drive/সরাসরি PDF লিংক পেস্ট করুন।',
+      });
+      return;
+    }
+    setSavingGazette(true);
+    try {
+      const title = (gazetteTitle.trim() || gazetteFileName || 'জাতীয় পাঠ্যক্রম প্রজ্ঞাপন').trim();
+      await saveCentralGazette(db, {
+        academicYear: gazetteScopeYear === 'current' ? sessionYear : 'all',
+        classId: gazetteScopeClass === 'current' ? classId : 'all',
+        title,
+        fileName: gazetteFileName || title,
+        pdfUrl: urlToSave,
+        active: true,
+        uploadedBy: user?.email || user?.uid || '',
+      });
+      setGazetteTitle('');
+      setGazetteLinkInput('');
+      setGazetteFileName('');
+      setGazetteDataUri('');
+      await reloadCentralGazettes();
+      toast({ title: 'প্রজ্ঞাপন কেন্দ্রীয়ভাবে সেভ হয়েছে ✓', description: 'এখন থেকে সব সিলেবাস তৈরিতে এটি স্বয়ংক্রিয়ভাবে ব্যবহৃত হবে।' });
+    } catch (err: any) {
+      toast({ variant: 'destructive', title: 'সেভ করা যায়নি', description: err?.message });
+    } finally {
+      setSavingGazette(false);
+    }
+  };
+
   const handleLogoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -286,8 +370,9 @@ export default function SyllabusPage() {
         try {
           const chaps = getChaptersForSubject(classId, sub);
           const refs = await fetchClassSubjectReferences(db, classId, sub);
-          const mergedUrls = [...(gazetteDataUri ? [gazetteDataUri] : []), ...(refs.referencePdfUrls || [])];
-          const mergedTitles = [...(gazetteFileName ? [`গেজেট/সার্কুলার: ${gazetteFileName}`] : []), ...(refs.referenceTitles || [])];
+          const activeCentral = centralGazettes.filter((g) => g.active && g.pdfUrl);
+          const mergedUrls = [...activeCentral.map((g) => g.pdfUrl), ...(gazetteDataUri ? [gazetteDataUri] : []), ...(refs.referencePdfUrls || [])];
+          const mergedTitles = [...activeCentral.map((g) => `কেন্দ্রীয় প্রজ্ঞাপন: ${g.title || g.fileName}`), ...(gazetteFileName ? [`গেজেট/সার্কুলার: ${gazetteFileName}`] : []), ...(refs.referenceTitles || [])];
           const res = await generateNctbSyllabus({
             academicYear: sessionYear,
             classId,
@@ -501,6 +586,17 @@ export default function SyllabusPage() {
           </div>
 
           <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-end">
+            <div className="sm:w-64 space-y-1">
+              <label className="text-[11px] font-black text-indigo-900 block">
+                পরীক্ষার সময়সীমা (কোন মাস পর্যন্ত)
+              </label>
+              <Input
+                value={timePeriod}
+                onChange={(e) => setTimePeriod(e.target.value)}
+                placeholder="যেমন: জানুয়ারি – জুন"
+                className="h-10 border-2 border-black bg-white font-bold text-xs"
+              />
+            </div>
             <div className="flex-1 space-y-1">
               <label className="text-[11px] font-black text-slate-700 block">
                 অতিরিক্ত নির্দেশনা (ঐচ্ছিক — যেমন: সংক্ষিপ্ত সিলেবাস, বা নির্দিষ্ট অধ্যায় সীমা)
@@ -537,12 +633,12 @@ export default function SyllabusPage() {
 
           {/* Gazette PDF Upload + Print Brand (Name & Logo) Customization */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 pt-2 border-t border-slate-200">
-            {/* Gazette PDF */}
-            <div className="p-2.5 rounded-xl border border-indigo-200 bg-indigo-50/50 space-y-1.5">
+            {/* Central Gazette PDF Bank */}
+            <div className="p-2.5 rounded-xl border border-indigo-200 bg-indigo-50/50 space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <label className="text-[11px] font-black text-indigo-950 flex items-center gap-1.5">
                   <Upload className="w-3.5 h-3.5 text-indigo-600" />
-                  গুরুত্বপূর্ণ গেজেট / সার্কুলার PDF বা ছবি যুক্ত করুন (ঐচ্ছিক)
+                  কেন্দ্রীয় প্রজ্ঞাপন / গেজেট PDF (সব সময় ব্যবহারের জন্য সেভ করুন)
                 </label>
                 {gazetteFileName && (
                   <button
@@ -554,16 +650,98 @@ export default function SyllabusPage() {
                   </button>
                 )}
               </div>
-              <div className="flex items-center gap-2">
-                <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border-2 border-black bg-white hover:bg-slate-50 text-xs font-black cursor-pointer shrink-0">
-                  <Upload className="w-3.5 h-3.5 text-indigo-700" />
-                  {gazetteFileName ? 'ফাইল পরিবর্তন' : 'গেজেট PDF আপলোড'}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                <Input
+                  value={gazetteTitle}
+                  onChange={(e) => setGazetteTitle(e.target.value)}
+                  placeholder="প্রজ্ঞাপনের নাম (যেমন: এসএসসি ২০২৬ প্রজ্ঞাপন)"
+                  className="h-8 text-xs font-bold bg-white border-slate-300"
+                />
+                <Input
+                  value={gazetteLinkInput}
+                  onChange={(e) => setGazetteLinkInput(e.target.value)}
+                  placeholder="অথবা PDF / Google Drive লিংক দিন..."
+                  className="h-8 text-xs font-bold bg-white border-slate-300"
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                <label className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border-2 border-black bg-white hover:bg-slate-50 text-[11px] font-black cursor-pointer shrink-0">
+                  <Upload className="w-3 h-3 text-indigo-700" />
+                  {gazetteFileName ? gazetteFileName.slice(0, 18) : 'PDF/ছবি বাছাই'}
                   <input type="file" accept="application/pdf,image/*" onChange={handleGazetteUpload} className="hidden" />
                 </label>
-                <span className="text-[11px] font-bold text-slate-600 truncate">
-                  {gazetteFileName ? `✓ সংযুক্ত: ${gazetteFileName}` : 'গেজেট/সার্কুলার দিলে AI ১০০% সেটি দেখেই সিলেবাস বানাবে'}
-                </span>
+
+                <Select value={gazetteScopeYear} onValueChange={setGazetteScopeYear}>
+                  <SelectTrigger className="h-7 w-28 text-[10px] font-bold bg-white border-slate-300 px-2">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent className="font-kalpurush border-2 border-black">
+                    <SelectItem value="all" className="text-xs font-bold">সকল শিক্ষাবর্ষ</SelectItem>
+                    <SelectItem value="current" className="text-xs font-bold">শুধু {toBengaliNumber(sessionYear)}</SelectItem>
+                  </SelectContent>
+                </Select>
+
+                <Select value={gazetteScopeClass} onValueChange={setGazetteScopeClass}>
+                  <SelectTrigger className="h-7 w-28 text-[10px] font-bold bg-white border-slate-300 px-2">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent className="font-kalpurush border-2 border-black">
+                    <SelectItem value="all" className="text-xs font-bold">সকল শ্রেণি</SelectItem>
+                    <SelectItem value="current" className="text-xs font-bold">শুধু এই শ্রেণি</SelectItem>
+                  </SelectContent>
+                </Select>
+
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={handleSaveCentralGazette}
+                  disabled={savingGazette || (!gazetteDataUri && !gazetteLinkInput.trim())}
+                  className="h-7 px-2.5 text-[11px] font-black bg-indigo-700 hover:bg-indigo-800 text-white ml-auto"
+                >
+                  {savingGazette ? <Loader2 className="w-3 h-3 animate-spin mr-1" /> : <Save className="w-3 h-3 mr-1" />}
+                  কেন্দ্রীয় সেভ
+                </Button>
               </div>
+
+              {centralGazettes.length > 0 && (
+                <div className="pt-1.5 border-t border-indigo-200 flex flex-wrap gap-1.5">
+                  {centralGazettes.map((g) => (
+                    <div
+                      key={g.id}
+                      className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md border text-[10px] font-bold ${
+                        g.active ? 'bg-white border-emerald-400 text-emerald-900' : 'bg-slate-100 border-slate-300 text-slate-500'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          if (!db) return;
+                          await toggleCentralGazette(db, g.id, !g.active);
+                          reloadCentralGazettes();
+                        }}
+                        className="cursor-pointer font-black"
+                        title={g.active ? 'নিষ্ক্রিয় করতে ক্লিক করুন' : 'সক্রিয় করতে ক্লিক করুন'}
+                      >
+                        {g.active ? '✓' : '○'} {g.title}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          if (!db) return;
+                          await deleteCentralGazette(db, g.id);
+                          reloadCentralGazettes();
+                        }}
+                        className="text-rose-500 hover:text-rose-700"
+                        title="মুছে ফেলুন"
+                      >
+                        <Trash2 className="w-2.5 h-2.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
 
             {/* Print Name & Logo */}
