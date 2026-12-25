@@ -978,10 +978,7 @@ export function WordToolbar({
                   </div>
                   <div className="grid grid-cols-5 gap-1">
                     {[9, 10, 10.5, 11, 12, 14, 16, 18, 20, 24].map(sz => (
-                      <button
-                        key={sz}
-                        type="button"
-                        onClick={() => {
+                      <button key={sz} type="button" onMouseDown={e => e.preventDefault()} onClick={() => {
                           if (onFontSizeChange) onFontSizeChange(sz);
                           else handleFontSize(sz);
                         }}

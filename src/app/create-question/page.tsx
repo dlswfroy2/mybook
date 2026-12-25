@@ -261,6 +261,7 @@ function CreateQuestionContent() {
   const [aiAssistantIncludeAnswers, setAiAssistantIncludeAnswers] = useState<boolean>(false);
   const [aiAssistantCqSubParts, setAiAssistantCqSubParts] = useState<'all' | 'g_only' | 'gh_only' | 'g_gh'>('all');
   const [aiAssistantImportantOnly, setAiAssistantImportantOnly] = useState<boolean>(false);
+  const [aiAssistantIncludeTopicHeaders, setAiAssistantIncludeTopicHeaders] = useState<boolean>(true);
   const [aiAssistantDiagramTypes, setAiAssistantDiagramTypes] = useState<Array<'creative' | 'short' | 'mcq'>>(['creative', 'mcq', 'short']);
   const [aiAssistantBoardSelection, setAiAssistantBoardSelection] = useState<Record<string, number>>({});
   const [isAiExpanding, setIsAiExpanding] = useState(false);
@@ -389,6 +390,7 @@ function CreateQuestionContent() {
         includeAnswers: aiAssistantIncludeAnswers,
         cqSubParts: aiQuestionTypes.creative ? aiAssistantCqSubParts : 'all',
         importantOnly: aiAssistantImportantOnly,
+        includeTopicHeaders: aiAssistantIncludeTopicHeaders,
         boardReferenceSamples,
         diagramQuestionTypes: aiAssistantIncludeDiagrams ? aiAssistantDiagramTypes : undefined,
         mode: 'questions',
@@ -408,7 +410,9 @@ function CreateQuestionContent() {
         const newQList: Question[] = result.questions.map(pq => ({
           id: Math.random().toString(36).substr(2, 9),
           type: pq.type,
-          content: pq.content,
+          content: (aiAssistantIncludeTopicHeaders && pq.topicTitle)
+            ? `📌 টপিক: ${pq.topicTitle}\n${pq.content}`
+            : pq.content,
           ...(pq.answer ? { answer: pq.answer } : {}),
           imageUrl: pq.imageUrl || '',
           section: meta.currentSection
@@ -452,6 +456,7 @@ function CreateQuestionContent() {
     aiAssistantIncludeAnswers,
     aiAssistantCqSubParts,
     aiAssistantImportantOnly,
+    aiAssistantIncludeTopicHeaders,
     aiAssistantDiagramTypes,
     assistantBoardSpecs,
     aiAssistantBoardSelection,
@@ -2480,6 +2485,25 @@ function CreateQuestionContent() {
                     </span>
                     <span className="text-[11px] font-bold text-amber-800">
                       টিক দিলে প্রশ্ন ব্যাংক ও সকল শিক্ষা বোর্ডে বারবার আসা প্রশ্নগুলো বিশ্লেষণ করে সবচেয়ে গুরুত্বপূর্ণ ও কমন-উপযোগী প্রশ্ন তৈরি করে দিবে।
+                    </span>
+                  </div>
+                </label>
+              </div>
+
+              {/* Topic Header Toggle */}
+              <div className="p-2.5 rounded-xl border border-indigo-200 bg-indigo-50/50">
+                <label className="flex items-start gap-2.5 cursor-pointer select-none">
+                  <Checkbox
+                    checked={aiAssistantIncludeTopicHeaders}
+                    onCheckedChange={(c) => setAiAssistantIncludeTopicHeaders(!!c)}
+                    className="mt-0.5"
+                  />
+                  <div>
+                    <span className="text-xs font-black text-indigo-950 block">
+                      📌 প্রতিটি প্রশ্নের উপরে টপিকের নাম দেখান (সৃজনশীল / সংক্ষিপ্ত / MCQ)
+                    </span>
+                    <span className="text-[11px] font-bold text-indigo-800">
+                      টিক দেওয়া থাকলে প্রতিটি প্রশ্নের উপরে অধ্যায়ের নির্দিষ্ট টপিকের নাম যুক্ত হবে (পরীক্ষার প্রশ্নপত্র চাইলে টিক তুলে দিন)।
                     </span>
                   </div>
                 </label>

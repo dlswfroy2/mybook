@@ -2299,7 +2299,10 @@ export function QuestionPrintView({
       }
       if (inContentArea) {
         if (sel.isCollapsed || !sel.toString().trim()) {
-          savedSelectionRangeRef.current = null;
+          const activeEl = document.activeElement as HTMLElement | null;
+          if (activeEl && activeEl.closest?.('.content-area')) {
+            savedSelectionRangeRef.current = null;
+          }
         } else {
           savedSelectionRangeRef.current = range.cloneRange();
         }

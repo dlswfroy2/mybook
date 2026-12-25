@@ -616,6 +616,7 @@ export interface ExpandLectureContentInput {
   includeAnswers?: boolean;
   cqSubParts?: 'all' | 'g_only' | 'gh_only' | 'g_gh';
   importantOnly?: boolean;
+  includeTopicHeaders?: boolean;
   boardReferenceSamples?: string[];
   diagramQuestionTypes?: Array<'creative' | 'short' | 'mcq'>;
   selectedBoardItems?: Array<{
@@ -631,6 +632,7 @@ export interface ExpandLectureContentInput {
 export interface AssistantQuestionItem {
   type: 'creative' | 'short' | 'mcq';
   subCategory: 'creative' | 'short' | 'mcq' | 'knowledge' | 'fillInBlanks';
+  topicTitle?: string;
   content: string;
   answer?: string;
   imageUrl?: string;
@@ -648,13 +650,50 @@ function stripAnswersFromText(txt: string): string {
     .trim();
 }
 
+async function extractChapterTopicsMap(input: ExpandLectureContentInput): Promise<string[]> {
+  if (!input.chapter || !input.subject) return [];
+  const availableKeys = getAvailableApiKeys();
+  const isEng = /english|ইংরেজি/i.test(input.subject);
+  const prompt = `তুমি বাংলাদেশ NCTB পাঠ্যবই বিশেষজ্ঞ।
+শ্রেণি: ${input.className || '৯-১০'} শ্রেণি
+বিষয়: ${input.subject}
+অধ্যায়: ${input.chapter}
+
+এই অধ্যায়ের পাঠ্যবই অনুযায়ী শুরু থেকে শেষ পর্যন্ত **একটিও গুরুত্বপূর্ণ পয়েন্ট বা সাব-টপিক বাদ না দিয়ে** ৬ থেকে ১৬টি মূল টপিকের (Topic/Sub-topic) তালিকা তৈরি কর।
+${isEng ? 'Write topic titles in English.' : 'টপিকের নাম সংক্ষিপ্ত ও স্পষ্ট বাংলায় লিখবে।'}
+Output strictly in valid JSON (no markdown):
+{ "topics": ["টপিক ১", "টপিক ২"] }`;
+
+  for (const key of availableKeys) {
+    for (const model of ['googleai/gemini-2.5-flash', 'googleai/gemini-flash-latest']) {
+      try {
+        const ai = createAiClient(key);
+        const res = await ai.generate({ model, prompt });
+        const raw = (res.text || '').replace(/```(?:json)?|```/gi, '').trim();
+        const s = raw.indexOf('{');
+        const e = raw.lastIndexOf('}');
+        if (s !== -1 && e > s) {
+          const parsed = JSON.parse(raw.slice(s, e + 1));
+          if (Array.isArray(parsed?.topics)) {
+            return parsed.topics.map((t: any) => String(t || '').trim()).filter(Boolean);
+          }
+        }
+      } catch {
+        // try next
+      }
+    }
+  }
+  return [];
+}
+
 function buildCategoryPrompt(
   subCat: QuestionSubCategory,
   batchCount: number,
   batchIndex: number,
   input: ExpandLectureContentInput,
   diffDesc: string,
-  avoidQuestions: string[] = []
+  avoidQuestions: string[] = [],
+  assignedTopics: string[] = []
 ): string {
   const subj = input.subject || 'সাধারণ বিষয়';
   const category = getSubjectCategory(subj);
@@ -806,12 +845,15 @@ function buildCategoryPrompt(
 বিষয়: ${subj}
 ${input.chapter ? `অধ্যায়: ${input.chapter} (কঠোর অধ্যায়-লক: শুধুমাত্র নির্বাচিত "${input.chapter}" অধ্যায়/অধ্যায়গুলো থেকেই সকল প্রশ্ন তৈরি করবে — অন্য কোনো অনির্বাচিত অধ্যায় থেকে একটি প্রশ্নও তৈরি করা সম্পূর্ণ নিষিদ্ধ!)` : ''}
 ${input.topicPrompt?.trim() ? `বিশেষ টপিক / নির্দেশনা (শতভাগ অনুসরণ বাধ্যতামূলক): "${input.topicPrompt.trim()}"` : ''}
-ব্যাচ নং: ${batchIndex + 1} — অধ্যায়ের ${batchIndex === 0 ? 'প্রথমার্ধ ও মূল ধারণা' : batchIndex === 1 ? 'দ্বিতীয়ার্ধ, সূত্র ও প্রয়োগ' : 'বিশেষ উদাহরণ, ব্যতিক্রম ও গভীর বিশ্লেষণ'} অংশ থেকে সম্পূর্ণ নতুন ও বৈচিত্র্যপূর্ণ প্রশ্ন তৈরি করবে।
+${assignedTopics.length > 0 ? `[★ ১০০% সিলেবাস কাভারেজ — বাধ্যতামূলক টপিক তালিকা (একটিও টপিক বাদ দেওয়া যাবে না)]:
+নিচের টপিকগুলোর প্রতিটি থেকে সমানুপাতিকভাবে প্রশ্ন তৈরি করবে যাতে অধ্যায়ের কোনো গুরুত্বপূর্ণ পয়েন্ট বাদ না পড়ে:
+${assignedTopics.map((t, idx) => `  ${idx + 1}. ${t}`).join('\n')}` : `ব্যাচ নং: ${batchIndex + 1} — অধ্যায়ের ${batchIndex === 0 ? 'প্রথমার্ধ ও মূল ধারণা' : batchIndex === 1 ? 'দ্বিতীয়ার্ধ, সূত্র ও প্রয়োগ' : 'বিশেষ উদাহরণ, ব্যতিক্রম ও গভীর বিশ্লেষণ'} অংশ থেকে সম্পূর্ণ নতুন ও বৈচিত্র্যপূর্ণ প্রশ্ন তৈরি করবে।`}
 ${avoidQuestions.length > 0 ? `সতর্কতা (পুনরাবৃত্তি নিষিদ্ধ): নিচের ইতিমধ্যে তৈরি প্রশ্নগুলোর কোনোটিই বা কাছাকাছি কোনো প্রশ্ন আর লিখবে না:\n${avoidQuestions.slice(-45).map((q, idx) => `${idx + 1}. ${q.slice(0, 120)}`).join('\n')}` : ''}
 
 ${diffDesc}${importantDirectiveText}
 
-কঠোরতম নির্দেশনা:
+কঠোরতম নির্দেশনা (১০০% অক্ষরে অক্ষরে পালন বাধ্যতামূলক — কোনো নির্দেশনা ভঙ্গ করা সম্পূর্ণ নিষিদ্ধ):
+- প্রতিটি প্রশ্নের JSON অবজেক্টে অবশ্যই "topicTitle" ফিল্ড দিবে যেখানে এই প্রশ্নটি অধ্যায়ের কোন নির্দিষ্ট টপিক থেকে নেওয়া হয়েছে তার সংক্ষিপ্ত নাম থাকবে।
 - নিচের নির্দিষ্ট ধরনের প্রশ্ন **ঠিক ${batchCount}টি** তৈরি করবে (১টিও কম নয়, ১টিও বেশি নয়):
   ${formatGuideMap[subCat]}
 ${diagramCount > 0 ? `- এর মধ্যে **প্রায় ${diagramCount}টি প্রশ্ন চিত্রভিত্তিক (৪০%)** রাখবে এবং সেই প্রশ্নগুলোর "diagramDescription" ফিল্ডে পাঠ্যবই/বোর্ডের আসল চিত্রটির বিস্তারিত বিবরণ লিখবে (কোন অংশে A, B, C, D বসবে তা স্পষ্ট উল্লেখসহ)। বাকি প্রশ্নগুলোতে চিত্র রাখবে না।\n` : '- কোন প্রশ্নেই চিত্র বা diagramDescription দিবে না ("diagramDescription": "" রাখবে)।\n'}- প্রতিটি প্রশ্নের "content"-এর শুরুতে কোনো ক্রমিক নম্বর ("১।", "২।") লিখবে না।
@@ -823,6 +865,7 @@ Output strictly in valid JSON format (no markdown backticks):
 {
   "questions": [
     {
+      "topicTitle": "প্রশ্নটির নির্দিষ্ট টপিকের নাম (সংক্ষেপে)",
       "content": "প্রশ্নের সম্পূর্ণ পাঠ্য এখানে...",
       "diagramDescription": "${diagramCount > 0 ? 'যদি চিত্রভিত্তিক হয় তবে আসল চিত্রের বিস্তারিত বিবরণ ও A, B, C, D অংশ নির্দেশনা (নাহলে খালি রাখুন)' : ''}"${includeAns ? ',\n      "answer": "ক (১-২ বাক্য), খ (৩-৪ বাক্য) এবং গ ও ঘ নং পূর্ণাঙ্গ বোর্ড-মান হ্যান্ডনোট আকারে ধাপে ধাপে সহজ ভাষায় উত্তর (শর্টকাট নয়, যাতে ৩-এ ৩ ও ৪-এ ৪ পূর্ণ নম্বর পাওয়া যায়)..."' : ''}
     }
@@ -836,9 +879,10 @@ async function generateCategoryBatch(
   batchIndex: number,
   input: ExpandLectureContentInput,
   diffDesc: string,
-  avoidQuestions: string[] = []
+  avoidQuestions: string[] = [],
+  assignedTopics: string[] = []
 ): Promise<AssistantQuestionItem[]> {
-  const prompt = buildCategoryPrompt(subCat, batchCount, batchIndex, input, diffDesc, avoidQuestions);
+  const prompt = buildCategoryPrompt(subCat, batchCount, batchIndex, input, diffDesc, avoidQuestions, assignedTopics);
   const { mediaParts: batchRefMedia, referenceNote: batchRefNote } = await resolveReferenceMediaParts(input.referencePdfUrls, input.referenceTitles);
   const batchPromptParts: any = batchRefMedia.length > 0
     ? [{ text: prompt + batchRefNote }, ...batchRefMedia]
@@ -924,6 +968,7 @@ async function generateCategoryBatch(
     return {
       type: mappedType,
       subCategory: subCat,
+      ...(typeof q.topicTitle === 'string' && q.topicTitle.trim() ? { topicTitle: cleanMarkdownSymbols(q.topicTitle.trim()) } : {}),
       content: cleanMarkdownSymbols(stripAnswersFromText(extracted.text)),
       ...(rawAns ? { answer: rawAns } : {}),
       imageUrl: validInlineUri || undefined,
@@ -1016,6 +1061,7 @@ export async function generateAssistantQuestionsStructured(
       .replace(/[\s\n\r.,।?!;:'"()\[\]{}\-]+/g, '')
       .slice(0, 90);
 
+  const chapterTopics = await extractChapterTopicsMap(input);
   const allQuestions: AssistantQuestionItem[] = [];
 
   for (const task of tasks) {
@@ -1027,7 +1073,8 @@ export async function generateAssistantQuestionsStructured(
       const needed = task.targetCount - taskQuestions.length;
       const take = Math.min(needed, task.batchSize);
       const avoidList = taskQuestions.map((q) => q.content.replace(/\s+/g, ' ').trim());
-      const items = await generateCategoryBatch(task.subCat, take, bIdx++, input, diffDesc, avoidList);
+      const batchTopics = chapterTopics.length > 0 ? chapterTopics.filter((_, idx) => idx % Math.max(1, Math.ceil(task.targetCount / task.batchSize)) === (bIdx % Math.max(1, Math.ceil(task.targetCount / task.batchSize)))) : [];
+      const items = await generateCategoryBatch(task.subCat, take, bIdx++, input, diffDesc, avoidList, batchTopics.length > 0 ? batchTopics : chapterTopics);
       let addedInBatch = 0;
       for (const it of items) {
         const key = normalizeForDedup(it.content);
@@ -1211,6 +1258,9 @@ export async function expandLectureContent(
       const items = questions.filter(q => q.subCategory === cat.key);
       const formattedItems = items.map((q, idx) => {
         const num = isEngSubj ? `${idx + 1}.` : `${toBn(idx + 1)}।`;
+        const topicPrefix = (input.includeTopicHeaders !== false && q.topicTitle)
+          ? `<div class="q-topic-tag" style="font-size:0.85em;font-weight:700;color:#4338ca;margin-bottom:2px;">📌 ${isEngSubj ? 'Topic' : 'টপিক'}: ${q.topicTitle}</div>\n`
+          : '';
         const imgTag = q.imageUrl
           ? `\n<img src="${q.imageUrl}" alt="চিত্র" style="display:block;max-width:260px;max-height:170px;margin:6px auto;" />`
           : '';
@@ -1220,10 +1270,10 @@ export async function expandLectureContent(
         if (q.type === 'creative' && imgTag) {
           const subIdx = q.content.search(/\n\s*(?:ক|a)\s*[.)।]/i);
           if (subIdx > 0) {
-            return `${num} ${q.content.slice(0, subIdx).trim()}${imgTag}\n${q.content.slice(subIdx).trim()}${ansHtml}`;
+            return `${topicPrefix}${num} ${q.content.slice(0, subIdx).trim()}${imgTag}\n${q.content.slice(subIdx).trim()}${ansHtml}`;
           }
         }
-        return `${num} ${q.content}${imgTag}${ansHtml}`;
+        return `${topicPrefix}${num} ${q.content}${imgTag}${ansHtml}`;
       });
       return showHeaders ? `${cat.title}:\n${formattedItems.join('\n\n')}` : formattedItems.join('\n\n');
     });
