@@ -524,12 +524,45 @@ export default function SyllabusPage() {
       setTotalMarks(res.totalMarks);
       setQuestionStructureNote(res.questionStructureNote);
       setMonthlyPlan(res.monthlyPlan);
-      if (Array.isArray(res.termBreakdown) && res.termBreakdown.length > 0) setTermBreakdown(enrichTermDates(res.termBreakdown, sessionYear, classId));
+      const enrichedTerms = Array.isArray(res.termBreakdown) && res.termBreakdown.length > 0
+        ? enrichTermDates(res.termBreakdown, sessionYear, classId)
+        : termBreakdown;
+      if (Array.isArray(res.termBreakdown) && res.termBreakdown.length > 0) setTermBreakdown(enrichedTerms);
       setAiSummary(res.aiSummary);
+      setPrintScope('single');
+
+      if (db) {
+        try {
+          await saveSyllabus(db, {
+            academicYear: sessionYear,
+            examName,
+            className: classId,
+            subjectName: subject,
+            chapters: res.chapters,
+            chapterTopics: res.chapterTopics,
+            chapterComments: res.chapterComments,
+            marksDistribution: res.marksDistribution,
+            totalMarks: res.totalMarks,
+            questionStructureNote: res.questionStructureNote,
+            monthlyPlan: res.monthlyPlan,
+            termBreakdown: enrichedTerms,
+            aiSummary: res.aiSummary,
+          });
+          const [allForClass, allYearClass] = await Promise.all([
+            listSyllabiForClass(db, sessionYear, classId, examName),
+            listSyllabiForClass(db, sessionYear, classId),
+          ]);
+          setSavedList(allForClass);
+          setAllClassSyllabi(allYearClass);
+          setLoadedFromSaved(true);
+        } catch (saveErr) {
+          console.warn('Auto-save after AI generation failed:', saveErr);
+        }
+      }
 
       toast({
-        title: 'NCTB সিলেবাস তৈরি সম্পন্ন! ✨',
-        description: `${toBengaliNumber(res.chapters.length)}টি অধ্যায় ও প্রশ্নকাঠামো যুক্ত হয়েছে।`,
+        title: 'NCTB সিলেবাস তৈরি ও সংরক্ষণ সম্পন্ন! ✨',
+        description: `${subject} (${toBengaliNumber(res.chapters.length)}টি অধ্যায়) যুক্ত হয়েছে।`,
       });
     } catch (err: any) {
       console.error(err);
@@ -1182,7 +1215,7 @@ export default function SyllabusPage() {
 
             <div className="space-y-1">
               <label className="text-[11px] font-black text-indigo-900 block">বিষয়</label>
-              <Select value={subject} onValueChange={setSubject}>
+              <Select value={subject} onValueChange={(v) => { setSubject(v); setPrintScope('single'); }}>
                 <SelectTrigger className="h-10 border-2 border-black bg-white font-bold text-xs">
                   <SelectValue />
                 </SelectTrigger>
@@ -2051,6 +2084,41 @@ export default function SyllabusPage() {
                       })}
                     </tbody>
                   </table>
+
+                  {/* Full Marks Distribution & Question Structure (Once per subject) */}
+                  {(subjDist.length > 0 || primaryMarksItem?.questionStructureNote) && (
+                    <div className="border border-black bg-slate-50/40 p-2 space-y-1.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-black text-black">
+                        <span>প্রশ্নকাঠামো ও মানবণ্টন ({grp.subjectName}):</span>
+                        <span>মোট পূর্ণমান: {toBengaliNumber(subjMarks)}</span>
+                      </div>
+                      {primaryMarksItem?.questionStructureNote && (
+                        <p className="text-[11px] font-bold text-slate-800 leading-snug">
+                          {primaryMarksItem.questionStructureNote}
+                        </p>
+                      )}
+                      {subjDist.length > 0 && (
+                        <table className="w-full border-collapse text-[11px] bg-white">
+                          <thead>
+                            <tr className="bg-slate-100">
+                              <th className="border border-black px-2 py-1 text-left">প্রশ্নের অংশ</th>
+                              <th className="border border-black px-2 py-1 w-20 text-center">নম্বর</th>
+                              <th className="border border-black px-2 py-1 text-left">বিস্তারিত কাঠামো</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {subjDist.map((m, mi) => (
+                              <tr key={mi}>
+                                <td className="border border-black px-2 py-1 font-black">{m.label}</td>
+                                <td className="border border-black px-2 py-1 text-center font-black">{toBengaliNumber(m.marks)}</td>
+                                <td className="border border-black px-2 py-1">{m.details || ''}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      )}
+                    </div>
+                  )}
                 </div>
               );
             })}
