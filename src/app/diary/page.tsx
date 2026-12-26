@@ -2354,6 +2354,7 @@ export default function TeacherDiaryPage() {
                       </th>
                     </tr>
                     <tr className="bg-indigo-600 text-white border-b-2 border-black">
+                      <th className="p-4 print:px-1 print:py-1 border-r-2 border-black text-sm print:text-[10px] font-black text-center w-16 print:w-10">ক্রমিক</th>
                       <th className="p-4 print:px-1.5 print:py-1 border-r-2 border-black text-sm print:text-[10px] font-black w-28 print:w-16">তারিখ ও বার</th>
                       <th className="p-4 print:px-1.5 print:py-1 border-r-2 border-black text-sm print:text-[10px] font-black w-32 print:w-16">শ্রেণি</th>
                       <th className="p-4 print:px-1.5 print:py-1 border-r-2 border-black text-sm print:text-[10px] font-black w-40 print:w-24">বিষয়</th>
@@ -2364,13 +2365,16 @@ export default function TeacherDiaryPage() {
                   <tbody>
                     {filteredEntries.length === 0 ? (
                       <tr>
-                        <td colSpan={5} className="p-20 text-center text-muted-foreground font-bold italic border-b-2 border-black">
+                        <td colSpan={6} className="p-20 text-center text-muted-foreground font-bold italic border-b-2 border-black">
                           এই মাসে কোনো ডায়েরি রেকর্ড পাওয়া যায়নি।
                         </td>
                       </tr>
                     ) : (
                       filteredEntries.map((entry, index) => (
                         <tr key={entry.id} className={cn("border-b-2 border-black hover:bg-slate-50 transition-colors print:break-inside-avoid", index % 2 === 0 ? "bg-white" : "bg-slate-50/50")}>
+                          <td className="p-3 sm:p-4 print:px-1 print:py-1 border-r-2 border-black text-center font-black text-sm print:text-[10px] print:align-middle">
+                            {toBengaliNumber(index + 1)}
+                          </td>
                           <td className="p-3 sm:p-4 print:px-1 print:py-1 border-r-2 border-black text-center print:align-middle">
                             {(() => {
                               const d = new Date(String(entry.date || '').replace(/-/g, '/'));
