@@ -188,6 +188,7 @@ function CreateQuestionContent() {
   const [documentContent, setDocumentContent] = useState<string>('');
   const loadedDocIdRef = useRef<string | null>(null);
   const latestBoardQuestionsRef = useRef<{ questions: Question[]; rawText?: string } | null>(null);
+  const hasAppliedInitialUrlParamsRef = useRef(false);
   const contentEditableRef = useRef<HTMLDivElement>(null);
   const paperContainerRef = useRef<HTMLDivElement>(null);
 
@@ -930,9 +931,11 @@ function CreateQuestionContent() {
     }
   }, [meta.classId, meta.subject, meta.chapter, meta.exam, getClassLabel]);
 
-  // Load from DB or Session
+  // Load from DB or Session (only once on initial mount so toggling ?print=true never wipes generated questions!)
   useEffect(() => {
+    if (hasAppliedInitialUrlParamsRef.current) return;
     if (!editId && source !== 'merge') {
+      hasAppliedInitialUrlParamsRef.current = true;
       const classIdParam = searchParams.get('classId');
       const subjectParam = searchParams.get('subject');
       const chapterParam = searchParams.get('chapter');
@@ -940,13 +943,13 @@ function CreateQuestionContent() {
       if (classIdParam || subjectParam || chapterParam) { 
         setMeta(prev => ({ ...prev, classId: classIdParam || prev.classId, subject: subjectParam || prev.subject, chapter: chapterParam || prev.chapter, examType: typeParam || 'creative' })); 
       }
-      if (typeParam === 'creative' || typeParam === 'mcq' || typeParam === 'short') { 
+      if (questions.length === 0 && (typeParam === 'creative' || typeParam === 'mcq' || typeParam === 'short')) { 
         const initQ: Question[] = [{ id: Math.random().toString(36).substr(2, 9), type: typeParam === 'mcq' ? 'mcq' : (typeParam === 'creative' ? 'creative' : 'short'), content: '', imageUrl: '', section: '' }];
         setQuestions(initQ);
         syncQuestionsToContent(initQ);
       }
     }
-  }, [searchParams, editId, source]);
+  }, [searchParams, editId, source, questions.length, syncQuestionsToContent]);
 
   useEffect(() => { 
     if (!userLoading && !user) router.push('/auth'); 

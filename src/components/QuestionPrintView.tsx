@@ -2635,7 +2635,15 @@ export function QuestionPrintView({
       return;
     }
 
-    if (measurementRef.current && (!hasInitiallyPaginatedRef.current || paginatedPages.length === 0)) {
+    const currentCombined = paginatedPages.join('').replace(/<[^>]+>/g, '').trim();
+    const incomingPlain = (initialContent || '').replace(/<[^>]+>/g, '').trim();
+    const shouldRepaginateNewContent =
+      hasInitiallyPaginatedRef.current &&
+      !currentCombined &&
+      incomingPlain.length > 0 &&
+      Object.keys(manualPages).length <= 1;
+
+    if (measurementRef.current && (!hasInitiallyPaginatedRef.current || paginatedPages.length === 0 || shouldRepaginateNewContent)) {
       hasInitiallyPaginatedRef.current = true;
       const contentToPaginate = (initialContent && initialContent.trim()) ? initialContent : `
         <div class="institutional-header" style="text-align: center; border-bottom: 2px solid #000; padding-bottom: 12px; margin-bottom: 16px;">

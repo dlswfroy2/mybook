@@ -29,6 +29,7 @@ export interface SyllabusMarksItem {
 export interface SyllabusTermSection {
   termName: string;
   examStartDate?: string;
+  examEndDate?: string;
   chapters: string[];
   topics?: string;
   marksNote?: string;
@@ -70,7 +71,7 @@ export const getSyllabusId = (academicYear: string, examName: string, className:
 /**
  * Saves or updates a syllabus configuration.
  */
-export const saveSyllabus = (db: Firestore, data: NewSyllabus) => {
+export const saveSyllabus = async (db: Firestore, data: NewSyllabus) => {
     const docId = getSyllabusId(data.academicYear, data.examName, data.className, data.subjectName);
     const docRef = doc(db, COLLECTION_NAME, docId);
     
@@ -80,8 +81,7 @@ export const saveSyllabus = (db: Firestore, data: NewSyllabus) => {
         updatedAt: serverTimestamp(),
     };
 
-    // Non-blocking setDoc for offline stability
-    setDoc(docRef, dataToSave, { merge: true })
+    await setDoc(docRef, dataToSave, { merge: true })
         .catch(async (serverError) => {
             const permissionError = new FirestorePermissionError({
                 path: COLLECTION_NAME,
@@ -89,9 +89,8 @@ export const saveSyllabus = (db: Firestore, data: NewSyllabus) => {
                 requestResourceData: dataToSave,
             } satisfies SecurityRuleContext);
             errorEmitter.emit('permission-error', permissionError);
+            throw permissionError;
         });
-        
-    return Promise.resolve();
 };
 
 const COLLECTION_NAME = 'syllabi';
@@ -144,7 +143,7 @@ export const listSyllabiForClass = async (
     ];
     if (examName) constraints.push(where('examName', '==', examName));
     const snap = await getDocs(query(collection(db, COLLECTION_NAME), ...constraints));
-    return snap.docs.filter((d) => d.data()?.type !== 'central_gazette').map((d) => {
+    return snap.docs.filter((d) => !String(d.data()?.type || '').startsWith('central_gazette')).map((d) => {
       const data = d.data() as any;
       return {
         id: d.id,
@@ -164,6 +163,7 @@ export interface SyllabusGazette {
   type: 'central_gazette';
   academicYear: string; // 'all' or '2026', '2027', etc.
   classId: string; // 'all' or '6'..'10'
+  classIds?: string[]; // optional multi-class list e.g. ['6','7','8']
   title: string;
   fileName: string;
   pdfUrl: string;
@@ -172,12 +172,41 @@ export interface SyllabusGazette {
   createdAt?: Date;
 }
 
+const GAZETTE_CHUNK_SIZE = 700_000;
+
 export const saveCentralGazette = async (
   db: Firestore,
   data: Omit<SyllabusGazette, 'id' | 'type' | 'createdAt'>
 ): Promise<string> => {
   const id = `gazette__${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
   const docRef = doc(db, COLLECTION_NAME, id);
+  const rawUrl = String(data.pdfUrl || '');
+  if (rawUrl.startsWith('data:') && rawUrl.length > GAZETTE_CHUNK_SIZE) {
+    const chunks: string[] = [];
+    for (let i = 0; i < rawUrl.length; i += GAZETTE_CHUNK_SIZE) {
+      chunks.push(rawUrl.slice(i, i + GAZETTE_CHUNK_SIZE));
+    }
+    await setDoc(docRef, {
+      ...data,
+      pdfUrl: '__CHUNKED__',
+      chunkCount: chunks.length,
+      type: 'central_gazette',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    await Promise.all(
+      chunks.map((chunk, idx) =>
+        setDoc(doc(db, COLLECTION_NAME, `${id}__chunk_${idx}`), {
+          type: 'central_gazette_chunk',
+          parentId: id,
+          index: idx,
+          data: chunk,
+        })
+      )
+    );
+    return id;
+  }
+
   await setDoc(docRef, {
     ...data,
     type: 'central_gazette',
@@ -197,28 +226,51 @@ export const listCentralGazettes = async (
     const snap = await getDocs(
       query(collection(db, COLLECTION_NAME), where('type', '==', 'central_gazette'))
     );
-    const list = snap.docs.map((d) => {
+    const filteredDocs = snap.docs.filter((d) => {
       const data = d.data() as any;
-      return {
-        id: d.id,
-        type: 'central_gazette' as const,
-        academicYear: String(data.academicYear || 'all'),
-        classId: String(data.classId || 'all'),
-        title: String(data.title || data.fileName || 'প্রজ্ঞাপন'),
-        fileName: String(data.fileName || ''),
-        pdfUrl: String(data.pdfUrl || ''),
-        active: data.active !== false,
-        uploadedBy: data.uploadedBy || '',
-        createdAt: data.createdAt instanceof Timestamp ? data.createdAt.toDate() : new Date(),
-      };
+      const gYear = String(data.academicYear || 'all');
+      const gClass = String(data.classId || 'all');
+      const gClassIds = Array.isArray(data.classIds) ? data.classIds.map(String) : [];
+      const yearOk = !academicYear || gYear === 'all' || gYear === academicYear;
+      const classOk = !classId || gClass === 'all' || gClass === classId || gClassIds.includes(classId);
+      return yearOk && classOk;
     });
-    return list
-      .filter((g) => {
-        const yearOk = !academicYear || g.academicYear === 'all' || g.academicYear === academicYear;
-        const classOk = !classId || g.classId === 'all' || g.classId === classId;
-        return yearOk && classOk;
+
+    const list: SyllabusGazette[] = await Promise.all(
+      filteredDocs.map(async (d) => {
+        const data = d.data() as any;
+        let pdfUrl = String(data.pdfUrl || '');
+        if (pdfUrl === '__CHUNKED__') {
+          try {
+            const chunksSnap = await getDocs(
+              query(collection(db, COLLECTION_NAME), where('parentId', '==', d.id))
+            );
+            const parts = chunksSnap.docs
+              .map((cd) => cd.data() as { index: number; data: string })
+              .sort((a, b) => (a.index || 0) - (b.index || 0));
+            pdfUrl = parts.map((p) => p.data || '').join('');
+          } catch (chunkErr) {
+            console.warn('Could not reassemble gazette chunks:', d.id, chunkErr);
+            pdfUrl = '';
+          }
+        }
+        return {
+          id: d.id,
+          type: 'central_gazette' as const,
+          academicYear: String(data.academicYear || 'all'),
+          classId: String(data.classId || 'all'),
+          classIds: Array.isArray(data.classIds) ? data.classIds.map(String) : undefined,
+          title: String(data.title || data.fileName || 'প্রজ্ঞাপন'),
+          fileName: String(data.fileName || ''),
+          pdfUrl,
+          active: data.active !== false,
+          uploadedBy: data.uploadedBy || '',
+          createdAt: data.createdAt instanceof Timestamp ? data.createdAt.toDate() : new Date(),
+        };
       })
-      .sort((a, b) => (b.createdAt?.getTime() || 0) - (a.createdAt?.getTime() || 0));
+    );
+
+    return list.sort((a, b) => (b.createdAt?.getTime() || 0) - (a.createdAt?.getTime() || 0));
   } catch (e) {
     console.error('Error listing central gazettes:', e);
     return [];
@@ -235,6 +287,18 @@ export const toggleCentralGazette = async (
 };
 
 export const deleteCentralGazette = async (db: Firestore, id: string): Promise<void> => {
+  if (!db || !id) return;
+  try {
+    const chunksSnap = await getDocs(
+      query(collection(db, COLLECTION_NAME), where('parentId', '==', id))
+    );
+    await Promise.all(chunksSnap.docs.map((cd) => deleteDoc(cd.ref)));
+  } catch {
+    // ignore chunk cleanup errors
+  }
+  await deleteDoc(doc(db, COLLECTION_NAME, id));
+};
+export const deleteSyllabus = async (db: Firestore, id: string): Promise<void> => {
   if (!db || !id) return;
   await deleteDoc(doc(db, COLLECTION_NAME, id));
 };
