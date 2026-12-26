@@ -78,7 +78,7 @@ function SingleOmrCard({
   }, [questionCount, numColumns, rowsPerColumn]);
 
   const buildSectionColumns = (startSerial: number, count: number) => {
-    const colsCount = count <= 10 ? 2 : count <= 21 ? 3 : count <= 30 ? 3 : count <= 50 ? 5 : 3;
+    const colsCount = count <= 10 ? 2 : count <= 12 ? 3 : count <= 20 ? 4 : count <= 30 ? 3 : count <= 50 ? 5 : 3;
     const perCol = Math.ceil(count / colsCount);
     const cols: { start: number; end: number; count: number }[] = [];
     for (let c = 0; c < colsCount; c++) {
@@ -99,44 +99,51 @@ function SingleOmrCard({
       style={{ gridTemplateColumns: `repeat(${Math.max(1, cols.length)}, minmax(0, 1fr))` }}
     >
       {cols.map((col, colIdx) => (
-        <div key={colIdx} className="border border-black bg-white box-border">
-          <div className="divide-y divide-slate-300">
+        <table key={colIdx} className="w-full border-collapse border border-black bg-white">
+          <tbody>
             {Array.from({ length: perCol }).map((_, rIdx) => {
               const qNum = col.start + rIdx;
               const isValid = qNum <= col.end;
-              if (!isValid) {
-                return (
-                  <div key={rIdx} className="grid grid-cols-12 py-1 bg-slate-50/50 opacity-20">
-                    <div className="col-span-4 text-center border-r border-black text-[10px] font-black">-</div>
-                    <div className="col-span-8 flex justify-around px-0.5"></div>
-                  </div>
-                );
-              }
+              const isShadedRow = isValid && shadedHeader && rIdx % 2 === 0;
               return (
-                <div key={qNum} className={cn("grid grid-cols-12 items-center bg-white", isCompact && activeSections.length > 0 ? "py-[1px]" : "py-[2px]")}>
-                  <div
+                <tr
+                  key={isValid ? qNum : `empty-${rIdx}`}
+                  className={isShadedRow ? "bg-[#fbe5d6]" : "bg-white"}
+                >
+                  <td
                     className={cn(
-                      "col-span-4 text-center border-r border-black font-black text-[10px] text-black",
-                      shadedHeader && "bg-[#fbe5d6]"
+                      "border border-black text-center font-black text-[10px] text-black align-middle",
+                      cols.length >= 4 ? "w-[24%]" : "w-[30%]"
                     )}
                   >
-                    {toBengaliNumber(qNum)}
-                  </div>
-                  <div className="col-span-8 flex justify-around items-center px-1">
-                    {bubbleOptions.map((opt) => (
-                      <div
-                        key={opt}
-                        className="w-[14px] h-[14px] rounded-full border border-black flex items-center justify-center text-[8.5px] font-black text-black leading-none bg-white"
-                      >
-                        {opt}
+                    {isValid ? toBengaliNumber(qNum) : ''}
+                  </td>
+                  <td
+                    className={cn(
+                      "border border-black align-middle",
+                      isCompact && activeSections.length > 0 ? "py-[1px] px-0.5" : "py-[2px] px-1"
+                    )}
+                  >
+                    {isValid ? (
+                      <div className="flex justify-around items-center">
+                        {bubbleOptions.map((opt) => (
+                          <div
+                            key={opt}
+                            className="w-[14px] h-[14px] rounded-full border border-black flex items-center justify-center text-[8.5px] font-black text-black leading-none bg-white"
+                          >
+                            {opt}
+                          </div>
+                        ))}
                       </div>
-                    ))}
-                  </div>
-                </div>
+                    ) : (
+                      <div className="h-[14px]" />
+                    )}
+                  </td>
+                </tr>
               );
             })}
-          </div>
-        </div>
+          </tbody>
+        </table>
       ))}
     </div>
   );
@@ -181,12 +188,12 @@ function SingleOmrCard({
         </div>
 
         {/* Instruction Lines */}
-        <div className={cn("text-center space-y-0.5", isCompact ? "mb-1" : "mb-1.5")}>
-          <div className="text-[8.5px] font-bold text-black">
-            [উত্তরপত্রে নির্ধারিত স্থান ব্যতীত কোন স্থানে অবাঞ্ছিত দাগ বা কোনো কিছু লেখা যাবে না।]
+        <div className={cn("text-center space-y-1", isCompact ? "mb-1" : "mb-2")}>
+          <div className={cn("font-semibold text-slate-900 leading-snug", isCompact ? "text-[9.5px]" : "text-[10.5px]")}>
+            [উত্তরপত্রে নির্ধারিত স্থান ব্যতীত কোনো স্থানে অবাঞ্ছিত দাগ বা কোনো কিছু লেখা যাবে না।]
           </div>
-          <div className="inline-block border border-black px-3 py-0.5 text-[10px] font-black">
-            অবশ্যই কালো বল পয়েন্ট কলম দিয়ে বৃত্ত ভরাট করতে হবে।
+          <div className={cn("inline-block border border-black bg-[#fbe5d6]/40 rounded-[2px] font-black text-black leading-snug", isCompact ? "px-4 py-0.5 text-[10px]" : "px-5 py-0.5 text-[11px]")}>
+            অবশ্যই কালো বলপয়েন্ট কলম দিয়ে বৃত্ত ভরাট করতে হবে।
           </div>
         </div>
 
@@ -208,91 +215,131 @@ function SingleOmrCard({
 
         {/* Top Boxes: Single-subject shows রোল (6) | রেজি (6) | বিষয় কোড (3) | সেট; Multi-subject hides big বিষয় কোড */}
         <div className={cn("grid grid-cols-12 gap-1.5", isCompact ? "mb-1" : "mb-2")}>
-          <div className={cn("border border-black bg-white", activeSections.length > 0 ? "col-span-5" : "col-span-4")}>
-            <div className="bg-[#fbe5d6] border-b border-black text-center text-[9.5px] font-black py-0.5">
-              রোল নং
-            </div>
-            <div className="grid grid-cols-6 divide-x divide-black border-b border-black h-5">
-              {Array.from({ length: 6 }).map((_, i) => <div key={i} />)}
-            </div>
-            <div className="grid grid-cols-6 divide-x divide-black">
-              {Array.from({ length: 6 }).map((_, c) => (
-                <div key={c} className="flex flex-col items-center py-0.5 gap-[1.5px]">
-                  {digitRange.map((d) => (
-                    <div key={d} className="w-[13px] h-[13px] rounded-full border border-black flex items-center justify-center text-[7.5px] font-black leading-none">
-                      {toBengaliNumber(d)}
-                    </div>
+          <div className={activeSections.length > 0 ? "col-span-5" : "col-span-4"}>
+            <table className="w-full border-collapse border border-black bg-white">
+              <thead>
+                <tr>
+                  <th colSpan={6} className="bg-[#fbe5d6] border border-black text-center text-[9.5px] font-black py-0.5">
+                    রোল নং
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  {Array.from({ length: 6 }).map((_, i) => (
+                    <td key={i} className="border border-black h-5 bg-white" />
                   ))}
-                </div>
-              ))}
-            </div>
+                </tr>
+                {digitRange.map((d, rIdx) => (
+                  <tr key={d} className={rIdx % 2 === 0 ? "bg-[#fbe5d6]" : "bg-white"}>
+                    {Array.from({ length: 6 }).map((_, c) => (
+                      <td key={c} className={cn("border border-black text-center align-middle", isCompact ? "py-[0.5px]" : "py-[1px]")}>
+                        <div className="w-[13px] h-[13px] mx-auto rounded-full border border-black bg-white flex items-center justify-center text-[7.5px] font-black leading-none">
+                          {toBengaliNumber(d)}
+                        </div>
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
 
-          <div className={cn("border border-black bg-white", activeSections.length > 0 ? "col-span-5" : "col-span-4")}>
-            <div className="bg-[#fbe5d6] border-b border-black text-center text-[9.5px] font-black py-0.5">
-              রেজিস্ট্রেশন নম্বর
-            </div>
-            <div className="grid grid-cols-6 divide-x divide-black border-b border-black h-5">
-              {Array.from({ length: 6 }).map((_, i) => <div key={i} />)}
-            </div>
-            <div className="grid grid-cols-6 divide-x divide-black">
-              {Array.from({ length: 6 }).map((_, c) => (
-                <div key={c} className="flex flex-col items-center py-0.5 gap-[1.5px]">
-                  {digitRange.map((d) => (
-                    <div key={d} className="w-[13px] h-[13px] rounded-full border border-black flex items-center justify-center text-[7.5px] font-black leading-none">
-                      {toBengaliNumber(d)}
-                    </div>
+          <div className={activeSections.length > 0 ? "col-span-5" : "col-span-4"}>
+            <table className="w-full border-collapse border border-black bg-white">
+              <thead>
+                <tr>
+                  <th colSpan={6} className="bg-[#fbe5d6] border border-black text-center text-[9.5px] font-black py-0.5">
+                    রেজিস্ট্রেশন নম্বর
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  {Array.from({ length: 6 }).map((_, i) => (
+                    <td key={i} className="border border-black h-5 bg-white" />
                   ))}
-                </div>
-              ))}
-            </div>
+                </tr>
+                {digitRange.map((d, rIdx) => (
+                  <tr key={d} className={rIdx % 2 === 0 ? "bg-[#fbe5d6]" : "bg-white"}>
+                    {Array.from({ length: 6 }).map((_, c) => (
+                      <td key={c} className={cn("border border-black text-center align-middle", isCompact ? "py-[0.5px]" : "py-[1px]")}>
+                        <div className="w-[13px] h-[13px] mx-auto rounded-full border border-black bg-white flex items-center justify-center text-[7.5px] font-black leading-none">
+                          {toBengaliNumber(d)}
+                        </div>
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
 
           {activeSections.length === 0 && (
-            <div className="col-span-3 border border-black bg-white">
-              <div className="bg-[#fbe5d6] border-b border-black text-center text-[9.5px] font-black py-0.5">
-                বিষয় কোড
-              </div>
-              <div className="grid grid-cols-3 divide-x divide-black border-b border-black h-5">
-                {Array.from({ length: 3 }).map((_, i) => <div key={i} />)}
-              </div>
-              <div className="grid grid-cols-3 divide-x divide-black">
-                {Array.from({ length: 3 }).map((_, c) => (
-                  <div key={c} className="flex flex-col items-center py-0.5 gap-[1.5px]">
-                    {digitRange.map((d) => (
-                      <div key={d} className="w-[13px] h-[13px] rounded-full border border-black flex items-center justify-center text-[7.5px] font-black leading-none">
-                        {toBengaliNumber(d)}
-                      </div>
+            <div className="col-span-3">
+              <table className="w-full border-collapse border border-black bg-white">
+                <thead>
+                  <tr>
+                    <th colSpan={3} className="bg-[#fbe5d6] border border-black text-center text-[9.5px] font-black py-0.5">
+                      বিষয় কোড
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    {Array.from({ length: 3 }).map((_, i) => (
+                      <td key={i} className="border border-black h-5 bg-white" />
                     ))}
-                  </div>
-                ))}
-              </div>
+                  </tr>
+                  {digitRange.map((d, rIdx) => (
+                    <tr key={d} className={rIdx % 2 === 0 ? "bg-[#fbe5d6]" : "bg-white"}>
+                      {Array.from({ length: 3 }).map((_, c) => (
+                        <td key={c} className={cn("border border-black text-center align-middle", isCompact ? "py-[0.5px]" : "py-[1px]")}>
+                          <div className="w-[13px] h-[13px] mx-auto rounded-full border border-black bg-white flex items-center justify-center text-[7.5px] font-black leading-none">
+                            {toBengaliNumber(d)}
+                          </div>
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
           )}
 
-          <div className={cn("border border-black bg-white flex flex-col", activeSections.length > 0 ? "col-span-2" : "col-span-1")}>
-            <div className="bg-[#fbe5d6] border-b border-black text-center text-[9.5px] font-black py-0.5">
-              সেট
-            </div>
-            <div className="flex-1 flex flex-col justify-around items-center py-1">
-              {bubbleOptions.map((s) => (
-                <div key={s} className="w-[15px] h-[15px] rounded-full border border-black flex items-center justify-center text-[8.5px] font-black leading-none">
-                  {s}
-                </div>
-              ))}
-            </div>
+          <div className={activeSections.length > 0 ? "col-span-2" : "col-span-1"}>
+            <table className="w-full h-full border-collapse border border-black bg-white">
+              <thead>
+                <tr>
+                  <th className="bg-[#fbe5d6] border border-black text-center text-[9.5px] font-black py-0.5">
+                    সেট
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {bubbleOptions.map((s, rIdx) => (
+                  <tr key={s} className={rIdx % 2 === 0 ? "bg-[#fbe5d6]" : "bg-white"}>
+                    <td className="border border-black text-center align-middle py-0.5">
+                      <div className="w-[15px] h-[15px] mx-auto rounded-full border border-black bg-white flex items-center justify-center text-[8.5px] font-black leading-none">
+                        {s}
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         </div>
 
         {/* MCQ Answer Grid (Single or Multi-Subject) */}
         {activeSections.length > 0 ? (
-          <div className={cn("flex-1 flex flex-col justify-between", isCompact ? "gap-1.5 mt-1" : "gap-2.5 mt-1.5")}>
+          <div className={cn("flex-1 flex flex-col justify-between", isCompact ? "gap-1 mt-0.5" : "gap-2.5 mt-1.5")}>
             {activeSections.map((sec) => {
               const { cols, perCol } = buildSectionColumns(sec.startSerial, sec.count);
               const endNum = sec.startSerial + sec.count - 1;
               return (
                 <div key={sec.id} className="space-y-0.5">
-                  <div className="bg-[#fbe5d6] border border-black px-2 py-0.5 text-[9.5px] font-black flex items-center justify-between gap-2">
+                  <div className={cn("bg-[#fbe5d6] border border-black px-2 text-[9.5px] font-black flex items-center justify-between gap-2", isCompact ? "py-0" : "py-0.5")}>
                     <span>বিষয়: {sec.subject || 'বিষয়'}</span>
                     <div className="flex items-center gap-2">
                       <div className="flex items-center gap-1">
@@ -1364,7 +1411,7 @@ function OmrSheetContent() {
           }
           .omr-print-page {
             width: 100% !important;
-            min-height: 7.75in !important;
+            min-height: 0 !important;
             height: auto !important;
             box-shadow: none !important;
             border: none !important;
