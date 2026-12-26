@@ -101,6 +101,36 @@ export const getDefaultHolidaysForYear = (year: number): NewHolidayData[] => {
     addVacationRange('2026-05-24', '2026-06-04', 'পবিত্র ঈদ-উল-আযহা ও গ্রীষ্মকালীন অবকাশ');
     addVacationRange('2026-10-18', '2026-10-22', 'শ্রী শ্রী দুর্গাপূজা (বিজয়া দশমী সহ) অবকাশ');
     addVacationRange('2026-12-20', '2026-12-31', 'শীতকালীন অবকাশ');
+  } else if (year === 2027) {
+    // শিক্ষা মন্ত্রণালয় (মাউশি) প্রজ্ঞাপন নং- ৩৭.০০.০০০০.০৭১.০৪.০০২.০২(অংশ)-৪৯৪ (২১ ডিসেম্বর ২০২৬) অনুযায়ী ২০২৭ শিক্ষাবর্ষের ছুটি (সাপ্তাহিক ছুটিসহ ৭২ দিন, সাপ্তাহিক ছুটি ব্যতীত ৫৪ দিন)
+    holidays.push(
+      { date: '2027-01-06', description: 'শব-ই-মিরাজ', type: 'govt' },
+      { date: '2027-01-24', description: 'শব-ই-বরাত', type: 'govt' },
+      { date: '2027-02-11', description: 'শ্রী শ্রী সরস্বতী পূজা', type: 'govt' },
+      { date: '2027-02-20', description: 'মাঘী পূর্ণিমা', type: 'govt' },
+      { date: '2027-02-21', description: 'শহীদ দিবস ও আন্তর্জাতিক মাতৃভাষা দিবস', type: 'govt' },
+      { date: '2027-03-22', description: 'শুভ দোলযাত্রা', type: 'govt' },
+      { date: '2027-03-26', description: 'স্বাধীনতা ও জাতীয় দিবস', type: 'govt' },
+      { date: '2027-03-28', description: 'ইস্টার সানডে', type: 'govt' },
+      { date: '2027-04-12', description: 'বৈসাবি উৎসব', type: 'govt' },
+      { date: '2027-04-13', description: 'চৈত্র সংক্রান্তি', type: 'govt' },
+      { date: '2027-04-14', description: 'বাংলা নববর্ষ', type: 'govt' },
+      { date: '2027-05-01', description: 'মে দিবস', type: 'govt' },
+      { date: '2027-06-16', description: 'পবিত্র আশুরা (মহররম)', type: 'govt' },
+      { date: '2027-07-28', description: 'আখেরী চাহার সোম্বা', type: 'govt' },
+      { date: '2027-08-05', description: 'জুলাই গণঅভ্যুত্থান দিবস', type: 'govt' },
+      { date: '2027-08-15', description: 'ঈদ-ই-মিলাদুন্নবী (সা.)', type: 'govt' },
+      { date: '2027-08-25', description: 'শুভ জন্মাষ্টমী', type: 'govt' },
+      { date: '2027-09-13', description: 'ফাতেহা-ই-ইয়াজদাহম', type: 'govt' },
+      { date: '2027-10-14', description: 'শ্রী শ্রী লক্ষ্মীপূজা/প্রবারণা পূর্ণিমা (আশ্বিনী পূর্ণিমা)', type: 'govt' },
+      { date: '2027-10-28', description: 'শ্রী শ্রী শ্যামাপূজা', type: 'govt' },
+      { date: '2027-11-07', description: 'জাতীয় বিপ্লব ও সংহতি দিবস', type: 'govt' }
+    );
+    // ২০২৭ সালের দীর্ঘ অবকাশসমূহ
+    addVacationRange('2027-02-24', '2027-03-13', 'পবিত্র রমজান, জুমাতুল বিদা (০৫ মার্চ), শ্রী শ্রী শিবরাত্রি (০৬ মার্চ), শব-ই-কদর (০৭ মার্চ) এবং ঈদুল ফিতর (১০ মার্চ)');
+    addVacationRange('2027-05-15', '2027-05-27', 'পবিত্র ঈদুল আযহা (১৭ মে), বুদ্ধ পূর্ণিমা (২০ মে) ও গ্রীষ্মকালীন অবকাশ');
+    addVacationRange('2027-10-07', '2027-10-11', 'দুর্গাপূজা (বিজয়া দশমী ১০ অক্টোবর)');
+    addVacationRange('2027-12-14', '2027-12-28', 'শীতকালীন অবকাশ, বিজয় দিবস (১৬ ডিসেম্বর), যীশু খ্রীষ্টের জন্মদিন (বড়দিন) (২৫ ডিসেম্বর) এবং শব-ই-মিরাজ (২৬ ডিসেম্বর)');
   } else if (year === 2025) {
     holidays.push(
       { date: '2025-01-27', description: 'পবিত্র শব-ই-মিরাজ', type: 'govt' },
@@ -129,12 +159,14 @@ export const getDefaultHolidaysForYear = (year: number): NewHolidayData[] => {
     addVacationRange(`${year}-12-20`, `${year}-12-31`, 'শীতকালীন অবকাশ');
   }
 
-  // ৩. প্রধান শিক্ষকের সংরক্ষিত ছুটি (মাধ্যমিক বিদ্যালয়ের সরকারি নীতিমালায় ৩ দিন)
-  holidays.push(
-    { date: `${year}-08-20`, description: 'প্রধান শিক্ষকের সংরক্ষিত ছুটি (১ম দিন)', type: 'govt' },
-    { date: `${year}-09-15`, description: 'প্রধান শিক্ষকের সংরক্ষিত ছুটি (২য় দিন)', type: 'govt' },
-    { date: `${year}-11-10`, description: 'প্রধান শিক্ষকের সংরক্ষিত ছুটি (৩য় দিন)', type: 'govt' }
-  );
+  // ৩. প্রধান শিক্ষকের সংরক্ষিত ছুটি (২০২৭ প্রজ্ঞাপনে সাপ্তাহিক ছুটি ব্যতীত মোট ৫৪ দিন নির্ধারিত থাকায় অন্যান্য বছরের জন্য যুক্ত)
+  if (year !== 2027) {
+    holidays.push(
+      { date: `${year}-08-20`, description: 'প্রধান শিক্ষকের সংরক্ষিত ছুটি (১ম দিন)', type: 'govt' },
+      { date: `${year}-09-15`, description: 'প্রধান শিক্ষকের সংরক্ষিত ছুটি (২য় দিন)', type: 'govt' },
+      { date: `${year}-11-10`, description: 'প্রধান শিক্ষকের সংরক্ষিত ছুটি (৩য় দিন)', type: 'govt' }
+    );
+  }
 
   // তারিখ অনুযায়ী কঠোরভাবে অনন্যকরণ (Deduplication)
   const uniqueMap = new Map<string, NewHolidayData>();
@@ -150,6 +182,49 @@ export const getDefaultHolidaysForYear = (year: number): NewHolidayData[] => {
  * এটি সম্পূর্ণ আলাদা একাডেমিক কার্যক্রম (পরীক্ষার দিনগুলো স্কুল কর্মদিবসের অন্তর্ভুক্ত)।
  */
 export const getSecondarySchoolExamSchedule = (year: number): SecondaryExam[] => {
+  if (year === 2027) {
+    return [
+      {
+        id: 'exam-2027-bookfest',
+        title: 'শিক্ষাবর্ষ শুরু ও পাঠ্যপুস্তক বিতরণ',
+        startDate: '2027-01-01',
+        endDate: '2027-01-01',
+        classes: '৬ষ্ঠ হতে ১০ম শ্রেণি',
+        totalDays: 1,
+        notes: 'শিক্ষাবর্ষ ১ জানুয়ারি থেকে ৩১ ডিসেম্বর ২০২৭ পর্যন্ত। সরকার ঘোষিত নির্দেশনার আলোকে পাঠ্যপুস্তক বিতরণ।'
+      },
+      {
+        id: 'exam-2027-halfyearly',
+        title: 'অর্ধবার্ষিক / প্রাক-নির্বাচনী পরীক্ষা',
+        startDate: '2027-06-24',
+        endDate: '2027-07-11',
+        classes: '৬ষ্ঠ হতে ১০ম শ্রেণি',
+        totalDays: 15,
+        resultDate: '2027-07-27',
+        notes: 'বৃহস্পতিবার ২৪ জুন ২০২৭ হতে রবিবার ১১ জুলাই ২০২৭ পর্যন্ত। ফলাফল প্রকাশ: মঙ্গলবার ২৭ জুলাই ২০২৭।'
+      },
+      {
+        id: 'exam-2027-pretest-test',
+        title: 'নির্বাচনী পরীক্ষা',
+        startDate: '2027-10-13',
+        endDate: '2027-11-01',
+        classes: '১০ম শ্রেণি (এসএসসি)',
+        totalDays: 16,
+        resultDate: '2027-11-10',
+        notes: 'বুধবার ১৩ অক্টোবর ২০২৭ হতে সোমবার ১ নভেম্বর ২০২৭ পর্যন্ত। ফলাফল প্রকাশ: বুধবার ১০ নভেম্বর ২০২৭।'
+      },
+      {
+        id: 'exam-2027-annual',
+        title: 'বার্ষিক পরীক্ষা',
+        startDate: '2027-11-18',
+        endDate: '2027-12-05',
+        classes: '৬ষ্ঠ হতে ৯ম শ্রেণি',
+        totalDays: 15,
+        resultDate: '2027-12-29',
+        notes: 'বৃহস্পতিবার ১৮ নভেম্বর ২০২৭ হতে রবিবার ৫ ডিসেম্বর ২০২৭ পর্যন্ত। ফলাফল প্রকাশ: বুধবার ২৯ ডিসেম্বর ২০২৭।'
+      }
+    ];
+  }
   return [
     {
       id: `exam-${year}-halfyearly`,
@@ -273,12 +348,23 @@ export const isHoliday = async (
   db: Firestore,
   date: string
 ): Promise<Holiday | undefined> => {
-  const holidaysCollection = collection(db, HOLIDAYS_COLLECTION_PATH);
-  const q = query(holidaysCollection, where('date', '==', date));
-  const querySnapshot = await getDocs(q);
-  if (!querySnapshot.empty) {
-    const d = querySnapshot.docs[0];
-    return { id: d.id, ...d.data() } as Holiday;
+  try {
+    const holidaysCollection = collection(db, HOLIDAYS_COLLECTION_PATH);
+    const q = query(holidaysCollection, where('date', '==', date));
+    const querySnapshot = await getDocs(q);
+    if (!querySnapshot.empty) {
+      const d = querySnapshot.docs[0];
+      return { id: d.id, ...d.data() } as Holiday;
+    }
+  } catch {
+    // fallback to default gazette holidays
+  }
+  const yearNum = parseInt(date.slice(0, 4), 10);
+  if (!isNaN(yearNum)) {
+    const def = getDefaultHolidaysForYear(yearNum).find((h) => h.date === date);
+    if (def) {
+      return { id: `default-${date}`, ...def };
+    }
   }
   return undefined;
 };
