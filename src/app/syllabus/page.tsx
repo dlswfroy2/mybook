@@ -323,7 +323,7 @@ export default function SyllabusPage() {
       const title = (gazetteTitle.trim() || gazetteFileName || 'জাতীয় পাঠ্যক্রম প্রজ্ঞাপন').trim();
       await saveCentralGazette(db, {
         academicYear: gazetteScopeYear === 'current' ? sessionYear : 'all',
-        classId: gazetteScopeClass === 'current' ? classId : 'all',
+        classId: gazetteScopeClass === 'current' ? classId : gazetteScopeClass,
         title,
         fileName: gazetteFileName || title,
         pdfUrl: urlToSave,
@@ -690,6 +690,11 @@ export default function SyllabusPage() {
                   <SelectContent className="font-kalpurush border-2 border-black">
                     <SelectItem value="all" className="text-xs font-bold">সকল শ্রেণি</SelectItem>
                     <SelectItem value="current" className="text-xs font-bold">শুধু এই শ্রেণি</SelectItem>
+                    {CLASSES.map((c) => (
+                      <SelectItem key={c.id} value={c.id} className="text-xs font-bold">
+                        {c.label} শ্রেণি
+                      </SelectItem>
+                    ))}
                   </SelectContent>
                 </Select>
 
