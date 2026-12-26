@@ -2922,6 +2922,34 @@ export default function RoutinesPage() {
     });
     const [dateRoutineRows, setDateRoutineRows] = useState<DateRoutineRow[]>([]);
     const [standaloneRoutine, setStandaloneRoutine] = useState<StandaloneClassRoutine | null>(null);
+    const [selectedDateMonth, setSelectedDateMonth] = useState<string>('all');
+
+    const routineMonthOptions = [
+        { value: '01', label: 'জানুয়ারি' },
+        { value: '02', label: 'ফেব্রুয়ারি' },
+        { value: '03', label: 'মার্চ' },
+        { value: '04', label: 'এপ্রিল' },
+        { value: '05', label: 'মে' },
+        { value: '06', label: 'জুন' },
+        { value: '07', label: 'জুলাই' },
+        { value: '08', label: 'আগস্ট' },
+        { value: '09', label: 'সেপ্টেম্বর' },
+        { value: '10', label: 'অক্টোবর' },
+        { value: '11', label: 'নভেম্বর' },
+        { value: '12', label: 'ডিসেম্বর' },
+    ];
+
+    const extractMonthFromDateStr = (dateStr?: string): string => {
+        if (!dateStr) return '';
+        const clean = dateStr.trim();
+        const isoMatch = clean.match(/^d{4}-(d{2})-d{2}/);
+        if (isoMatch) return isoMatch[1];
+        const parsed = new Date(clean.replace(/-/g, '/'));
+        if (!isNaN(parsed.getTime())) {
+            return String(parsed.getMonth() + 1).padStart(2, '0');
+        }
+        return '';
+    };
 
     const activeColumns = useMemo(() => {
         if (routineScope === 'standalone' && standaloneRoutine) {
@@ -3746,8 +3774,8 @@ export default function RoutinesPage() {
                                         <div className="space-y-6">
                                             {/* Dropdowns for View, Scope, and Format */}
                                             <div className="flex flex-col gap-4 bg-gradient-to-r from-slate-50 to-indigo-50/40 p-4 rounded-2xl border border-slate-200 shadow-xs no-print">
-                                                <div className="grid grid-cols-1 sm:grid-cols-2 lg:flex lg:flex-wrap items-end gap-3 lg:gap-4">
-                                                    <div className="w-full lg:w-auto">
+                                                <div className={cn("grid grid-cols-1 sm:grid-cols-2 items-end gap-3", routineFormat === 'date' ? "lg:grid-cols-4" : "lg:grid-cols-3")}>
+                                                    <div className="w-full min-w-0">
                                                         <Label className="text-[11px] font-black text-slate-500 uppercase tracking-wider block">
                                                             রুটিন ভিউ / শ্রেণি নির্বাচন:
                                                         </Label>
@@ -3760,7 +3788,7 @@ export default function RoutinesPage() {
                                                                 }
                                                             }}
                                                         >
-                                                            <SelectTrigger className="w-full lg:w-[230px] h-10 mt-1 font-black text-sm bg-white border-2 border-primary/40 rounded-xl shadow-xs">
+                                                            <SelectTrigger className="w-full w-full h-10 mt-1 font-black text-sm bg-white border-2 border-primary/40 rounded-xl shadow-xs">
                                                                 <SelectValue placeholder="শ্রেণি নির্বাচন করুন" />
                                                             </SelectTrigger>
                                                             <SelectContent className="font-kalpurush">
@@ -3778,7 +3806,7 @@ export default function RoutinesPage() {
                                                         </Select>
                                                     </div>
 
-                                                    <div className="w-full lg:w-auto">
+                                                    <div className="w-full min-w-0">
                                                         <Label className="text-[11px] font-black text-slate-500 uppercase tracking-wider block">
                                                             রুটিনের ধরন:
                                                         </Label>
@@ -3808,7 +3836,7 @@ export default function RoutinesPage() {
                                                                 }
                                                             }}
                                                         >
-                                                            <SelectTrigger className="w-full lg:w-[250px] h-10 mt-1 font-black text-sm bg-white border-2 border-indigo-300 rounded-xl shadow-xs">
+                                                            <SelectTrigger className="w-full w-full h-10 mt-1 font-black text-sm bg-white border-2 border-indigo-300 rounded-xl shadow-xs">
                                                                 <SelectValue />
                                                             </SelectTrigger>
                                                             <SelectContent className="font-kalpurush">
@@ -3822,7 +3850,7 @@ export default function RoutinesPage() {
                                                         </Select>
                                                     </div>
 
-                                                    <div className="w-full sm:col-span-2 lg:col-span-1 lg:w-auto">
+                                                    <div className="w-full min-w-0">
                                                         <Label className="text-[11px] font-black text-slate-500 uppercase tracking-wider block">
                                                             রুটিন তৈরির পদ্ধতি:
                                                         </Label>
@@ -3866,7 +3894,7 @@ export default function RoutinesPage() {
                                                                 }
                                                             }}
                                                         >
-                                                            <SelectTrigger className="w-full lg:w-[220px] h-10 mt-1 font-black text-sm bg-white border-2 border-emerald-300 rounded-xl shadow-xs">
+                                                            <SelectTrigger className="w-full w-full h-10 mt-1 font-black text-sm bg-white border-2 border-emerald-300 rounded-xl shadow-xs">
                                                                 <SelectValue />
                                                             </SelectTrigger>
                                                             <SelectContent className="font-kalpurush">
@@ -3879,6 +3907,39 @@ export default function RoutinesPage() {
                                                             </SelectContent>
                                                         </Select>
                                                     </div>
+
+                                                    {routineFormat === 'date' && (() => {
+                                                        const rawDateRowsForCount = routineScope === 'standalone' && standaloneRoutine
+                                                            ? (standaloneRoutine.dateRows || [])
+                                                            : dateRoutineRows;
+                                                        const monthCounts: Record<string, number> = {};
+                                                        rawDateRowsForCount.forEach(r => {
+                                                            const m = extractMonthFromDateStr(r.date);
+                                                            if (m) monthCounts[m] = (monthCounts[m] || 0) + 1;
+                                                        });
+                                                        return (
+                                                            <div className="w-full min-w-0">
+                                                                <Label className="text-[11px] font-black text-emerald-700 uppercase tracking-wider block">
+                                                                    মাসের নাম:
+                                                                </Label>
+                                                                <Select value={selectedDateMonth} onValueChange={setSelectedDateMonth}>
+                                                                    <SelectTrigger className="w-full w-full h-10 mt-1 font-black text-sm bg-white border-2 border-emerald-400 rounded-xl shadow-xs">
+                                                                        <SelectValue placeholder="মাস নির্বাচন করুন" />
+                                                                    </SelectTrigger>
+                                                                    <SelectContent className="font-kalpurush max-h-72">
+                                                                        <SelectItem value="all" className="font-black py-2">
+                                                                            🗓️ সকল মাস ({toBengaliNumber(rawDateRowsForCount.length)})
+                                                                        </SelectItem>
+                                                                        {routineMonthOptions.map(m => (
+                                                                            <SelectItem key={m.value} value={m.value} className="font-bold py-1.5">
+                                                                                {m.label}{monthCounts[m.value] ? ` (${toBengaliNumber(monthCounts[m.value])}টি)` : ''}
+                                                                            </SelectItem>
+                                                                        ))}
+                                                                    </SelectContent>
+                                                                </Select>
+                                                            </div>
+                                                        );
+                                                    })()}
                                                 </div>
 
                                                 {routineScope === 'standalone' && selectedClassFilter !== 'all' && standaloneRoutine && (
@@ -3898,17 +3959,20 @@ export default function RoutinesPage() {
                                                 )}
                                             </div>
 
-                                            {routineFormat === 'date' ? (
+                                            {routineFormat === 'date' ? (() => {
+                                                const allMappedDateRows = routineScope === 'standalone' && standaloneRoutine
+                                                    ? standaloneRoutine.dateRows.map(r => ({
+                                                        id: r.id,
+                                                        date: r.date,
+                                                        classes: { [selectedClassFilter]: r.periods }
+                                                    }))
+                                                    : dateRoutineRows;
+                                                const filteredDateRows = selectedDateMonth === 'all'
+                                                    ? allMappedDateRows
+                                                    : allMappedDateRows.filter(r => extractMonthFromDateStr(r.date) === selectedDateMonth);
+                                                return (
                                                 <DateRoutineTable
-                                                    rows={
-                                                        routineScope === 'standalone' && standaloneRoutine
-                                                            ? standaloneRoutine.dateRows.map(r => ({
-                                                                id: r.id,
-                                                                date: r.date,
-                                                                classes: { [selectedClassFilter]: r.periods }
-                                                            }))
-                                                            : dateRoutineRows
-                                                    }
+                                                    rows={filteredDateRows}
                                                     selectedClass={selectedClassFilter}
                                                     isEditMode={isEditMode}
                                                     columns={activeColumns}
@@ -3986,7 +4050,13 @@ export default function RoutinesPage() {
 
                                                         const insertAndAutoIncrement = (currentRows: any[], isStandalone: boolean) => {
                                                             let baseRows = [...currentRows];
-                                                            const atIndex = (insertAfterIndex !== undefined && insertAfterIndex >= 0) ? insertAfterIndex + 1 : baseRows.length;
+                                                            let resolvedAfterIdx = insertAfterIndex;
+                                                            if (selectedDateMonth !== 'all' && insertAfterIndex !== undefined && insertAfterIndex >= 0) {
+                                                                const targetRowId = filteredDateRows[insertAfterIndex]?.id;
+                                                                const realIdx = targetRowId ? baseRows.findIndex(r => r.id === targetRowId) : -1;
+                                                                if (realIdx !== -1) resolvedAfterIdx = realIdx;
+                                                            }
+                                                            const atIndex = (resolvedAfterIdx !== undefined && resolvedAfterIdx >= 0) ? resolvedAfterIdx + 1 : baseRows.length;
                                                             
                                                             // Find reference date from prior row
                                                             let refDateStr = '';
@@ -4005,7 +4075,9 @@ export default function RoutinesPage() {
                                                                 }
                                                             }
 
-                                                            let newRowDate = format(new Date(), 'yyyy-MM-dd');
+                                                            let newRowDate = selectedDateMonth !== 'all'
+                                                                ? `${selectedYear}-${selectedDateMonth}-01`
+                                                                : format(new Date(), 'yyyy-MM-dd');
                                                             if (refDateStr) {
                                                                 const parsed = new Date(refDateStr.replace(/-/g, '/'));
                                                                 if (!isNaN(parsed.getTime())) {
@@ -4071,7 +4143,8 @@ export default function RoutinesPage() {
                                                     subjectLimitsMap={subjectLimitsMap}
                                                     allowDefaultTeacherFallback={allowDefaultTeacherFallback}
                                                 />
-                                            ) : (
+                                                );
+                                            })() : (
                                                 <CombinedRoutineTable 
                                                     routineData={
                                                         routineScope === 'standalone' && standaloneRoutine
@@ -4445,13 +4518,16 @@ export default function RoutinesPage() {
                 }
                 if (colPages.length === 0) colPages.push([]);
 
-                const activeDateRows = routineScope === 'standalone' && standaloneRoutine
+                const rawPrintDateRows = routineScope === 'standalone' && standaloneRoutine
                     ? (standaloneRoutine.dateRows || []).map(r => ({
                         id: r.id,
                         date: r.date,
                         classes: { [selectedClassFilter]: r.periods }
                     }))
                     : dateRoutineRows;
+                const activeDateRows = selectedDateMonth === 'all'
+                    ? rawPrintDateRows
+                    : rawPrintDateRows.filter(r => extractMonthFromDateStr(r.date) === selectedDateMonth);
 
                 const activeDayData = routineScope === 'standalone' && standaloneRoutine
                     ? { [selectedClassFilter]: standaloneRoutine.dayData || {} }
@@ -4510,6 +4586,47 @@ export default function RoutinesPage() {
                         return origIdx >= 0 ? (periods[origIdx] || '') : '';
                     });
 
+                // Compute subject-wise class count for the printed routine
+                const subjectCountsMap = new Map<string, number>();
+                const periodIndices = activeColumns
+                    .map((col, idx) => (col.type === 'period' ? idx : -1))
+                    .filter(idx => idx >= 0);
+
+                if (routineFormat === 'date') {
+                    activeDateRows.forEach(r => {
+                        activeClasses.forEach(cls => {
+                            const periods = r.classes?.[cls] || [];
+                            periodIndices.forEach(pIdx => {
+                                const raw = (periods[pIdx] || '').trim();
+                                if (!raw) return;
+                                const subName = raw.split(' - ')[0].trim();
+                                if (subName) {
+                                    subjectCountsMap.set(subName, (subjectCountsMap.get(subName) || 0) + 1);
+                                }
+                            });
+                        });
+                    });
+                } else {
+                    activeDays.forEach(day => {
+                        activeClasses.forEach(cls => {
+                            const periods = activeDayData?.[cls]?.[day] || [];
+                            periodIndices.forEach(pIdx => {
+                                const raw = (periods[pIdx] || '').trim();
+                                if (!raw) return;
+                                const subName = raw.split(' - ')[0].trim();
+                                if (subName) {
+                                    subjectCountsMap.set(subName, (subjectCountsMap.get(subName) || 0) + 1);
+                                }
+                            });
+                        });
+                    });
+                }
+
+                const subjectSummaryList = Array.from(subjectCountsMap.entries())
+                    .map(([subject, count]) => ({ subject, count }))
+                    .sort((a, b) => b.count - a.count || a.subject.localeCompare(b.subject, 'bn'));
+                const totalSubjectClasses = subjectSummaryList.reduce((acc, s) => acc + s.count, 0);
+
                 return (
                     <>
                         <div className="printable-area routine-print-container text-black bg-white hidden print:block p-0 font-kalpurush w-full">
@@ -4550,6 +4667,7 @@ export default function RoutinesPage() {
                                                             ? `সমন্বিত ক্লাস রুটিন - ${toBengaliNumber(selectedYear)}` 
                                                             : `${classNamesMap[selectedClassFilter] || selectedClassFilter} শ্রেণির ক্লাস রুটিন - ${toBengaliNumber(selectedYear)}`
                                                     }
+                                                    {routineFormat === 'date' && selectedDateMonth !== 'all' ? ` (${routineMonthOptions.find(m => m.value === selectedDateMonth)?.label || ''})` : ''}
                                                     {colPages.length > 1 ? ` (অংশ ${toBengaliNumber(pageIdx + 1)})` : ''}
                                                 </h2>
                                             </div>
@@ -4573,7 +4691,7 @@ export default function RoutinesPage() {
                                             ) : (
                                                 <CombinedRoutineTable 
                                                     routineData={mappedDayData} 
-                                                    conflicts={routineScope === 'standalone' ? standaloneDisplayConflicts : displayConflicts} 
+                                                    conflicts={{ teacherClashes: new Set(), consecutiveClassClashes: new Set(), breakClashes: new Set(), subjectRepetitionClashes: new Set(), teacherSubjectMismatchClashes: new Set() }} 
                                                     isEditMode={false} 
                                                     onCellChange={() => {}} 
                                                     teacherColorMap={teacherColorMap} 
@@ -4587,6 +4705,24 @@ export default function RoutinesPage() {
                                                 />
                                             )}
                                         </div>
+                                        {pageIdx === colPages.length - 1 && subjectSummaryList.length > 0 && (
+                                            <div className="mt-2.5 bg-white">
+                                                <div className="text-[10px] font-black text-black mb-1">
+                                                    বিষয়ভিত্তিক ক্লাস সংখ্যা (মোট: {toBengaliNumber(totalSubjectClasses)}টি ক্লাস):
+                                                </div>
+                                                <div className="grid grid-cols-3 sm:grid-cols-4 gap-1.5">
+                                                    {subjectSummaryList.map((item) => (
+                                                        <div
+                                                            key={item.subject}
+                                                            className="flex items-center justify-between border border-black px-2 py-0.5 text-[9.5px] bg-white text-black"
+                                                        >
+                                                            <span className="font-bold truncate pr-1">{item.subject}</span>
+                                                            <span className="font-black shrink-0">{toBengaliNumber(item.count)}টি</span>
+                                                        </div>
+                                                    ))}
+                                                </div>
+                                            </div>
+                                        )}
                                         <footer className="mt-3 flex justify-between border-t border-black pt-1.5">
                                             <div className="w-40 border-t border-black text-center font-bold text-[10px] pt-0.5">রুটিন কমিটির স্বাক্ষর</div>
                                             <div className="w-40 border-t border-black text-center font-bold text-[10px] pt-0.5">প্রধান শিক্ষকের স্বাক্ষর</div>
@@ -4616,6 +4752,31 @@ export default function RoutinesPage() {
                                 }
                                 .routine-print-container {
                                     width: 100% !important;
+                                    background: #ffffff !important;
+                                    color: #000000 !important;
+                                }
+                                .routine-print-container *,
+                                .routine-print-container table,
+                                .routine-print-container thead,
+                                .routine-print-container tbody,
+                                .routine-print-container tr,
+                                .routine-print-container th,
+                                .routine-print-container td,
+                                .routine-print-container div,
+                                .routine-print-container span {
+                                    background-color: #ffffff !important;
+                                    background-image: none !important;
+                                    color: #000000 !important;
+                                    box-shadow: none !important;
+                                    outline: none !important;
+                                    --tw-ring-shadow: 0 0 #0000 !important;
+                                }
+                                .routine-print-container table,
+                                .routine-print-container th,
+                                .routine-print-container td,
+                                .routine-print-container tr,
+                                .routine-print-container header {
+                                    border-color: #000000 !important;
                                 }
                                 .routine-print-page {
                                     width: 100% !important;
