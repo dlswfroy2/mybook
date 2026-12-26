@@ -1478,40 +1478,44 @@ export default function SyllabusPage() {
               </div>
 
               {centralGazettes.length > 0 && (
-                <div className="pt-1.5 border-t border-indigo-200 flex flex-wrap gap-1.5">
-                  {centralGazettes.map((g) => (
-                    <div
-                      key={g.id}
-                      className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md border text-[10px] font-bold ${
-                        g.active ? 'bg-white border-emerald-400 text-emerald-900' : 'bg-slate-100 border-slate-300 text-slate-500'
-                      }`}
-                    >
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          if (!db) return;
-                          await toggleCentralGazette(db, g.id, !g.active);
-                          reloadCentralGazettes();
-                        }}
-                        className="cursor-pointer font-black"
-                        title={g.active ? 'নিষ্ক্রিয় করতে ক্লিক করুন' : 'সক্রিয় করতে ক্লিক করুন'}
+                <div className="pt-1.5 border-t border-indigo-200 space-y-1">
+                  <div className="text-[10px] font-black text-indigo-900">
+                    টিক দেওয়া প্রজ্ঞাপন অনুযায়ী মানবণ্টন ও সিলেবাস তৈরি হবে ({toBengaliNumber(centralGazettes.filter((g) => g.active).length)}/{toBengaliNumber(centralGazettes.length)} সক্রিয়):
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {centralGazettes.map((g) => (
+                      <div
+                        key={g.id}
+                        className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-md border text-[11px] font-bold ${
+                          g.active ? 'bg-emerald-50 border-emerald-500 text-emerald-950' : 'bg-white border-slate-300 text-slate-500'
+                        }`}
                       >
-                        {g.active ? '✓' : '○'} {g.title}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          if (!db) return;
-                          await deleteCentralGazette(db, g.id);
-                          reloadCentralGazettes();
-                        }}
-                        className="text-rose-500 hover:text-rose-700"
-                        title="মুছে ফেলুন"
-                      >
-                        <Trash2 className="w-2.5 h-2.5" />
-                      </button>
-                    </div>
-                  ))}
+                        <label className="inline-flex items-center gap-1.5 cursor-pointer font-black select-none">
+                          <Checkbox
+                            checked={g.active}
+                            onCheckedChange={async (checked) => {
+                              if (!db) return;
+                              await toggleCentralGazette(db, g.id, Boolean(checked));
+                              reloadCentralGazettes();
+                            }}
+                          />
+                          <span>{g.title}</span>
+                        </label>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            if (!db) return;
+                            await deleteCentralGazette(db, g.id);
+                            reloadCentralGazettes();
+                          }}
+                          className="text-rose-500 hover:text-rose-700 ml-0.5"
+                          title="মুছে ফেলুন"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
                 </div>
               )}
             </div>
