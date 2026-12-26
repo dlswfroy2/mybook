@@ -265,13 +265,6 @@ export default function SyllabusPage() {
   }, [allClassSyllabi, multiPlanQueue, subject, examName]);
 
   // All saved syllabi for the same class + same subject across all exams (ordered by examOptions)
-  const subjectAllExamSyllabi = useMemo(() => {
-    const list = allClassSyllabi.filter((s) => s.subjectName === subject);
-    return [...list].sort((a, b) => {
-      return sequentialExamRank(a.examName) - sequentialExamRank(b.examName);
-    });
-  }, [allClassSyllabi, subject, examOptions]);
-
   const sequentialExamRank = (ex: string): number => {
     if (/১ম সাময়িক/.test(ex)) return 1;
     if (/অর্ধ-বার্ষিক|অর্ধবার্ষিক/.test(ex)) return 2;
@@ -283,6 +276,15 @@ export default function SyllabusPage() {
     if (/সম্পূর্ণ বছরের/.test(ex)) return 8;
     return 99;
   };
+
+  const subjectAllExamSyllabi = useMemo(() => {
+    const list = allClassSyllabi.filter((s) => s.subjectName === subject);
+    return [...list].sort((a, b) => {
+      return sequentialExamRank(a.examName) - sequentialExamRank(b.examName);
+    });
+  }, [allClassSyllabi, subject, examOptions]);
+
+
 
   const allClassSubjectsGrouped = useMemo(() => {
     const map = new Map<string, Syllabus[]>();
@@ -308,6 +310,38 @@ export default function SyllabusPage() {
 
   const cleanFocusText = (txt?: string) =>
     (txt || '').replace(/\(?\s*আনুমানিক\s*[০-৯0-9]+\s*কর্মদিবস\s*\)?/g, '').replace(/\s{2,}/g, ' ').trim();
+
+  const combinedMonthlyPlan = useMemo(() => {
+    if (!(showCombinedExams && subjectAllExamSyllabi.length > 1)) return monthlyPlan;
+    const monthOrder = [
+      'জানুয়ারি', 'ফেব্রুয়ারি', 'মার্চ', 'এপ্রিল', 'মে', 'জুন',
+      'জুলাই', 'আগস্ট', 'সেপ্টেম্বর', 'অক্টোবর', 'নভেম্বর', 'ডিসেম্বর',
+    ];
+    const map = new Map<string, { month: string; chapters: string[]; focusParts: string[] }>();
+    subjectAllExamSyllabi.forEach((exItem) => {
+      (exItem.monthlyPlan || []).forEach((mp) => {
+        const mKey = (mp.month || '').trim();
+        if (!mKey) return;
+        const entry = map.get(mKey) || { month: mKey, chapters: [], focusParts: [] };
+        (mp.chapters || []).forEach((ch) => {
+          if (!entry.chapters.includes(ch)) entry.chapters.push(ch);
+        });
+        const f = cleanFocusText(mp.focus);
+        if (f && !entry.focusParts.includes(f)) entry.focusParts.push(f);
+        map.set(mKey, entry);
+      });
+    });
+    const list = Array.from(map.values()).map((e) => ({
+      month: e.month,
+      chapters: e.chapters,
+      focus: e.focusParts.join(' • '),
+    }));
+    const rankMonth = (m: string) => {
+      const idx = monthOrder.findIndex((name) => m.includes(name));
+      return idx === -1 ? 99 : idx;
+    };
+    return list.sort((a, b) => rankMonth(a.month) - rankMonth(b.month));
+  }, [showCombinedExams, subjectAllExamSyllabi, monthlyPlan]);
 
   useEffect(() => {
     setTimePeriod(getDefaultTimePeriod(examName));
@@ -1954,63 +1988,68 @@ export default function SyllabusPage() {
               </div>
             </div>
 
-            {allClassSubjectsGrouped.map((grp, grpIdx) => (
-              <div key={grp.subjectName} className="space-y-2 border-b-2 border-dashed border-slate-400 pb-4 last:border-b-0 break-inside-avoid">
-                <h3 className="text-sm font-black bg-slate-100 border border-black px-3 py-1.5 text-black">
-                  {toBengaliNumber(grpIdx + 1)}. বিষয়: {grp.subjectName}
-                </h3>
-                <table className="w-full border-collapse text-xs">
-                  <thead>
-                    <tr className="bg-slate-50">
-                      <th className="border border-black p-2 w-36 text-left">পরীক্ষার নাম</th>
-                      <th className="border border-black p-2 w-32 text-center">সম্ভাব্য তারিখ (শুরু–শেষ)</th>
-                      <th className="border border-black p-2 text-left">নির্ধারিত অধ্যায় ও টপিক</th>
-                      <th className="border border-black p-2 w-36 text-left">পূর্ণমান ও কাঠামো</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {grp.exams.map((exItem) => {
-                      const defDates = resolveTermDates(exItem.examName, sessionYear, classId);
-                      const startDt = exItem.termBreakdown?.find((t) => t.examStartDate)?.examStartDate || defDates.startDate;
-                      const endDt = exItem.termBreakdown?.find((t) => t.examEndDate)?.examEndDate || defDates.endDate;
-                      return (
-                        <tr key={exItem.id || exItem.examName}>
-                          <td className="border border-black p-2 font-black align-top">{exItem.examName}</td>
-                          <td className="border border-black p-2 text-center font-bold align-top">
-                            {startDt ? (
-                              <div>
-                                <div>{toBengaliNumber(startDt)}</div>
-                                {endDt && <div className="text-[10px] text-slate-600">থেকে {toBengaliNumber(endDt)}</div>}
-                              </div>
-                            ) : (
-                              'নির্ধারিত হয়নি'
-                            )}
-                          </td>
-                          <td className="border border-black p-2 space-y-1 align-top">
-                            {(exItem.chapters || []).map((ch, cIdx) => (
-                              <div key={ch}>
-                                <span className="font-black">{toBengaliNumber(cIdx + 1)}. {ch}</span>
-                                {(exItem.chapterTopics?.[ch]?.length ?? 0) > 0 && (
-                                  <span className="text-slate-700"> — {exItem.chapterTopics?.[ch]?.join(', ')}</span>
-                                )}
-                              </div>
-                            ))}
-                          </td>
-                          <td className="border border-black p-2 align-top">
-                            <div className="font-black">পূর্ণমান: {toBengaliNumber(exItem.totalMarks || 100)}</div>
-                            {(exItem.marksDistribution || []).map((m, mi) => (
-                              <div key={mi} className="text-[11px] text-slate-700">
-                                • {m.label}: {toBengaliNumber(m.marks)}
-                              </div>
-                            ))}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            ))}
+            {allClassSubjectsGrouped.map((grp, grpIdx) => {
+              const primaryMarksItem = grp.exams.find((e) => (e.marksDistribution?.length ?? 0) > 0) || grp.exams[0];
+              const subjMarks = primaryMarksItem?.totalMarks || 100;
+              const subjDist = primaryMarksItem?.marksDistribution || [];
+              return (
+                <div key={grp.subjectName} className="space-y-2 border-b-2 border-dashed border-slate-400 pb-4 last:border-b-0 break-inside-avoid">
+                  <div className="bg-slate-100 border border-black px-3 py-1.5 text-black flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="text-sm font-black">
+                      {toBengaliNumber(grpIdx + 1)}. বিষয়: {grp.subjectName}
+                    </h3>
+                    <div className="text-[11px] font-bold">
+                      পূর্ণমান: {toBengaliNumber(subjMarks)}
+                      {subjDist.length > 0 && (
+                        <span> ({subjDist.map((m) => `${m.label}: ${toBengaliNumber(m.marks)}`).join(' | ')})</span>
+                      )}
+                    </div>
+                  </div>
+                  <table className="w-full border-collapse text-xs">
+                    <thead>
+                      <tr className="bg-slate-50">
+                        <th className="border border-black p-2 w-40 text-left">পরীক্ষার নাম</th>
+                        <th className="border border-black p-2 w-36 text-center">সম্ভাব্য তারিখ (শুরু–শেষ)</th>
+                        <th className="border border-black p-2 text-left">নির্ধারিত অধ্যায় ও টপিক</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {grp.exams.map((exItem) => {
+                        const defDates = resolveTermDates(exItem.examName, sessionYear, classId);
+                        const startDt = exItem.termBreakdown?.find((t) => t.examStartDate)?.examStartDate || defDates.startDate;
+                        const endDt = exItem.termBreakdown?.find((t) => t.examEndDate)?.examEndDate || defDates.endDate;
+                        return (
+                          <tr key={exItem.id || exItem.examName}>
+                            <td className="border border-black p-2 font-black align-top">{exItem.examName}</td>
+                            <td className="border border-black p-2 text-center font-bold align-top">
+                              {startDt ? (
+                                <div>
+                                  <div>{toBengaliNumber(startDt)}</div>
+                                  {endDt && <div className="text-[10px] text-slate-600">থেকে {toBengaliNumber(endDt)}</div>}
+                                </div>
+                              ) : (
+                                'নির্ধারিত হয়নি'
+                              )}
+                            </td>
+                            <td className="border border-black p-2 align-top leading-relaxed">
+                              {(exItem.chapters || []).map((ch, cIdx) => (
+                                <span key={ch} className="inline">
+                                  <span className="font-black">{toBengaliNumber(cIdx + 1)}. {ch}</span>
+                                  {(exItem.chapterTopics?.[ch]?.length ?? 0) > 0 && (
+                                    <span className="text-slate-700"> ({exItem.chapterTopics?.[ch]?.join(', ')})</span>
+                                  )}
+                                  {cIdx < (exItem.chapters?.length || 0) - 1 ? <span className="mx-1.5 text-slate-400">•</span> : null}
+                                </span>
+                              ))}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              );
+            })}
           </div>
         ) : (
           <>
@@ -2049,9 +2088,8 @@ export default function SyllabusPage() {
                 <thead>
                   <tr className="bg-slate-100">
                     <th className="border border-black p-2 w-40 text-left">পরীক্ষার নাম</th>
-                    <th className="border border-black p-2 w-32 text-center">সম্ভাব্য তারিখ (শুরু–শেষ)</th>
+                    <th className="border border-black p-2 w-36 text-center">সম্ভাব্য তারিখ (শুরু–শেষ)</th>
                     <th className="border border-black p-2 text-left">নির্ধারিত অধ্যায় ও টপিক</th>
-                    <th className="border border-black p-2 w-36 text-left">পূর্ণমান ও কাঠামো</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -2074,22 +2112,15 @@ export default function SyllabusPage() {
                             'নির্ধারিত হয়নি'
                           )}
                         </td>
-                        <td className="border border-black p-2 space-y-1 align-top">
+                        <td className="border border-black p-2 align-top leading-relaxed">
                           {(exItem.chapters || []).map((ch, idx) => (
-                            <div key={ch}>
+                            <span key={ch} className="inline">
                               <span className="font-black">{toBengaliNumber(idx + 1)}. {ch}</span>
                               {(exItem.chapterTopics?.[ch]?.length ?? 0) > 0 && (
-                                <span className="text-slate-700"> — {exItem.chapterTopics?.[ch]?.join(', ')}</span>
+                                <span className="text-slate-700"> ({exItem.chapterTopics?.[ch]?.join(', ')})</span>
                               )}
-                            </div>
-                          ))}
-                        </td>
-                        <td className="border border-black p-2 align-top">
-                          <div className="font-black">পূর্ণমান: {toBengaliNumber(exItem.totalMarks || 100)}</div>
-                          {(exItem.marksDistribution || []).map((m, mi) => (
-                            <div key={mi} className="text-[11px] text-slate-700">
-                              • {m.label}: {toBengaliNumber(m.marks)}
-                            </div>
+                              {idx < (exItem.chapters?.length || 0) - 1 ? <span className="mx-1.5 text-slate-400">•</span> : null}
+                            </span>
                           ))}
                         </td>
                       </tr>
@@ -2142,8 +2173,8 @@ export default function SyllabusPage() {
           </div>
         )}
 
-        {/* Term-wise Exam Breakdown Table */}
-        {termBreakdown.some((t) => t.termName || (t.chapters && t.chapters.length > 0)) && (
+        {/* Term-wise Exam Breakdown Table (only when viewing single exam; combined view already shows all exams above) */}
+        {!(showCombinedExams && subjectAllExamSyllabi.length > 1) && termBreakdown.some((t) => t.termName || (t.chapters && t.chapters.length > 0)) && (
           <div>
             <h3 className="text-sm font-black mb-1.5 text-black">পরীক্ষাভিত্তিক সিলেবাস বিভাজন ও শুরুর তারিখ:</h3>
             <table className="w-full border-collapse text-xs">
@@ -2184,7 +2215,7 @@ export default function SyllabusPage() {
         )}
 
         {/* Monthly Plan Table */}
-        {monthlyPlan.length > 0 && (
+        {combinedMonthlyPlan.length > 0 && (
           <div>
             <h3 className="text-sm font-black mb-1.5 text-black">২. মাসভিত্তিক পাঠ-বিভাজন:</h3>
             <table className="w-full border-collapse text-xs">
@@ -2196,7 +2227,7 @@ export default function SyllabusPage() {
                 </tr>
               </thead>
               <tbody>
-                {monthlyPlan.map((mp, i) => (
+                {combinedMonthlyPlan.map((mp, i) => (
                   <tr key={i}>
                     <td className="border border-black p-2 font-black">{mp.month}</td>
                     <td className="border border-black p-2">{(mp.chapters || []).join(', ')}</td>

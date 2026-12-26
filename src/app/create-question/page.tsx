@@ -419,6 +419,18 @@ function CreateQuestionContent() {
           section: meta.currentSection
         }));
 
+        const syncedChList = aiAssistantChapters.length > 0 ? aiAssistantChapters : splitChapterList(aiAssistantChapter);
+        const syncedChapterText = syncedChList.length > 0 ? syncedChList.join(', ') : aiAssistantChapter;
+        setMeta(prev => ({
+          ...prev,
+          classId: aiAssistantClassId || prev.classId,
+          subject: aiAssistantSubject || prev.subject,
+          chapter: syncedChapterText || prev.chapter,
+        }));
+        if (syncedChList.length > 0) {
+          setSelectedChapters(syncedChList);
+        }
+
         if (activeSet === 'B') {
           const updatedB = [...questionsB, ...newQList];
           setQuestionsB(updatedB);
