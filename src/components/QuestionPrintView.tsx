@@ -4116,10 +4116,11 @@ export function QuestionPrintView({
                     (printSettings.showWatermarkText && printSettings.watermarkText?.trim())
                   ) && (
                     <div
-                      className="absolute inset-0 flex flex-col items-center justify-center gap-3 pointer-events-none z-0 overflow-hidden"
+                      className="absolute inset-0 flex flex-col items-center justify-center gap-3 pointer-events-none z-20 overflow-hidden mix-blend-multiply"
                       style={{
                         opacity: (printSettings.watermarkOpacity || 15) / 100,
                         transform: `rotate(${printSettings.watermarkRotation ?? -30}deg)`,
+                        mixBlendMode: 'multiply',
                       }}
                     >
                       {printSettings.showWatermarkLogo && printSettings.watermarkImageUrl && (
