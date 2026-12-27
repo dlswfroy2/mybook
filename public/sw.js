@@ -1,5 +1,5 @@
-// Service Worker for Top Grade Tutorials PWA (Instant Offline & Online Cache)
-const CACHE_NAME = 'topgrade-cache-v3';
+// Service Worker for Top Grade Tutorials PWA (Network-First pages, Offline Cache)
+const CACHE_NAME = 'topgrade-cache-v4';
 const PRECACHE_ASSETS = [
   '/',
   '/manifest.json',
@@ -63,33 +63,33 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // For navigation (page load) requests: fast Cache-first/Stale-While-Revalidate if cached,
-  // or Network with 2.5s timeout fallback to cache so low-end/offline devices open instantly.
-  if (event.request.mode === 'navigate') {
+  // For navigation (page load) requests and Next.js RSC payloads:
+  // Network-First so new deployments appear immediately, with cache fallback when offline.
+  const isRscRequest =
+    url.origin === self.location.origin &&
+    (url.searchParams.has('_rsc') || event.request.headers.get('RSC') === '1');
+
+  if (event.request.mode === 'navigate' || isRscRequest) {
     event.respondWith(
-      caches.match(event.request).then((cachedResponse) => {
-        const networkFetch = fetch(event.request)
-          .then((response) => {
-            if (response && response.status === 200) {
-              const responseClone = response.clone();
-              caches.open(CACHE_NAME).then((cache) => {
-                cache.put(event.request, responseClone);
-              });
+      fetch(event.request)
+        .then((response) => {
+          if (response && response.status === 200) {
+            const responseClone = response.clone();
+            caches.open(CACHE_NAME).then((cache) => {
+              cache.put(event.request, responseClone);
+            });
+          }
+          return response;
+        })
+        .catch(() =>
+          caches.match(event.request).then((cachedResponse) => {
+            if (cachedResponse) return cachedResponse;
+            if (event.request.mode === 'navigate') {
+              return caches.match('/').then((rootRes) => rootRes || Response.error());
             }
-            return response;
+            return Response.error();
           })
-          .catch(() => null);
-
-        if (cachedResponse) {
-          event.waitUntil(networkFetch);
-          return cachedResponse;
-        }
-
-        return networkFetch.then((netRes) => {
-          if (netRes) return netRes;
-          return caches.match('/').then((rootRes) => rootRes || Response.error());
-        });
-      })
+        )
     );
     return;
   }
@@ -115,7 +115,7 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // For static assets & Next.js chunks/RSC payloads: Stale-While-Revalidate
+  // For static assets (hashed Next.js chunks, fonts, icons): Stale-While-Revalidate
   event.respondWith(
     caches.match(event.request).then((cachedResponse) => {
       const fetchPromise = fetch(event.request)
