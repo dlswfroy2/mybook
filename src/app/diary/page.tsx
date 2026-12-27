@@ -79,6 +79,11 @@ const ENTRY_TYPE_META: Record<EntryType, { label: string; shortLabel: string; ba
   'exam-suggestion': { label: '🎯 পরীক্ষার সাজেশন (Suggestion)', shortLabel: 'সাজেশন', badgeClass: 'bg-purple-100 text-purple-900 border-purple-400', icon: '🎯' },
 };
 
+const isWeeklyExamDiaryEntry = (entry: any) =>
+  String(entry?.coveredPortion || '').includes('সাপ্তাহিক পরীক্ষা') ||
+  (Array.isArray(entry?.lessonTypes) && entry.lessonTypes.includes('সাপ্তাহিক পরীক্ষা')) ||
+  String(entry?.notes || '').includes('সাপ্তাহিক পরীক্ষা');
+
 const getLessonTypeOptions = (subject: string): string[] => {
   if (!subject) return [];
   const norm = normalizeSubjectName(subject);
@@ -267,7 +272,8 @@ export default function TeacherDiaryPage() {
     };
 
     const plannedCounts: Record<string, number> = {};
-    const entriesInMonthYear = (diaryEntries || []).filter((entry) => {
+    const weeklyExamCounts: Record<string, number> = {};
+    const matchingMonthEntries = (diaryEntries || []).filter((entry) => {
       if (!entry.date) return false;
       if (entry.entryType === 'exam-suggestion') return false;
       const d = new Date(entry.date);
@@ -279,11 +285,19 @@ export default function TeacherDiaryPage() {
       return true;
     });
 
+    const entriesInMonthYear = matchingMonthEntries.filter((entry) => !isWeeklyExamDiaryEntry(entry));
     entriesInMonthYear.forEach((entry) => {
       const sub = String(entry.subject || '').trim();
       if (!sub) return;
       const key = getStatKey(sub);
       plannedCounts[key] = (plannedCounts[key] || 0) + 1;
+    });
+
+    matchingMonthEntries.filter((entry) => isWeeklyExamDiaryEntry(entry)).forEach((entry) => {
+      const sub = String(entry.subject || '').trim();
+      if (!sub) return;
+      const key = getStatKey(sub);
+      weeklyExamCounts[key] = (weeklyExamCounts[key] || 0) + 1;
     });
 
     const routineCounts: Record<string, number> = {};
@@ -388,6 +402,7 @@ export default function TeacherDiaryPage() {
         subject,
         count,
         routineCount: getRoutineCountForPlanned(subject),
+        weeklyExamCount: weeklyExamCounts[getStatKey(subject)] || 0,
       }))
       .sort((a, b) => b.count - a.count || a.subject.localeCompare(b.subject));
 
@@ -424,6 +439,26 @@ export default function TeacherDiaryPage() {
     if (!formData.classId || !diaryEntries) return counts;
     diaryEntries.forEach((entry) => {
       if (entry.classId !== formData.classId) return;
+      if (entry.entryType === 'exam-suggestion') return;
+      if (isWeeklyExamDiaryEntry(entry)) return;
+      if (routineMonthFilter !== 'all' && entry.date) {
+        const dt = new Date(String(entry.date).replace(/-/g, '/'));
+        if (isNaN(dt.getTime()) || format(dt, 'MM') !== routineMonthFilter) return;
+      }
+      const sub = String(entry.subject || '').trim();
+      if (!sub) return;
+      counts[sub] = (counts[sub] || 0) + 1;
+    });
+    return counts;
+  }, [diaryEntries, formData.classId, routineMonthFilter]);
+
+  const formClassWeeklyExamCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    if (!formData.classId || !diaryEntries) return counts;
+    diaryEntries.forEach((entry) => {
+      if (entry.classId !== formData.classId) return;
+      if (entry.entryType === 'exam-suggestion') return;
+      if (!isWeeklyExamDiaryEntry(entry)) return;
       if (routineMonthFilter !== 'all' && entry.date) {
         const dt = new Date(String(entry.date).replace(/-/g, '/'));
         if (isNaN(dt.getTime()) || format(dt, 'MM') !== routineMonthFilter) return;
@@ -490,7 +525,7 @@ export default function TeacherDiaryPage() {
   const existingPlansForSubject = useMemo(() => {
     if (!diaryEntries || !formData.classId || !formData.subject) return [];
     return diaryEntries
-      .filter(e => e.classId === formData.classId && isSameDiarySubject(e.subject, formData.subject))
+      .filter(e => e.classId === formData.classId && isSameDiarySubject(e.subject, formData.subject) && e.entryType !== 'exam-suggestion' && !isWeeklyExamDiaryEntry(e))
       .sort((a, b) => (a.date || '').localeCompare(b.date || ''));
   }, [diaryEntries, formData.classId, formData.subject]);
 
@@ -605,7 +640,8 @@ export default function TeacherDiaryPage() {
       if (raw) {
         const parsed = JSON.parse(raw);
         if (Array.isArray(parsed) && parsed.length > 0) {
-          setPlanRows(parsed);
+          const nonExamRows = parsed.filter((r: any) => !isWeeklyExamDiaryEntry(r));
+          if (nonExamRows.length > 0) setPlanRows(nonExamRows);
         }
       }
     } catch {}
@@ -1050,7 +1086,7 @@ export default function TeacherDiaryPage() {
         for (const row of validRows) {
           const existingEntry = row.existingId
             ? diaryEntries?.find(e => e.id === row.existingId)
-            : diaryEntries?.find(e => e.classId === formData.classId && e.subject === formData.subject && e.date === row.date);
+            : diaryEntries?.find(e => e.classId === formData.classId && e.subject === formData.subject && e.date === row.date && !isWeeklyExamDiaryEntry(e));
 
           if (existingEntry) {
             const prevTypes = Array.isArray(existingEntry.lessonTypes) ? existingEntry.lessonTypes : [];
@@ -1116,17 +1152,22 @@ export default function TeacherDiaryPage() {
         toast({ title: "সফল", description: `ডায়েরি/পরিকল্পনা সংরক্ষণ করা হয়েছে (${parts.join(', ')})।` });
       }
       lastLoadedKeyRef.current = '';
+      const wasEditing = Boolean(editingId);
       setFormData({
         date: format(new Date(), 'yyyy-MM-dd'),
-        classId: '',
+        classId: wasEditing ? '' : formData.classId,
         subject: '',
         topic: '',
         notes: '',
-        entryType: 'class-record'
+        entryType: wasEditing ? 'class-record' : formData.entryType,
       });
       setPlanRows([{ id: 'row_1', date: format(new Date(), 'yyyy-MM-dd'), topic: '', notes: '', lessonTypes: [], chapterStatus: 'running', coveredPortion: '' }]);
       if (formData.classId && formData.subject) { try { localStorage.removeItem(`diary_draft_v1_${formData.classId}_${formData.subject}`); } catch {} }
-      setIsAdding(false);
+      if (wasEditing) {
+        setIsAdding(false);
+      } else if (typeof window !== 'undefined') {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
       setEditingId(null);
     } catch (error) {
       toast({ variant: "destructive", title: "ত্রুটি", description: "সেভ করা সম্ভব হয়নি।" });
@@ -1285,6 +1326,7 @@ export default function TeacherDiaryPage() {
                   <div className="flex flex-wrap gap-1.5">
                     {subjectsList.map((sub) => {
                       const cnt = formClassSubjectCounts[sub] || 0;
+                      const examCnt = formClassWeeklyExamCounts[sub] || 0;
                       const isActive = formData.subject === sub;
                       return (
                         <button
@@ -1292,7 +1334,7 @@ export default function TeacherDiaryPage() {
                           type="button"
                           onClick={() => setFormData(prev => ({ ...prev, subject: sub }))}
                           className={cn(
-                            "px-2 py-0.5 rounded-lg border text-[11px] font-bold transition-all cursor-pointer",
+                            "inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border text-[11px] font-bold transition-all cursor-pointer",
                             isActive
                               ? "bg-indigo-600 text-white border-indigo-700 shadow-xs"
                               : cnt > 0
@@ -1300,7 +1342,12 @@ export default function TeacherDiaryPage() {
                                 : "bg-white text-slate-500 border-slate-300 hover:bg-slate-100"
                           )}
                         >
-                          {cnt > 0 ? '✅' : '○'} {sub} {cnt > 0 ? `(${toBengaliNumber(cnt)})` : ''}
+                          <span>{cnt > 0 ? '✅' : '○'} {sub} {cnt > 0 ? `(${toBengaliNumber(cnt)})` : ''}</span>
+                          {examCnt > 0 && (
+                            <span className={cn("px-1 py-0 rounded text-[10px] font-black border", isActive ? "bg-purple-500/40 text-white border-white/40" : "bg-purple-100 text-purple-800 border-purple-300")}>
+                              পরীক্ষা {toBengaliNumber(examCnt)}
+                            </span>
+                          )}
                         </button>
                       );
                     })}
@@ -1557,7 +1604,7 @@ export default function TeacherDiaryPage() {
                   </span>
                   <div className="flex items-center gap-2">
                     <Badge className="bg-indigo-600 hover:bg-indigo-600 text-white font-black text-xs px-2.5 py-0.5">
-                      মোট ক্লাস: {toBengaliNumber(visiblePlanRows.length)}টি
+                      মোট ক্লাস: {toBengaliNumber(visiblePlanRows.filter(r => !isWeeklyExamDiaryEntry(r)).length)}টি
                     </Badge>
                     {routineMonthFilter !== 'all' && selectedMonthRoutineDates.length > 0 && (
                       <Badge variant="outline" className="bg-white border-emerald-500 text-emerald-800 font-black text-xs px-2.5 py-0.5">
@@ -1607,9 +1654,10 @@ export default function TeacherDiaryPage() {
                         const dateRoutineInfo = getRoutineForDate(row.date);
                         const savedMatch = existingPlansForSubject.find(p => p.id === row.existingId || p.date === row.date);
                         const isDuplicateDate = Boolean(row.date && visiblePlanRows.filter(r => r.date === row.date).length > 1);
+                        const isWeeklyExamPlanRow = isWeeklyExamDiaryEntry(row);
 
                         return (
-                          <tr key={row.id} className="hover:bg-slate-50/60 transition-colors">
+                          <tr key={row.id} className={cn("transition-colors", isWeeklyExamPlanRow ? "bg-red-100/80 hover:bg-red-100" : "hover:bg-slate-50/60")}>
                             <td className="p-3 align-top border-r-2 border-black bg-indigo-50/40 text-center font-black text-sm text-indigo-900">
                               {toBengaliNumber(rowIdx + 1)}
                             </td>
@@ -1623,6 +1671,11 @@ export default function TeacherDiaryPage() {
                                   {savedMatch && (
                                     <Badge className="bg-emerald-100 hover:bg-emerald-100 text-emerald-900 border border-emerald-400 text-[10px] font-black px-1.5 py-0">
                                       ✓ সংরক্ষিত
+                                    </Badge>
+                                  )}
+                                  {isWeeklyExamPlanRow && (
+                                    <Badge variant="destructive" className="text-[10px] font-black px-1.5 py-0">
+                                      সাপ্তাহিক পরীক্ষা
                                     </Badge>
                                   )}
                                   {isDuplicateDate && (
@@ -2311,6 +2364,11 @@ export default function TeacherDiaryPage() {
                       <span className={cn("text-[10px] font-black px-1.5 py-0 rounded", active ? "bg-white/20 text-white" : "bg-emerald-100 text-emerald-800")}>
                         {countText}
                       </span>
+                      {item.weeklyExamCount > 0 && (
+                        <span className={cn("text-[10px] font-black px-1.5 py-0 rounded border", active ? "bg-purple-500/40 text-white border-white/40" : "bg-purple-100 text-purple-800 border-purple-300")}>
+                          পরীক্ষা {toBengaliNumber(item.weeklyExamCount)}
+                        </span>
+                      )}
                     </button>
                   );
                 })}
@@ -2377,14 +2435,14 @@ export default function TeacherDiaryPage() {
                   <thead>
                     <tr className="hidden print:table-row diary-print-brand-row">
                       <th colSpan={5} className="diary-print-brand-cell w-full">
-                        <div className="relative flex items-center justify-center w-full pb-2 min-h-[52px]">
+                        <div className="flex items-center justify-center gap-3.5 w-full pb-2">
                           <img
                             src={schoolInfo?.logoUrl || '/icon.png'}
                             alt="Logo"
-                            className="w-11 h-11 object-contain absolute left-2 top-0"
+                            className="w-14 h-14 object-contain shrink-0"
                           />
-                          <div className="text-center px-14 w-full">
-                            <div className="text-lg font-black leading-tight text-black">
+                          <div className="text-center">
+                            <div className="text-2xl font-black leading-tight text-black">
                               {schoolInfo?.name || 'টপ গ্রেড টিউটোরিয়ালস'}
                             </div>
                             {schoolInfo?.address && (
