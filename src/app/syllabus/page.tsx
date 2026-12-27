@@ -878,98 +878,102 @@ export default function SyllabusPage() {
   return (
     <div className="max-w-7xl mx-auto p-3 sm:p-6 space-y-5 font-kalpurush pb-24">
       {/* Top Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 no-print">
-        <div className="flex items-center gap-3">
-          <Link href="/">
-            <Button variant="outline" size="icon" className="border-2 border-black h-10 w-10">
+      <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 no-print">
+        <div className="flex items-start sm:items-center gap-2.5 sm:gap-3 min-w-0">
+          <Link href="/" className="shrink-0">
+            <Button variant="outline" size="icon" className="border-2 border-black h-10 w-10 rounded-lg bg-white">
               <ArrowLeft className="w-4 h-4" />
             </Button>
           </Link>
-          <div>
-            <h1 className="text-xl sm:text-2xl font-black text-indigo-950 flex items-center gap-2">
-              <BookOpen className="w-6 h-6 text-indigo-600" />
-              শিক্ষাবর্ষভিত্তিক NCTB ও এসএসসি সিলেবাস নির্মাতা (AI)
+          <div className="min-w-0">
+            <h1 className="text-lg sm:text-2xl font-black text-indigo-950 flex items-start sm:items-center gap-2 leading-snug">
+              <BookOpen className="w-5 h-5 sm:w-6 sm:h-6 text-indigo-600 shrink-0 mt-0.5 sm:mt-0" />
+              <span>শিক্ষাবর্ষভিত্তিক NCTB ও এসএসসি সিলেবাস নির্মাতা (AI)</span>
             </h1>
-            <p className="text-xs font-bold text-slate-500">
+            <p className="text-xs font-bold text-slate-500 mt-0.5">
               ৬ষ্ঠ–৯ম শ্রেণি ও এসএসসি পরীক্ষার সেশনভিত্তিক সিলেবাস, প্রশ্নকাঠামো ও মানবণ্টন
             </p>
           </div>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex rounded-lg border-2 border-black overflow-hidden bg-white">
+        <div className="flex flex-col sm:flex-row sm:flex-wrap lg:flex-nowrap items-stretch sm:items-center gap-2 w-full lg:w-auto">
+          <div className="grid grid-cols-2 sm:inline-flex w-full sm:w-auto rounded-lg border-2 border-black overflow-hidden bg-white shrink-0">
             <button
               type="button"
               onClick={() => setViewMode('builder')}
-              className={`px-3 h-9 text-xs font-black ${viewMode === 'builder' ? 'bg-indigo-700 text-white' : 'bg-white text-slate-800 hover:bg-slate-100'}`}
+              className={`px-3 h-10 text-xs font-black whitespace-nowrap transition-colors ${viewMode === 'builder' ? 'bg-indigo-700 text-white' : 'bg-white text-slate-800 hover:bg-slate-100'}`}
             >
               সিলেবাস তৈরি (AI)
             </button>
             <button
               type="button"
               onClick={() => setViewMode('archive')}
-              className={`px-3 h-9 text-xs font-black border-l-2 border-black ${viewMode === 'archive' ? 'bg-purple-700 text-white' : 'bg-white text-slate-800 hover:bg-slate-100'}`}
+              className={`px-3 h-10 text-xs font-black border-l-2 border-black whitespace-nowrap transition-colors ${viewMode === 'archive' ? 'bg-purple-700 text-white' : 'bg-white text-slate-800 hover:bg-slate-100'}`}
             >
               সংরক্ষিত সিলেবাস দেখুন
             </button>
           </div>
-          {allClassSubjectsGrouped.length > 0 && (
+          <div className="grid grid-cols-2 sm:flex sm:flex-wrap lg:flex-nowrap items-center gap-2 w-full sm:w-auto">
+            {allClassSubjectsGrouped.length > 0 && (
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setPrintScope((p) => (p === 'all_subjects' ? 'single' : 'all_subjects'))}
+                className={`col-span-2 sm:col-span-1 w-full sm:w-auto rounded-lg border-2 border-black font-black gap-1.5 min-h-10 h-auto py-2 text-xs leading-tight text-center whitespace-normal sm:whitespace-nowrap ${printScope === 'all_subjects' ? 'bg-amber-300 text-black hover:bg-amber-400' : 'bg-white text-indigo-900 hover:bg-indigo-50'}`}
+              >
+                <Layers className="w-4 h-4 shrink-0" />
+                {printScope === 'all_subjects'
+                  ? 'একক বিষয় দেখুন'
+                  : `শ্রেণির সব বিষয় একসাথে (${toBengaliNumber(allClassSubjectsGrouped.length)})`}
+              </Button>
+            )}
             <Button
               type="button"
               variant="outline"
-              onClick={() => setPrintScope((p) => (p === 'all_subjects' ? 'single' : 'all_subjects'))}
-              className={`border-2 border-black font-black gap-1.5 h-10 text-xs ${printScope === 'all_subjects' ? 'bg-amber-300 text-black' : 'bg-white text-indigo-900'}`}
+              onClick={() => window.print()}
+              className="w-full sm:w-auto rounded-lg border-2 border-black font-black gap-1.5 h-10 text-xs bg-white text-slate-900 hover:bg-slate-100 whitespace-nowrap"
             >
-              <Layers className="w-4 h-4" />
-              {printScope === 'all_subjects'
-                ? 'একক বিষয় দেখুন'
-                : `শ্রেণির সব বিষয় একসাথে (${toBengaliNumber(allClassSubjectsGrouped.length)})`}
+              <Printer className="w-4 h-4 shrink-0" /> প্রিন্ট করুন
             </Button>
-          )}
-          <Button
-            type="button"
-            variant="outline"
-            onClick={() => window.print()}
-            className="border-2 border-black font-black gap-1.5 h-10 bg-white"
-          >
-            <Printer className="w-4 h-4" /> প্রিন্ট করুন
-          </Button>
-          <Button
-            type="button"
-            onClick={handleSaveSyllabus}
-            disabled={saving || selectedChapters.length === 0}
-            className="bg-emerald-600 hover:bg-emerald-700 text-white border-2 border-black font-black gap-1.5 h-10"
-          >
-            {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
-            সংরক্ষণ করুন
-          </Button>
+            <Button
+              type="button"
+              onClick={handleSaveSyllabus}
+              disabled={saving || selectedChapters.length === 0}
+              className="w-full sm:w-auto rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white border-2 border-black font-black gap-1.5 h-10 text-xs whitespace-nowrap"
+            >
+              {saving ? <Loader2 className="w-4 h-4 animate-spin shrink-0" /> : <Save className="w-4 h-4 shrink-0" />}
+              সংরক্ষণ করুন
+            </Button>
+          </div>
         </div>
       </div>
 
       {/* Saved Syllabi Archive Viewer (Filter by Class & Subject, View & Print) */}
       {viewMode === 'archive' && (
-        <Card className="border-2 border-black shadow-md no-print">
-          <CardHeader className="py-3 px-4 bg-purple-50 border-b-2 border-black flex flex-wrap items-center justify-between gap-2">
-            <CardTitle className="text-sm font-black text-purple-950 flex items-center gap-1.5">
-              <FileText className="w-4 h-4 text-purple-700" />
-              সংরক্ষিত সিলেবাস তালিকা ({toBengaliNumber(groupedArchive.length)}টি বিষয়)
-            </CardTitle>
-            {allClassSubjectsGrouped.length > 0 && (
-              <Button
-                type="button"
-                size="sm"
-                onClick={() => {
-                  setPrintScope('all_subjects');
-                  setTimeout(() => window.print(), 200);
-                }}
-                className="h-8 bg-indigo-700 hover:bg-indigo-800 text-white border border-black font-black text-xs gap-1"
-              >
-                <Printer className="w-3.5 h-3.5" />
-                {classDisplay} — সব বিষয় একসাথে প্রিন্ট ({toBengaliNumber(allClassSubjectsGrouped.length)})
-              </Button>
-            )}
-            <div className="flex flex-wrap items-center gap-2">
+        <Card className="border-2 border-black shadow-md no-print overflow-hidden">
+          <CardHeader className="py-3 px-4 bg-purple-50 border-b-2 border-black space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+              <CardTitle className="text-sm font-black text-purple-950 flex items-center gap-1.5">
+                <FileText className="w-4 h-4 text-purple-700 shrink-0" />
+                <span>সংরক্ষিত সিলেবাস তালিকা ({toBengaliNumber(groupedArchive.length)}টি বিষয়)</span>
+              </CardTitle>
+              {allClassSubjectsGrouped.length > 0 && (
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => {
+                    setPrintScope('all_subjects');
+                    setTimeout(() => window.print(), 200);
+                  }}
+                  className="w-full sm:w-auto min-h-9 h-auto py-1.5 px-3 rounded-lg bg-indigo-700 hover:bg-indigo-800 text-white border-2 border-black font-black text-xs gap-1.5 leading-tight text-center whitespace-normal sm:whitespace-nowrap"
+                >
+                  <Printer className="w-3.5 h-3.5 shrink-0" />
+                  {classDisplay} — সব বিষয় একসাথে প্রিন্ট ({toBengaliNumber(allClassSubjectsGrouped.length)})
+                </Button>
+              )}
+            </div>
+            <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2">
               <Select value={sessionYear} onValueChange={setSessionYear}>
-                <SelectTrigger className="h-8 w-28 border-2 border-black bg-white font-bold text-xs">
+                <SelectTrigger className="h-9 w-full sm:w-28 rounded-lg border-2 border-black bg-white font-bold text-xs">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent className="font-kalpurush border-2 border-black">
@@ -981,7 +985,7 @@ export default function SyllabusPage() {
                 </SelectContent>
               </Select>
               <Select value={archiveClassFilter} onValueChange={(v) => { setArchiveClassFilter(v); setArchiveSubjectFilter('all'); }}>
-                <SelectTrigger className="h-8 w-40 border-2 border-black bg-white font-bold text-xs">
+                <SelectTrigger className="h-9 w-full sm:w-40 rounded-lg border-2 border-black bg-white font-bold text-xs">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent className="font-kalpurush border-2 border-black">
@@ -994,7 +998,7 @@ export default function SyllabusPage() {
                 </SelectContent>
               </Select>
               <Select value={archiveSubjectFilter} onValueChange={setArchiveSubjectFilter}>
-                <SelectTrigger className="h-8 w-44 border-2 border-black bg-white font-bold text-xs">
+                <SelectTrigger className="col-span-2 sm:col-span-1 h-9 w-full sm:w-48 rounded-lg border-2 border-black bg-white font-bold text-xs">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent className="font-kalpurush border-2 border-black max-h-64">
@@ -1027,24 +1031,24 @@ export default function SyllabusPage() {
                   return (
                     <div
                       key={`${grp.className}__${grp.subjectName}`}
-                      className={`p-3 rounded-xl border-2 space-y-2 transition-colors ${
+                      className={`p-3 rounded-xl border-2 space-y-2.5 transition-colors ${
                         isActive ? 'border-purple-700 bg-purple-50/70' : 'border-slate-300 bg-white hover:border-indigo-400'
                       }`}
                     >
                       <div className="flex items-start justify-between gap-2">
-                        <div>
+                        <div className="min-w-0">
                           <div className="text-[11px] font-black text-indigo-700">{clsLabel}</div>
-                          <div className="text-sm font-black text-slate-900">{grp.subjectName}</div>
+                          <div className="text-sm font-black text-slate-900 truncate">{grp.subjectName}</div>
                         </div>
-                        <span className="px-2 py-0.5 rounded-full bg-emerald-100 border border-emerald-400 text-[10px] font-black text-emerald-900">
+                        <span className="shrink-0 px-2.5 py-0.5 rounded-full bg-emerald-100 border border-emerald-400 text-[10px] font-black text-emerald-900">
                           {toBengaliNumber(grp.items.length)}টি পরীক্ষা
                         </span>
                       </div>
-                      <div className="flex flex-wrap gap-1">
+                      <div className="flex flex-wrap gap-1.5">
                         {grp.items.map((it) => (
                           <span
                             key={it.id || it.examName}
-                            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-100 border border-slate-300 text-[10px] font-bold text-slate-800"
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-slate-100 border border-slate-300 text-[10px] font-bold text-slate-800"
                           >
                             <button
                               type="button"
@@ -1053,6 +1057,7 @@ export default function SyllabusPage() {
                                 setSubject(grp.subjectName);
                                 setExamName(it.examName);
                                 setShowCombinedExams(false);
+                                setPrintScope('single');
                               }}
                               className="hover:text-indigo-700"
                             >
@@ -1070,7 +1075,7 @@ export default function SyllabusPage() {
                                 await loadArchiveSyllabi();
                                 await loadCurrentSyllabus();
                               }}
-                              className="text-rose-600 hover:text-rose-800 font-black px-0.5"
+                              className="text-rose-600 hover:text-rose-800 font-black px-0.5 leading-none"
                             >
                               ×
                             </button>
@@ -1086,8 +1091,12 @@ export default function SyllabusPage() {
                             setSubject(grp.subjectName);
                             setExamName(grp.items[0]?.examName || examName);
                             setShowCombinedExams(true);
+                            setPrintScope('single');
+                            setTimeout(() => {
+                              document.querySelector('.print-area')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                            }, 80);
                           }}
-                          className="flex-1 h-7 text-[11px] font-black bg-indigo-700 hover:bg-indigo-800 text-white"
+                          className="flex-1 h-9 px-3 rounded-lg text-xs font-black bg-indigo-700 hover:bg-indigo-800 text-white border-2 border-black whitespace-nowrap"
                         >
                           দেখুন
                         </Button>
@@ -1100,11 +1109,12 @@ export default function SyllabusPage() {
                             setSubject(grp.subjectName);
                             setExamName(grp.items[0]?.examName || examName);
                             setShowCombinedExams(true);
+                            setPrintScope('single');
                             setTimeout(() => window.print(), 250);
                           }}
-                          className="h-7 px-2 text-[11px] font-black border border-black bg-white gap-1"
+                          className="h-9 px-3 rounded-lg text-xs font-black border-2 border-black bg-white text-slate-900 hover:bg-slate-100 gap-1 whitespace-nowrap"
                         >
-                          <Printer className="w-3 h-3" /> প্রিন্ট
+                          <Printer className="w-3.5 h-3.5 shrink-0" /> প্রিন্ট
                         </Button>
                         <Button
                           type="button"
@@ -1114,9 +1124,10 @@ export default function SyllabusPage() {
                             setClassId(grp.className);
                             setSubject(grp.subjectName);
                             setExamName(grp.items[0]?.examName || examName);
+                            setPrintScope('single');
                             setViewMode('builder');
                           }}
-                          className="h-7 px-2 text-[11px] font-black border border-slate-400 bg-white"
+                          className="h-9 px-3 rounded-lg text-xs font-black border-2 border-black bg-white text-indigo-900 hover:bg-indigo-50 whitespace-nowrap"
                         >
                           এডিট
                         </Button>
@@ -1125,6 +1136,7 @@ export default function SyllabusPage() {
                           size="sm"
                           variant="outline"
                           title="এই বিষয়ের সব সিলেবাস মুছুন"
+                          aria-label="এই বিষয়ের সব সিলেবাস মুছুন"
                           onClick={async () => {
                             if (!db) return;
                             if (!window.confirm(`"${clsLabel} — ${grp.subjectName}" এর সংরক্ষিত সব সিলেবাস (${grp.items.length}টি) মুছে ফেলবেন?`)) return;
@@ -1133,9 +1145,9 @@ export default function SyllabusPage() {
                             await loadArchiveSyllabi();
                             await loadCurrentSyllabus();
                           }}
-                          className="h-7 px-2 text-[11px] font-black border border-rose-300 text-rose-600 hover:bg-rose-50 bg-white"
+                          className="h-9 w-9 p-0 shrink-0 rounded-lg text-xs font-black border-2 border-rose-500 text-rose-600 hover:bg-rose-50 bg-white"
                         >
-                          <Trash2 className="w-3.5 h-3.5" />
+                          <Trash2 className="w-4 h-4" />
                         </Button>
                       </div>
                     </div>
