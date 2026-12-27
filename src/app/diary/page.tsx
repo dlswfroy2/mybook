@@ -1223,7 +1223,7 @@ export default function TeacherDiaryPage() {
   }
 
   return (
-    <div className="max-w-6xl mx-auto space-y-6 animate-fade-in pb-10 font-kalpurush">
+    <div className="max-w-6xl mx-auto space-y-6 animate-fade-in pb-24 sm:pb-10 font-kalpurush">
       <header className="flex items-center justify-between border-b pb-6 no-print">
         <div className="flex items-center gap-4">
           <div className="w-12 h-12 rounded-xl bg-indigo-600 text-white flex items-center justify-center shadow-lg">
@@ -1671,28 +1671,28 @@ export default function TeacherDiaryPage() {
                 </div>
               ) : (
                 <>
-                <div className="px-4 py-2 bg-indigo-50/80 border-b-2 border-black flex flex-wrap items-center justify-between gap-2 text-xs font-black text-indigo-950">
-                  <span className="flex items-center gap-1.5">
+                <div className="p-3 sm:px-4 sm:py-2.5 bg-indigo-50/80 border-b-2 border-black flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-2 text-xs font-black text-indigo-950">
+                  <span className="flex items-center gap-1.5 leading-snug">
                     📚 {formData.subject} — {routineMonthFilter === 'all' ? 'সকল মাস' : (MONTHS_BN.find(m => m.id === routineMonthFilter)?.name || '')}
                   </span>
-                  <div className="flex items-center gap-2">
-                    <Badge className="bg-indigo-600 hover:bg-indigo-600 text-white font-black text-xs px-2.5 py-0.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Badge className="bg-indigo-600 hover:bg-indigo-600 text-white font-black text-xs px-2.5 py-0.5 rounded-md whitespace-nowrap">
                       মোট ক্লাস: {toBengaliNumber(visiblePlanRows.filter(r => !isWeeklyExamDiaryEntry(r)).length)}টি
                     </Badge>
                     {routineMonthFilter !== 'all' && selectedMonthRoutineDates.length > 0 && (
-                      <Badge variant="outline" className="bg-white border-emerald-500 text-emerald-800 font-black text-xs px-2.5 py-0.5">
+                      <Badge variant="outline" className="bg-white border border-emerald-500 text-emerald-800 font-black text-xs px-2.5 py-0.5 rounded-md whitespace-nowrap">
                         রুটিন অনুযায়ী: {toBengaliNumber(selectedMonthRoutineDates.length)}টি ক্লাস
                       </Badge>
                     )}
                   </div>
                   {Object.keys(monthlyChapterCounts).length > 0 && (
-                    <div className="w-full flex flex-wrap items-center gap-1.5 pt-1.5 border-t border-indigo-200">
+                    <div className="w-full flex flex-wrap items-center gap-1.5 pt-2 border-t border-indigo-200">
                       <span className="text-[11px] font-black text-indigo-800">অধ্যায়ভিত্তিক ক্লাস:</span>
                       {Object.entries(monthlyChapterCounts).map(([ch, cnt]) => (
                         <Badge
                           key={ch}
                           variant="outline"
-                          className="bg-white border-indigo-300 text-indigo-900 font-bold text-[10px] px-2 py-0.5"
+                          className="bg-white border-indigo-200 text-indigo-900 font-bold text-[10px] px-2 py-0.5 rounded-md"
                         >
                           {ch}: <span className="font-black text-indigo-700 ml-1">{toBengaliNumber(cnt)} বার</span>
                         </Badge>
@@ -1700,9 +1700,9 @@ export default function TeacherDiaryPage() {
                     </div>
                   )}
                 </div>
-                <div className="overflow-x-auto border-b-2 border-black">
-                  <table className="w-full text-left border-collapse min-w-[900px]">
-                    <thead>
+                <div className="lg:overflow-x-auto border-b-2 border-black bg-slate-100/80 lg:bg-white">
+                  <table className="block lg:table w-full text-left border-collapse lg:min-w-[900px]">
+                    <thead className="hidden lg:table-header-group">
                       <tr className="bg-slate-100 border-b-2 border-black text-xs font-black text-slate-800">
                         <th className="p-3 border-r-2 border-black w-14 text-center">ক্রমিক</th>
                         <th className="p-3 border-r-2 border-black w-[20%] min-w-[180px]">
@@ -1710,16 +1710,16 @@ export default function TeacherDiaryPage() {
                         </th>
                         <th className="p-3 border-r-2 border-black w-[22%] min-w-[200px]">২য় কলাম: অধ্যায়ের ড্রপডাউন বাটন</th>
                         <th className="p-3 border-r-2 border-black w-[18%] min-w-[170px]">৩য় কলাম: আজকের পাঠের ধরন ড্রপ বাটন</th>
-                        <th className="p-3 border-r-2 border-black w-[20%] min-w-[190px]">৪র্থ কলাম: আজকের পাঠের ধরন ড্রপ বাটন</th>
+                        <th className="p-3 border-r-2 border-black w-[20%] min-w-[190px]">৪র্থ কলাম: ২য় ধরন ও পড়ানো অংশ</th>
                         <th className="p-3 w-[20%] min-w-[200px]">
                           {formData.entryType === 'exam-suggestion' ? '৫ম কলাম: সাজেশন প্রশ্ন / দিকনির্দেশনা' : formData.entryType === 'lesson-plan' ? '৫ম কলাম: পাঠপরিকল্পনা ও বাড়ির কাজ' : '৫ম কলাম: বিস্তারিত রেকর্ড / বাড়ির কাজ'}
                         </th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y-2 divide-black bg-white">
+                    <tbody className="block lg:table-row-group p-3 lg:p-0 space-y-3.5 lg:space-y-0 divide-y-0 lg:divide-y-2 lg:divide-black">
                       {visiblePlanRows.length === 0 ? (
-                        <tr>
-                          <td colSpan={6} className="p-6 text-center text-xs font-bold text-slate-500 bg-slate-50/40">
+                        <tr className="block lg:table-row bg-white rounded-2xl lg:rounded-none border border-dashed border-slate-300 lg:border-0">
+                          <td colSpan={6} className="block lg:table-cell p-6 text-center text-xs font-bold text-slate-500 bg-slate-50/40 rounded-2xl lg:rounded-none">
                             এই মাসে এখনো কোনো পরিকল্পনা তৈরি করা হয়নি। উপরের <span className="text-indigo-700 font-black">"+ সবগুলো পরিকল্পনায় যোগ করুন"</span> বা নিচের <span className="text-indigo-700 font-black">"আরও একটি তারিখ / পরিকল্পনা যোগ করুন"</span> বাটনে ক্লিক করে নতুন পরিকল্পনা তৈরি করুন।
                           </td>
                         </tr>
@@ -1730,29 +1730,49 @@ export default function TeacherDiaryPage() {
                         const isWeeklyExamPlanRow = isWeeklyExamDiaryEntry(row);
 
                         return (
-                          <tr key={row.id} className={cn("transition-colors", isWeeklyExamPlanRow ? "bg-red-100/80 hover:bg-red-100" : "hover:bg-slate-50/60")}>
-                            <td className="p-3 align-top border-r-2 border-black bg-indigo-50/40 text-center font-black text-sm text-indigo-900">
+                          <tr
+                            key={row.id}
+                            className={cn(
+                              "block lg:table-row rounded-2xl lg:rounded-none border lg:border-0 overflow-hidden shadow-sm lg:shadow-none transition-colors",
+                              isWeeklyExamPlanRow
+                                ? "border-red-300 bg-red-50/90 lg:bg-red-100/80 hover:bg-red-100"
+                                : "border-slate-300 bg-white hover:bg-slate-50/60"
+                            )}
+                          >
+                            <td className="hidden lg:table-cell p-3 align-top border-r-2 border-black bg-indigo-50/40 text-center font-black text-sm text-indigo-900">
                               {toBengaliNumber(rowIdx + 1)}
                             </td>
                             {/* ১ম কলাম: তারিখ বা বার */}
-                            <td className="p-3 align-top border-r-2 border-black bg-slate-50/50 space-y-2">
-                              <div className="flex items-center justify-between gap-1 flex-wrap">
-                                <span className="text-[11px] font-black text-indigo-700 uppercase">
-                                  {toBengaliNumber(rowIdx + 1)}. তারিখ
+                            <td
+                              className={cn(
+                                "block lg:table-cell p-3.5 lg:p-3 align-top border-b lg:border-b-0 lg:border-r-2 lg:border-black space-y-2.5 lg:space-y-2",
+                                isWeeklyExamPlanRow
+                                  ? "border-red-200 bg-red-100/70"
+                                  : "border-slate-200 bg-indigo-50/60 lg:bg-slate-50/50"
+                              )}
+                            >
+                              <div className="flex items-center justify-between gap-2 flex-wrap">
+                                <span className="inline-flex items-center gap-2 text-xs font-black text-indigo-900">
+                                  <span className="inline-flex lg:hidden items-center justify-center w-6 h-6 rounded-lg bg-indigo-600 text-white text-[11px] font-black shadow-sm">
+                                    {toBengaliNumber(rowIdx + 1)}
+                                  </span>
+                                  <span>
+                                    <span className="hidden lg:inline">{toBengaliNumber(rowIdx + 1)}. </span>তারিখ
+                                  </span>
                                 </span>
-                                <div className="flex items-center gap-1">
+                                <div className="flex flex-wrap items-center gap-1.5">
                                   {savedMatch && (
-                                    <Badge className="bg-emerald-100 hover:bg-emerald-100 text-emerald-900 border border-emerald-400 text-[10px] font-black px-1.5 py-0">
+                                    <Badge className="bg-emerald-100 hover:bg-emerald-100 text-emerald-900 border border-emerald-400 text-[10px] font-black px-2 py-0.5 rounded-full whitespace-nowrap">
                                       ✓ সংরক্ষিত
                                     </Badge>
                                   )}
                                   {isWeeklyExamPlanRow && (
-                                    <Badge variant="destructive" className="text-[10px] font-black px-1.5 py-0">
+                                    <Badge variant="destructive" className="text-[10px] font-black px-2 py-0.5 rounded-full whitespace-nowrap">
                                       সাপ্তাহিক পরীক্ষা
                                     </Badge>
                                   )}
                                   {isDuplicateDate && (
-                                    <Badge variant="destructive" className="text-[10px] font-black px-1.5 py-0">
+                                    <Badge variant="destructive" className="text-[10px] font-black px-2 py-0.5 rounded-full whitespace-nowrap">
                                       ⚠️ ডুপ্লিকেট
                                     </Badge>
                                   )}
@@ -1787,46 +1807,44 @@ export default function TeacherDiaryPage() {
                                     };
                                   }));
                                 }} 
-                                className="font-bold h-9 border-2 border-black bg-white ring-offset-0 focus:ring-0 text-xs"
+                                className="w-full min-w-0 font-bold h-10 lg:h-9 rounded-xl lg:rounded-lg border border-slate-300 focus-visible:border-indigo-500 focus-visible:ring-2 focus-visible:ring-indigo-100 lg:border-2 lg:border-black bg-white lg:ring-offset-0 lg:focus-visible:ring-0 text-sm lg:text-xs"
                               />
 
                               {dateRoutineInfo && (
-                                <div className="space-y-1 pt-0.5">
-                                  <div className="flex flex-wrap items-center gap-1">
-                                    <Badge variant="outline" className="font-black text-[10px] bg-white border-slate-300">
-                                      বার: {dateRoutineInfo.dayName}
-                                    </Badge>
-                                    {formData.subject && (
-                                      dateRoutineInfo.hasSubject ? (
-                                        <Badge className="bg-emerald-600 hover:bg-emerald-600 text-white font-black text-[9px] px-1.5 py-0.5">
-                                          ✓ রুটিনে আছে ({dateRoutineInfo.matchedPeriods.map(m => `${toBengaliNumber(m.period)}ম`).join(', ')})
-                                        </Badge>
-                                      ) : dateRoutineInfo.isWeekend ? (
-                                        <Badge variant="secondary" className="font-bold text-[9px] px-1 py-0">
-                                          সাপ্তাহিক ছুটি
-                                        </Badge>
-                                      ) : (
-                                        <Badge variant="outline" className="bg-amber-50 text-amber-800 border-amber-300 font-bold text-[9px] px-1 py-0">
-                                          ⚠️ রুটিনে নেই
-                                        </Badge>
-                                      )
-                                    )}
-                                  </div>
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <Badge variant="outline" className="font-bold text-[11px] lg:text-[10px] bg-white border border-slate-300 text-slate-700 px-2.5 py-0.5 rounded-full whitespace-nowrap">
+                                    বার: {dateRoutineInfo.dayName}
+                                  </Badge>
+                                  {formData.subject && (
+                                    dateRoutineInfo.hasSubject ? (
+                                      <Badge className="bg-emerald-600 hover:bg-emerald-600 text-white font-bold text-[11px] lg:text-[10px] px-2.5 py-0.5 rounded-full whitespace-nowrap">
+                                        ✓ রুটিনে আছে ({dateRoutineInfo.matchedPeriods.map(m => `${toBengaliNumber(m.period)}ম`).join(', ')})
+                                      </Badge>
+                                    ) : dateRoutineInfo.isWeekend ? (
+                                      <Badge variant="secondary" className="font-bold text-[11px] lg:text-[10px] px-2.5 py-0.5 rounded-full whitespace-nowrap">
+                                        সাপ্তাহিক ছুটি
+                                      </Badge>
+                                    ) : (
+                                      <Badge variant="outline" className="bg-amber-50 text-amber-800 border-amber-300 font-bold text-[11px] lg:text-[10px] px-2.5 py-0.5 rounded-full whitespace-nowrap">
+                                        ⚠️ রুটিনে নেই
+                                      </Badge>
+                                    )
+                                  )}
                                 </div>
                               )}
                             </td>
 
                             {/* ২য় কলাম: অধ্যায়ের ড্রপডাউন বাটন ও অবস্থা */}
-                            <td className="p-3 align-top border-r-2 border-black space-y-2">
-                              <div className="space-y-1">
+                            <td className="block lg:table-cell p-3.5 lg:p-3 align-top border-b border-slate-200 lg:border-b-0 lg:border-r-2 lg:border-black space-y-2.5 lg:space-y-2">
+                              <div className="space-y-1.5">
                                 {(() => {
                                   const selectedChaps = parseTopicToChapters(row.topic, chaptersList);
                                   return (
                                     <>
-                                      <div className="flex items-center justify-between gap-1 flex-wrap">
-                                        <label className="text-[10px] font-black text-slate-500 uppercase">অধ্যায় নির্বাচন (একাধিক):</label>
+                                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                                        <label className="text-[11px] lg:text-[10px] font-black text-slate-600">অধ্যায় নির্বাচন (একাধিক):</label>
                                         {selectedChaps.length === 1 && monthlyChapterCounts[selectedChaps[0]] > 0 && (
-                                          <Badge className="bg-indigo-100 hover:bg-indigo-100 text-indigo-900 border border-indigo-300 text-[9px] font-black px-1.5 py-0">
+                                          <Badge className="bg-indigo-100 hover:bg-indigo-100 text-indigo-900 border border-indigo-300 text-[10px] font-black px-2 py-0.5 rounded-full whitespace-nowrap">
                                             {routineMonthFilter === 'all' ? 'মোট' : 'এই মাসে'}: {toBengaliNumber(monthlyChapterCounts[selectedChaps[0]])} বার
                                           </Badge>
                                         )}
@@ -1837,7 +1855,7 @@ export default function TeacherDiaryPage() {
                                             <Button
                                               type="button"
                                               variant="outline"
-                                              className="w-full justify-between font-bold h-9 border-2 border-black bg-white text-xs px-2.5"
+                                              className="w-full justify-between font-bold h-10 lg:h-9 rounded-xl lg:rounded-lg border border-slate-300 hover:border-indigo-400 hover:bg-slate-50 lg:border-2 lg:border-black bg-white text-xs px-3 lg:px-2.5"
                                             >
                                               <span className="truncate text-left">
                                                 {selectedChaps.length === 0
@@ -1846,10 +1864,10 @@ export default function TeacherDiaryPage() {
                                                     ? selectedChaps[0]
                                                     : `${toBengaliNumber(selectedChaps.length)}টি অধ্যায় নির্বাচিত`}
                                               </span>
-                                              <ChevronDown className="w-3.5 h-3.5 shrink-0 opacity-60 ml-1" />
+                                              <ChevronDown className="w-4 h-4 lg:w-3.5 lg:h-3.5 shrink-0 opacity-60 ml-1" />
                                             </Button>
                                           </PopoverTrigger>
-                                          <PopoverContent className="w-72 p-2 border-2 border-black font-kalpurush z-[160]" align="start">
+                                          <PopoverContent className="w-72 max-w-[calc(100vw-2rem)] p-2 rounded-xl border border-slate-300 lg:border-2 lg:border-black shadow-lg font-kalpurush z-[160]" align="start">
                                             <div className="flex items-center justify-between pb-1.5 mb-1.5 border-b border-slate-200 text-[11px] font-black text-indigo-900">
                                               <span>অধ্যায় সিলেক্ট করুন ({toBengaliNumber(selectedChaps.length)})</span>
                                               {selectedChaps.length > 0 && (
@@ -1872,7 +1890,7 @@ export default function TeacherDiaryPage() {
                                                   <label
                                                     key={ch}
                                                     className={cn(
-                                                      "flex items-start gap-2 p-1.5 rounded-md cursor-pointer text-xs font-bold transition-colors select-none",
+                                                      "flex items-start gap-2 p-2 lg:p-1.5 rounded-lg cursor-pointer text-xs font-bold transition-colors select-none",
                                                       isChecked ? "bg-indigo-50 text-indigo-950" : "hover:bg-slate-50 text-slate-800"
                                                     )}
                                                   >
@@ -1904,28 +1922,28 @@ export default function TeacherDiaryPage() {
                                           value={row.topic} 
                                           onChange={e => setPlanRows(prev => prev.map(r => r.id === row.id ? { ...r, topic: e.target.value } : r))} 
                                           placeholder="টপিক বা শিরোনাম..." 
-                                          className="font-bold h-9 border-2 border-black bg-white ring-offset-0 focus:ring-0 text-xs"
+                                          className="font-bold h-10 lg:h-9 rounded-xl lg:rounded-lg border border-slate-300 focus-visible:border-indigo-500 lg:border-2 lg:border-black bg-white ring-offset-0 focus-visible:ring-2 focus-visible:ring-indigo-100 lg:focus-visible:ring-0 text-xs"
                                         />
                                       )}
                                       {selectedChaps.length > 0 && (
-                                        <div className="flex flex-wrap gap-1 pt-1">
+                                        <div className="flex flex-wrap gap-1.5 pt-0.5">
                                           {selectedChaps.map(ch => (
                                             <Badge
                                               key={ch}
                                               variant="outline"
-                                              className="bg-indigo-50 border-indigo-300 text-indigo-950 font-bold text-[10px] px-1.5 py-0.5 gap-1 max-w-full"
+                                              className="bg-indigo-50 border border-indigo-200 text-indigo-950 font-bold text-[11px] lg:text-[10px] px-2.5 lg:px-2 py-1 lg:py-0.5 rounded-lg gap-1.5 max-w-full"
                                             >
-                                              <span className="truncate max-w-[160px]">{ch}</span>
+                                              <span className="break-words lg:truncate lg:max-w-[160px] text-left">{ch}</span>
                                               <button
                                                 type="button"
                                                 onClick={() => {
                                                   const nextList = selectedChaps.filter(item => item !== ch);
                                                   setPlanRows(prev => prev.map(r => r.id === row.id ? { ...r, topic: nextList.join(', ') } : r));
                                                 }}
-                                                className="text-indigo-600 hover:text-rose-600 shrink-0"
+                                                className="text-indigo-500 hover:text-rose-600 shrink-0"
                                                 title="সরান"
                                               >
-                                                <X className="w-2.5 h-2.5" />
+                                                <X className="w-3 h-3 lg:w-2.5 lg:h-2.5" />
                                               </button>
                                             </Badge>
                                           ))}
@@ -1935,12 +1953,12 @@ export default function TeacherDiaryPage() {
                                   );
                                 })()}
                               </div>
-                              <div className="pt-1">
+                              <div>
                                 <label
                                   className={cn(
-                                    "flex items-center gap-2 p-2 rounded-lg border-2 cursor-pointer transition-all select-none",
+                                    "flex items-center gap-2.5 px-3 py-2.5 lg:p-2 rounded-xl lg:rounded-lg border lg:border-2 cursor-pointer transition-all select-none",
                                     row.chapterStatus === 'completed'
-                                      ? "bg-emerald-50 border-emerald-500 text-emerald-900 shadow-xs"
+                                      ? "bg-emerald-50 border-emerald-400 lg:border-emerald-500 text-emerald-900"
                                       : "bg-amber-50/70 border-amber-300 text-amber-900 hover:bg-amber-100/50"
                                   )}
                                 >
@@ -1951,17 +1969,17 @@ export default function TeacherDiaryPage() {
                                       const isDone = e.target.checked;
                                       setPlanRows(prev => prev.map(r => r.id === row.id ? { ...r, chapterStatus: isDone ? 'completed' : 'running' } : r));
                                     }}
-                                    className="w-4 h-4 rounded text-emerald-600 focus:ring-emerald-500 cursor-pointer accent-emerald-600"
+                                    className="w-4 h-4 rounded text-emerald-600 focus:ring-emerald-500 cursor-pointer accent-emerald-600 shrink-0"
                                   />
                                   <div className="flex flex-col leading-tight">
-                                    <span className="text-[11px] font-black flex items-center gap-1">
+                                    <span className="text-xs lg:text-[11px] font-black flex items-center gap-1">
                                       {row.chapterStatus === 'completed' ? (
                                         <><span>✅ অধ্যায় সম্পন্ন</span></>
                                       ) : (
                                         <><span>⏳ চলমান অধ্যায়</span></>
                                       )}
                                     </span>
-                                    <span className="text-[9px] font-bold text-slate-500">
+                                    <span className="text-[10px] lg:text-[9px] font-bold text-slate-500 mt-0.5">
                                       {row.chapterStatus === 'completed' ? 'আজকে এই অধ্যায় শেষ হয়েছে' : 'পড়া শেষ হলে টিক দিন'}
                                     </span>
                                   </div>
@@ -1970,15 +1988,15 @@ export default function TeacherDiaryPage() {
                             </td>
 
                             {/* ৩য় কলাম: আজকের পাঠের ধরন ড্রপ বাটন (একাধিক নির্বাচন) */}
-                            <td className="p-3 align-top border-r-2 border-black space-y-2">
-                              <div className="space-y-1">
-                                <label className="text-[10px] font-black text-slate-500 uppercase block">পাঠের ধরন (একাধিক সিলেক্ট):</label>
+                            <td className="block lg:table-cell p-3.5 lg:p-3 align-top border-b border-slate-200 lg:border-b-0 lg:border-r-2 lg:border-black space-y-2">
+                              <div className="space-y-1.5">
+                                <label className="text-[11px] lg:text-[10px] font-black text-slate-600 block">পাঠের ধরন (একাধিক সিলেক্ট):</label>
                                 <Popover>
                                   <PopoverTrigger asChild>
                                     <Button
                                       type="button"
                                       variant="outline"
-                                      className="w-full justify-between font-bold h-9 border-2 border-black bg-white text-xs px-2.5"
+                                      className="w-full justify-between font-bold h-10 lg:h-9 rounded-xl lg:rounded-lg border border-slate-300 hover:border-indigo-400 hover:bg-slate-50 lg:border-2 lg:border-black bg-white text-xs px-3 lg:px-2.5"
                                     >
                                       <span className="truncate text-left">
                                         {(!row.lessonTypes || row.lessonTypes.length === 0)
@@ -1987,10 +2005,10 @@ export default function TeacherDiaryPage() {
                                             ? row.lessonTypes[0]
                                             : `${toBengaliNumber(row.lessonTypes.length)}টি ধরন নির্বাচিত`}
                                       </span>
-                                      <ChevronDown className="w-3.5 h-3.5 shrink-0 opacity-60 ml-1" />
+                                      <ChevronDown className="w-4 h-4 lg:w-3.5 lg:h-3.5 shrink-0 opacity-60 ml-1" />
                                     </Button>
                                   </PopoverTrigger>
-                                  <PopoverContent className="w-64 p-2 border-2 border-black font-kalpurush z-[160]" align="start">
+                                  <PopoverContent className="w-64 max-w-[calc(100vw-2rem)] p-2 rounded-xl border border-slate-300 lg:border-2 lg:border-black shadow-lg font-kalpurush z-[160]" align="start">
                                     <div className="flex items-center justify-between pb-1.5 mb-1.5 border-b border-slate-200 text-[11px] font-black text-indigo-900">
                                       <span>পাঠের ধরন ({toBengaliNumber((row.lessonTypes || []).length)})</span>
                                       {(row.lessonTypes || []).length > 0 && (
@@ -2010,7 +2028,7 @@ export default function TeacherDiaryPage() {
                                           <label
                                             key={opt}
                                             className={cn(
-                                              "flex items-center gap-2 p-1.5 rounded-md cursor-pointer text-xs font-bold transition-colors select-none",
+                                              "flex items-center gap-2 p-2 lg:p-1.5 rounded-lg cursor-pointer text-xs font-bold transition-colors select-none",
                                               isChecked ? "bg-indigo-50 text-indigo-950" : "hover:bg-slate-50 text-slate-800"
                                             )}
                                           >
@@ -2033,11 +2051,11 @@ export default function TeacherDiaryPage() {
                                 </Popover>
                               </div>
                               {row.lessonTypes && row.lessonTypes.length > 0 && (
-                                <div className="flex flex-wrap gap-1 pt-0.5">
+                                <div className="flex flex-wrap gap-1.5 pt-0.5">
                                   {row.lessonTypes.map(lt => (
                                     <Badge
                                       key={lt}
-                                      className="bg-indigo-600 hover:bg-indigo-700 text-white font-black text-[10px] px-2 py-0.5 gap-1"
+                                      className="bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-[11px] lg:text-[10px] px-2.5 lg:px-2 py-1 lg:py-0.5 rounded-lg gap-1.5"
                                     >
                                       <span>✓ {lt}</span>
                                       <button
@@ -2049,7 +2067,7 @@ export default function TeacherDiaryPage() {
                                         className="hover:text-amber-200"
                                         title="সরান"
                                       >
-                                        <X className="w-2.5 h-2.5" />
+                                        <X className="w-3 h-3 lg:w-2.5 lg:h-2.5" />
                                       </button>
                                     </Badge>
                                   ))}
@@ -2058,49 +2076,51 @@ export default function TeacherDiaryPage() {
                             </td>
 
                             {/* ৪র্থ কলাম: আজকের পাঠের ধরন ড্রপ বাটন (২য়) ও পড়ানো অংশ */}
-                            <td className="p-3 align-top border-r-2 border-black space-y-2">
-                              <div className="space-y-1">
-                                <label className="text-[10px] font-black text-slate-500 uppercase block">পাঠের ধরন (২য় / অতিরিক্ত):</label>
-                                <Select
-                                  value={row.lessonTypes?.[1] || 'none'}
-                                  onValueChange={v => {
-                                    const t1 = row.lessonTypes?.[0] || '';
-                                    const t2 = v === 'none' ? '' : v;
-                                    const next = [t1, t2].filter(Boolean);
-                                    setPlanRows(prev => prev.map(r => r.id === row.id ? { ...r, lessonTypes: next } : r));
-                                  }}
-                                >
-                                  <SelectTrigger className="font-bold h-9 border-2 border-black bg-white ring-offset-0 focus:ring-0 text-xs">
-                                    <SelectValue placeholder="২য় ধরন (ঐচ্ছিক)..." />
-                                  </SelectTrigger>
-                                  <SelectContent className="border-2 border-black font-kalpurush max-h-56">
-                                    <SelectItem value="none" className="text-slate-400 font-bold text-xs">-- প্রয়োজন নেই / খালি --</SelectItem>
-                                    {lessonTypeOptions.map(opt => (
-                                      <SelectItem key={opt} value={opt} className="font-bold text-xs">
-                                        {opt}
-                                      </SelectItem>
-                                    ))}
-                                  </SelectContent>
-                                </Select>
-                              </div>
-                              <div className="space-y-1">
-                                <label className="text-[10px] font-black text-slate-500 uppercase block">পড়ানো অংশ / পৃষ্ঠা সীমা:</label>
-                                <Input
-                                  value={row.coveredPortion}
-                                  onChange={e => setPlanRows(prev => prev.map(r => r.id === row.id ? { ...r, coveredPortion: e.target.value } : r))}
-                                  placeholder="যেমন: পৃ: ৪২-৪৫, অনু: ১.২..."
-                                  className="font-bold h-9 text-xs border-2 border-slate-300 focus:border-black bg-slate-50/50 ring-offset-0 focus:ring-0"
-                                />
+                            <td className="block lg:table-cell p-3.5 lg:p-3 align-top border-b border-slate-200 lg:border-b-0 lg:border-r-2 lg:border-black">
+                              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-2.5">
+                                <div className="space-y-1.5">
+                                  <label className="text-[11px] lg:text-[10px] font-black text-slate-600 block">পাঠের ধরন (২য় / অতিরিক্ত):</label>
+                                  <Select
+                                    value={row.lessonTypes?.[1] || 'none'}
+                                    onValueChange={v => {
+                                      const t1 = row.lessonTypes?.[0] || '';
+                                      const t2 = v === 'none' ? '' : v;
+                                      const next = [t1, t2].filter(Boolean);
+                                      setPlanRows(prev => prev.map(r => r.id === row.id ? { ...r, lessonTypes: next } : r));
+                                    }}
+                                  >
+                                    <SelectTrigger className="font-bold h-10 lg:h-9 rounded-xl lg:rounded-lg border border-slate-300 focus:border-indigo-500 lg:border-2 lg:border-black bg-white ring-offset-0 focus:ring-2 focus:ring-indigo-100 lg:focus:ring-0 text-xs">
+                                      <SelectValue placeholder="২য় ধরন (ঐচ্ছিক)..." />
+                                    </SelectTrigger>
+                                    <SelectContent className="border border-slate-300 lg:border-2 lg:border-black font-kalpurush max-h-56">
+                                      <SelectItem value="none" className="text-slate-400 font-bold text-xs">-- প্রয়োজন নেই / খালি --</SelectItem>
+                                      {lessonTypeOptions.map(opt => (
+                                        <SelectItem key={opt} value={opt} className="font-bold text-xs">
+                                          {opt}
+                                        </SelectItem>
+                                      ))}
+                                    </SelectContent>
+                                  </Select>
+                                </div>
+                                <div className="space-y-1.5">
+                                  <label className="text-[11px] lg:text-[10px] font-black text-slate-600 block">পড়ানো অংশ / পৃষ্ঠা সীমা:</label>
+                                  <Input
+                                    value={row.coveredPortion}
+                                    onChange={e => setPlanRows(prev => prev.map(r => r.id === row.id ? { ...r, coveredPortion: e.target.value } : r))}
+                                    placeholder="যেমন: পৃ: ৪২-৪৫, অনু: ১.২..."
+                                    className="font-bold h-10 lg:h-9 rounded-xl lg:rounded-lg text-xs border border-slate-300 focus-visible:border-indigo-500 focus-visible:ring-2 focus-visible:ring-indigo-100 lg:border-2 lg:focus-visible:border-black lg:focus-visible:ring-0 bg-white lg:bg-slate-50/50"
+                                  />
+                                </div>
                               </div>
                             </td>
 
                             {/* ৫ম কলাম: বিস্তারিত রেকর্ড / বাড়ির কাজ ও অ্যাকশন বাটন */}
-                            <td className="p-3 align-top space-y-2">
-                              <div className="flex flex-wrap items-center justify-between gap-1">
-                                <label className="text-[10px] font-black text-slate-500 uppercase block">
+                            <td className="block lg:table-cell p-3.5 lg:p-3 align-top space-y-2.5 lg:space-y-2 bg-slate-50/60 lg:bg-transparent">
+                              <div className="flex flex-col gap-2">
+                                <label className="text-[11px] lg:text-[10px] font-black text-slate-600 block">
                                   {formData.entryType === 'exam-suggestion' ? 'সাজেশন প্রশ্ন / বিশেষ দিকনির্দেশনা:' : formData.entryType === 'lesson-plan' ? 'পাঠপরিকল্পনা ও বাড়ির কাজ:' : 'ক্লাস রেকর্ড / বাড়ির কাজ:'}
                                 </label>
-                                <div className="flex flex-wrap items-center gap-1">
+                                <div className="flex flex-wrap items-center gap-1.5">
                                   {rowIdx > 0 && (
                                     <button
                                       type="button"
@@ -2116,25 +2136,25 @@ export default function TeacherDiaryPage() {
                                         } : r));
                                         toast({ title: 'আগের সারির তথ্য কপি হয়েছে ✓' });
                                       }}
-                                      className="text-[10px] font-black text-indigo-700 hover:bg-indigo-50 px-1.5 py-0.5 rounded border border-indigo-300 flex items-center gap-0.5"
+                                      className="h-8 lg:h-auto text-[11px] lg:text-[10px] font-black text-indigo-700 bg-white hover:bg-indigo-50 px-2.5 py-1 lg:px-1.5 lg:py-0.5 rounded-lg lg:rounded-md border border-indigo-300 inline-flex items-center gap-1"
                                       title="পূর্বের ক্লাসের তথ্য কপি করুন"
                                     >
-                                      <Copy className="w-2.5 h-2.5" /> আগের মতোই
+                                      <Copy className="w-3 h-3 lg:w-2.5 lg:h-2.5" /> আগের মতোই
                                     </button>
                                   )}
                                   <button
                                     type="button"
                                     onClick={() => handleAiSuggestRow(row)}
                                     disabled={aiGeneratingRowId === row.id}
-                                    className="text-[10px] font-black text-purple-700 hover:bg-purple-50 px-1.5 py-0.5 rounded border border-purple-300 flex items-center gap-0.5"
+                                    className="h-8 lg:h-auto text-[11px] lg:text-[10px] font-black text-purple-700 bg-white hover:bg-purple-50 px-2.5 py-1 lg:px-1.5 lg:py-0.5 rounded-lg lg:rounded-md border border-purple-300 inline-flex items-center gap-1"
                                     title="AI দিয়ে পাঠপরিকল্পনা ও বাড়ির কাজ সাজান"
                                   >
-                                    {aiGeneratingRowId === row.id ? <Loader2 className="w-2.5 h-2.5 animate-spin" /> : <Sparkles className="w-2.5 h-2.5" />} AI সাজান
+                                    {aiGeneratingRowId === row.id ? <Loader2 className="w-3 h-3 lg:w-2.5 lg:h-2.5 animate-spin" /> : <Sparkles className="w-3 h-3 lg:w-2.5 lg:h-2.5" />} AI সাজান
                                   </button>
                                   <Link
                                     href={`/create-question?classId=${encodeURIComponent(formData.classId)}&subject=${encodeURIComponent(formData.subject)}&chapter=${encodeURIComponent(row.topic || '')}`}
                                     target="_blank"
-                                    className="text-[10px] font-black text-emerald-700 hover:bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-300"
+                                    className="h-8 lg:h-auto text-[11px] lg:text-[10px] font-black text-emerald-700 bg-white hover:bg-emerald-50 px-2.5 py-1 lg:px-1.5 lg:py-0.5 rounded-lg lg:rounded-md border border-emerald-300 inline-flex items-center"
                                     title="এই অধ্যায়ের প্রশ্ন তৈরি করুন"
                                   >
                                     প্রশ্ন
@@ -2142,7 +2162,7 @@ export default function TeacherDiaryPage() {
                                   <Link
                                     href={`/create-lecture-sheet?classId=${encodeURIComponent(formData.classId)}&subject=${encodeURIComponent(formData.subject)}&topic=${encodeURIComponent(row.topic || '')}`}
                                     target="_blank"
-                                    className="text-[10px] font-black text-amber-700 hover:bg-amber-50 px-1.5 py-0.5 rounded border border-amber-300"
+                                    className="h-8 lg:h-auto text-[11px] lg:text-[10px] font-black text-amber-700 bg-white hover:bg-amber-50 px-2.5 py-1 lg:px-1.5 lg:py-0.5 rounded-lg lg:rounded-md border border-amber-300 inline-flex items-center"
                                     title="এই অধ্যায়ের লেকচার শিট তৈরি করুন"
                                   >
                                     শিট
@@ -2151,7 +2171,7 @@ export default function TeacherDiaryPage() {
                                     <button
                                       type="button"
                                       onClick={() => setPlanRows(prev => prev.filter(r => r.id !== row.id))}
-                                      className="text-[10px] font-black text-rose-600 hover:text-rose-700 flex items-center gap-0.5 cursor-pointer hover:bg-rose-50 px-1.5 py-0.5 rounded border border-rose-200"
+                                      className="h-8 lg:h-auto text-[11px] lg:text-[10px] font-black text-rose-600 bg-white hover:text-rose-700 inline-flex items-center gap-1 cursor-pointer hover:bg-rose-50 px-2.5 py-1 lg:px-1.5 lg:py-0.5 rounded-lg lg:rounded-md border border-rose-300"
                                       title="এই রো মুছুন"
                                     >
                                       <Trash2 className="w-3 h-3" /> মুছুন
@@ -2169,7 +2189,7 @@ export default function TeacherDiaryPage() {
                                       ? "আগামী ক্লাসে যা পড়ানো হবে ও বাড়ির কাজ লিখুন..."
                                       : "ক্লাসের বিস্তারিত বিষয়বস্তু বা বাড়ির কাজ লিখুন..."
                                 } 
-                                className="min-h-[85px] font-bold text-xs leading-relaxed border-2 border-black ring-offset-0 focus:ring-0"
+                                className="min-h-[90px] rounded-xl lg:rounded-lg font-bold text-xs leading-relaxed border border-slate-300 focus-visible:border-indigo-500 focus-visible:ring-2 focus-visible:ring-indigo-100 lg:border-2 lg:border-black bg-white lg:ring-offset-0 lg:focus-visible:ring-0"
                               />
                             </td>
                           </tr>
@@ -2182,7 +2202,7 @@ export default function TeacherDiaryPage() {
               )}
 
               {!editingId && formData.classId && formData.subject && (
-                <div className="p-3 bg-indigo-50/50 border-t-2 border-black flex justify-center">
+                <div className="p-3 bg-indigo-50/40 border-t border-slate-200 lg:border-t-2 lg:border-black flex justify-center">
                   <Button
                     type="button"
                     variant="outline"
@@ -2233,15 +2253,15 @@ export default function TeacherDiaryPage() {
                         },
                       ]);
                     }}
-                    className="border-2 border-dashed border-indigo-500 text-indigo-700 hover:bg-indigo-100 font-black gap-2"
+                    className="w-full sm:w-auto min-h-11 rounded-xl border-2 border-dashed border-indigo-400 bg-white text-indigo-700 hover:bg-indigo-50 font-black gap-2 text-xs sm:text-sm"
                   >
-                    <Plus className="w-4 h-4 stroke-[3]" /> আরও একটি তারিখ / পরিকল্পনা যোগ করুন
+                    <Plus className="w-4 h-4 stroke-[3] shrink-0" /> আরও একটি তারিখ / পরিকল্পনা যোগ করুন
                   </Button>
                 </div>
               )}
 
-              <div className="p-4 bg-slate-100 border-t-2 border-black flex justify-end">
-                <Button type="submit" disabled={isSaving} className="bg-indigo-600 hover:bg-indigo-700 h-12 px-10 text-lg font-black shadow-lg border-2 border-black text-white">
+              <div className="p-3 sm:p-4 bg-slate-50 lg:bg-slate-100 border-t border-slate-200 lg:border-t-2 lg:border-black flex justify-end">
+                <Button type="submit" disabled={isSaving} className="w-full sm:w-auto bg-indigo-600 hover:bg-indigo-700 h-12 px-8 rounded-xl text-base sm:text-lg font-black shadow-md border-2 border-indigo-800 text-white">
                   {isSaving ? <Loader2 className="w-5 h-5 animate-spin mr-2" /> : <Save className="w-5 h-5 mr-2" />}
                   সংরক্ষণ করুন
                 </Button>
