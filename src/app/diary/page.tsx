@@ -2299,20 +2299,20 @@ export default function TeacherDiaryPage() {
             </div>
           </div>
 
-          <div className="p-3 sm:p-4 rounded-2xl border-2 border-emerald-300 bg-emerald-50/40 space-y-2.5 no-print">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-xs font-black text-emerald-950">
-                <BookOpen className="w-4 h-4 text-emerald-700 shrink-0" />
-                <span>
+          <div className="p-3 sm:p-4 rounded-2xl border-2 border-emerald-300 bg-emerald-50/40 space-y-3 no-print">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+              <div className="flex items-start sm:items-center gap-2 text-xs sm:text-sm font-black text-emerald-950">
+                <BookOpen className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5 sm:mt-0" />
+                <span className="leading-snug">
                   {MONTHS_BN.find(m => m.id === selectedMonth)?.name} {toBengaliNumber(selectedYear)} —{' '}
                   {filterClass === 'all'
                     ? 'সকল শ্রেণিতে সেট করা বিষয়সমূহ'
                     : `${CLASSES.find(c => c.id === filterClass)?.label} শ্রেণিতে সেট করা বিষয়সমূহ`}
                 </span>
               </div>
-              <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-black">
+              <div className="flex flex-col sm:flex-row sm:items-center gap-2 w-full sm:w-auto text-[11px] font-black">
                 <Select value={routineSourceFilter} onValueChange={(v: any) => setRoutineSourceFilter(v)}>
-                  <SelectTrigger className="h-7 w-40 bg-white border border-emerald-500 text-emerald-950 font-black text-[11px] px-2">
+                  <SelectTrigger className="h-9 sm:h-8 w-full sm:w-44 rounded-lg bg-white border-2 border-emerald-600 text-emerald-950 font-black text-xs px-2.5">
                     <SelectValue placeholder="রুটিনের ধরন" />
                   </SelectTrigger>
                   <SelectContent className="font-kalpurush border-2 border-black">
@@ -2321,14 +2321,16 @@ export default function TeacherDiaryPage() {
                     <SelectItem value="standalone" className="font-bold text-xs text-indigo-700">📌 স্বতন্ত্র রুটিন</SelectItem>
                   </SelectContent>
                 </Select>
-                <Badge className="bg-emerald-600 text-white">
-                  পরিকল্পনা আছে: {toBengaliNumber(monthClassSubjectStatus.plannedList.length)}টি বিষয়
-                </Badge>
-                {monthClassSubjectStatus.unplannedList.length > 0 && (
-                  <Badge variant="outline" className="bg-white border-rose-300 text-rose-700">
-                    বাকি: {toBengaliNumber(monthClassSubjectStatus.unplannedList.length)}টি
+                <div className={cn("grid gap-2 sm:flex sm:items-center sm:gap-1.5", monthClassSubjectStatus.unplannedList.length > 0 ? "grid-cols-2" : "grid-cols-1")}>
+                  <Badge className="justify-center h-8 px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-600 text-white border-2 border-emerald-800 whitespace-nowrap">
+                    পরিকল্পনা আছে: {toBengaliNumber(monthClassSubjectStatus.plannedList.length)}টি
                   </Badge>
-                )}
+                  {monthClassSubjectStatus.unplannedList.length > 0 && (
+                    <Badge variant="outline" className="justify-center h-8 px-2.5 rounded-lg bg-white border-2 border-rose-400 text-rose-700 whitespace-nowrap">
+                      বাকি: {toBengaliNumber(monthClassSubjectStatus.unplannedList.length)}টি
+                    </Badge>
+                  )}
+                </div>
               </div>
             </div>
 
@@ -2337,60 +2339,105 @@ export default function TeacherDiaryPage() {
                 এই মাসে এখনো কোনো বিষয়ের পরিকল্পনা বা রুটিন পাওয়া যায়নি।
               </p>
             ) : (
-              <div className="flex flex-wrap gap-1.5">
-                {monthClassSubjectStatus.plannedList.map((item) => {
-                  const active = filterSubject === item.subject;
-                  const countText = item.routineCount > 0
-                    ? `${toBengaliNumber(item.count)}/${toBengaliNumber(item.routineCount)}`
-                    : `${toBengaliNumber(item.count)}টি`;
-                  return (
-                    <button
-                      key={item.subject}
-                      type="button"
-                      onClick={() => setFilterSubject(active ? 'all' : item.subject)}
-                      className={cn(
-                        "inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-bold transition-all cursor-pointer",
-                        active
-                          ? "bg-indigo-600 text-white border-indigo-700 shadow-xs"
-                          : "bg-white text-emerald-900 border-emerald-400 hover:bg-emerald-100"
-                      )}
-                      title={
-                        item.routineCount > 0
-                          ? `পরিকল্পনা: ${toBengaliNumber(item.count)}টি / রুটিনে আছে: ${toBengaliNumber(item.routineCount)} বার`
-                          : 'ক্লিক করে শুধু এই বিষয়ের তালিকা দেখুন'
-                      }
-                    >
-                      <span>✅ {item.subject}</span>
-                      <span className={cn("text-[10px] font-black px-1.5 py-0 rounded", active ? "bg-white/20 text-white" : "bg-emerald-100 text-emerald-800")}>
-                        {countText}
+              <div className="space-y-3">
+                {monthClassSubjectStatus.plannedList.length > 0 && (
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-black text-emerald-900">
+                        পরিকল্পনা সম্পন্ন ({toBengaliNumber(monthClassSubjectStatus.plannedList.length)}টি বিষয়)
                       </span>
-                      {item.weeklyExamCount > 0 && (
-                        <span className={cn("text-[10px] font-black px-1.5 py-0 rounded border", active ? "bg-purple-500/40 text-white border-white/40" : "bg-purple-100 text-purple-800 border-purple-300")}>
-                          পরীক্ষা {toBengaliNumber(item.weeklyExamCount)}
-                        </span>
+                      {filterSubject !== 'all' && (
+                        <button
+                          type="button"
+                          onClick={() => setFilterSubject('all')}
+                          className="text-[11px] font-black text-indigo-700 hover:underline px-2 py-0.5 rounded-md bg-white border border-indigo-300"
+                        >
+                          সব বিষয় দেখুন
+                        </button>
                       )}
-                    </button>
-                  );
-                })}
-                {monthClassSubjectStatus.unplannedList.map((u) => (
-                  <button
-                    key={u.subject}
-                    type="button"
-                    onClick={() => {
-                      setFormData(prev => ({ ...prev, classId: u.classId, subject: u.subject }));
-                      setRoutineMonthFilter(selectedMonth);
-                      setIsAdding(true);
-                      setEditingId(null);
-                    }}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-dashed border-rose-300 bg-white/80 hover:bg-rose-50 text-xs font-bold text-rose-700 transition-all cursor-pointer"
-                    title="পরিকল্পনা করা হয়নি — ক্লিক করে তৈরি করুন"
-                  >
-                    <span>○ {u.subject}</span>
-                    <span className="text-[10px] font-black px-1.5 py-0 rounded bg-rose-100 text-rose-800">
-                      {u.routineCount > 0 ? `০/${toBengaliNumber(u.routineCount)}` : 'নেই • +তৈরি'}
-                    </span>
-                  </button>
-                ))}
+                    </div>
+                    <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-2">
+                      {monthClassSubjectStatus.plannedList.map((item) => {
+                        const active = filterSubject === item.subject;
+                        const countText = item.routineCount > 0
+                          ? `${toBengaliNumber(item.count)}/${toBengaliNumber(item.routineCount)}`
+                          : `${toBengaliNumber(item.count)}টি`;
+                        return (
+                          <button
+                            key={item.subject}
+                            type="button"
+                            onClick={() => setFilterSubject(active ? 'all' : item.subject)}
+                            className={cn(
+                              "flex flex-col justify-between items-start gap-1.5 min-h-[56px] p-2.5 rounded-xl border-2 text-left transition-all cursor-pointer sm:flex-row sm:items-center sm:min-h-0 sm:px-2.5 sm:py-1.5 sm:rounded-lg sm:gap-1.5",
+                              active
+                                ? "bg-indigo-600 text-white border-indigo-900 shadow-sm"
+                                : "bg-white text-emerald-950 border-emerald-400 hover:bg-emerald-100/70"
+                            )}
+                            title={
+                              item.routineCount > 0
+                                ? `পরিকল্পনা: ${toBengaliNumber(item.count)}টি / রুটিনে আছে: ${toBengaliNumber(item.routineCount)} বার`
+                                : 'ক্লিক করে শুধু এই বিষয়ের তালিকা দেখুন'
+                            }
+                          >
+                            <span className="flex items-start sm:items-center gap-1.5 text-[11px] sm:text-xs font-bold leading-snug min-w-0">
+                              <CheckCircle2 className={cn("w-3.5 h-3.5 shrink-0 mt-0.5 sm:mt-0", active ? "text-white" : "text-emerald-600")} />
+                              <span className="break-words">{item.subject}</span>
+                            </span>
+                            <span className="flex flex-wrap items-center gap-1 shrink-0">
+                              <span className={cn("text-[10px] font-black px-1.5 py-0.5 rounded-md leading-none tabular-nums", active ? "bg-white/20 text-white" : "bg-emerald-100 text-emerald-900 border border-emerald-300/70")}>
+                                {countText}
+                              </span>
+                              {item.weeklyExamCount > 0 && (
+                                <span className={cn("text-[10px] font-black px-1.5 py-0.5 rounded-md leading-none border", active ? "bg-purple-500/40 text-white border-white/40" : "bg-purple-100 text-purple-800 border-purple-300")}>
+                                  পরীক্ষা {toBengaliNumber(item.weeklyExamCount)}
+                                </span>
+                              )}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {monthClassSubjectStatus.unplannedList.length > 0 && (
+                  <div className={cn("space-y-2", monthClassSubjectStatus.plannedList.length > 0 && "pt-3 border-t border-dashed border-emerald-300")}>
+                    <div className="text-[11px] font-black text-rose-700">
+                      বাকি বিষয় ({toBengaliNumber(monthClassSubjectStatus.unplannedList.length)}টি) — ট্যাপ করে পরিকল্পনা তৈরি করুন
+                    </div>
+                    <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-2">
+                      {monthClassSubjectStatus.unplannedList.map((u) => (
+                        <button
+                          key={u.subject}
+                          type="button"
+                          onClick={() => {
+                            setFormData(prev => ({ ...prev, classId: u.classId, subject: u.subject }));
+                            setRoutineMonthFilter(selectedMonth);
+                            setIsAdding(true);
+                            setEditingId(null);
+                          }}
+                          className="flex flex-col justify-between items-start gap-1.5 min-h-[56px] p-2.5 rounded-xl border-2 border-dashed border-rose-300 bg-white/90 hover:bg-rose-50 hover:border-rose-400 text-left text-rose-800 transition-all cursor-pointer sm:flex-row sm:items-center sm:min-h-0 sm:px-2.5 sm:py-1.5 sm:rounded-lg sm:gap-1.5"
+                          title="পরিকল্পনা করা হয়নি — ক্লিক করে তৈরি করুন"
+                        >
+                          <span className="flex items-start sm:items-center gap-1.5 text-[11px] sm:text-xs font-bold leading-snug min-w-0">
+                            <span className="w-2.5 h-2.5 rounded-full border-2 border-rose-400 shrink-0 mt-0.5 sm:mt-0" aria-hidden="true" />
+                            <span className="break-words">{u.subject}</span>
+                          </span>
+                          <span className="inline-flex items-center gap-0.5 shrink-0 text-[10px] font-black px-1.5 py-0.5 rounded-md leading-none bg-rose-100 text-rose-800 border border-rose-200 tabular-nums">
+                            {u.routineCount > 0 ? `০/${toBengaliNumber(u.routineCount)}` : (
+                              <>
+                                <span>নেই</span>
+                                <span>•</span>
+                                <Plus className="w-2.5 h-2.5" />
+                                <span>তৈরি</span>
+                              </>
+                            )}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
             )}
           </div>
