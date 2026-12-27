@@ -2172,13 +2172,16 @@ export function QuestionPrintView({
     chapter?: string;
     exam?: string;
     institution?: string;
+    time?: string;
+    totalMarks?: string;
+    showTimeMarksInPrint?: boolean;
   }>({});
   const effectiveMeta = useMemo(
     () => ({ ...meta, ...localMetaOverrides }),
     [meta, localMetaOverrides]
   );
 
-  const updateClassSubjectChapter = useCallback((updates: { classId?: string; subject?: string; chapter?: string; exam?: string; institution?: string }) => {
+  const updateClassSubjectChapter = useCallback((updates: { classId?: string; subject?: string; chapter?: string; exam?: string; institution?: string; time?: string; totalMarks?: string; showTimeMarksInPrint?: boolean }) => {
     setLocalMetaOverrides(prev => ({ ...prev, ...updates }));
     if (updates.classId !== undefined) setSaveClassId(updates.classId);
     if (updates.subject !== undefined) setSaveSubject(updates.subject);
@@ -3703,6 +3706,35 @@ export function QuestionPrintView({
                       </Select>
                     </div>
                   </div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <div>
+                      <label className="text-[10px] font-bold text-slate-500 block mb-0.5">সময়</label>
+                      <Input
+                        value={effectiveMeta.time || ''}
+                        onChange={(e) => updateClassSubjectChapter({ time: e.target.value })}
+                        placeholder="২ ঘণ্টা ৩০ মিনিট"
+                        className="h-7 text-[11px] font-bold bg-white border-slate-300 px-2"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[10px] font-bold text-slate-500 block mb-0.5">পূর্ণমান</label>
+                      <Input
+                        value={effectiveMeta.totalMarks || ''}
+                        onChange={(e) => updateClassSubjectChapter({ totalMarks: e.target.value })}
+                        placeholder="১০০"
+                        className="h-7 text-[11px] font-bold bg-white border-slate-300 px-2"
+                      />
+                    </div>
+                  </div>
+                  <label className="flex items-center gap-1.5 text-[11px] font-bold text-indigo-800 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={effectiveMeta.showTimeMarksInPrint !== false}
+                      onChange={(e) => updateClassSubjectChapter({ showTimeMarksInPrint: e.target.checked })}
+                      className="rounded border-slate-400"
+                    />
+                    <span>প্রিন্টে সময় ও পূর্ণমান দেখান</span>
+                  </label>
                   <div>
                     <label className="text-[10px] font-bold text-slate-500 block mb-0.5">অধ্যায় / টপিক</label>
                     {availChapters.length > 0 ? (
@@ -4161,6 +4193,12 @@ export function QuestionPrintView({
                           {questionsB.length > 0 && <span className="text-[11pt] font-black border border-black px-2 py-0.5">সেট: ক (A)</span>}
                           <span>বিষয়: {effectiveMeta.subject} {effectiveMeta.chapter && `(${effectiveMeta.chapter})`}</span>
                         </div>
+                        {effectiveMeta.showTimeMarksInPrint !== false && (effectiveMeta.time || effectiveMeta.totalMarks) && (
+                          <div className="flex justify-between items-center text-[10.5pt] font-bold mt-1 px-2">
+                            <span>{effectiveMeta.time ? `সময়: ${effectiveMeta.time}` : ''}</span>
+                            <span>{effectiveMeta.totalMarks ? `পূর্ণমান: ${effectiveMeta.totalMarks}` : ''}</span>
+                          </div>
+                        )}
                       </header>
                     ) : (
                       <div className="flex justify-between text-[9pt] font-bold border-b border-black pb-1 mb-2 text-slate-700">

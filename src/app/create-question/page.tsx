@@ -170,6 +170,7 @@ function CreateQuestionContent() {
     subject: '', 
     time: '২ ঘণ্টা ৩০ মিনিট', 
     totalMarks: '১০০',
+    showTimeMarksInPrint: true,
     creativeInstruction: 'যেকোনো ৭টি প্রশ্নের উত্তর দাও', 
     shortInstruction: 'সকল প্রশ্নের উত্তর দাও',
     mcqInstruction: 'সঠিক উত্তরের বিপরীতের বৃত্তটি বল পয়েন্ট কলম দ্বারা ভরাট কর। সকল প্রশ্নের উত্তর দিতে হবে।', 
@@ -1472,6 +1473,33 @@ function CreateQuestionContent() {
                       </SelectContent>
                     </Select>
                   </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div className="space-y-1">
+                      <label className="text-xs font-bold text-slate-700">সময়</label>
+                      <Input
+                        value={meta.time || ''}
+                        onChange={(e) => setMeta(prev => ({ ...prev, time: e.target.value }))}
+                        placeholder="যেমন: ২ ঘণ্টা ৩০ মিনিট"
+                        className="h-8 text-xs font-bold"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-xs font-bold text-slate-700">পূর্ণমান</label>
+                      <Input
+                        value={meta.totalMarks || ''}
+                        onChange={(e) => setMeta(prev => ({ ...prev, totalMarks: e.target.value }))}
+                        placeholder="যেমন: ১০০"
+                        className="h-8 text-xs font-bold"
+                      />
+                    </div>
+                  </div>
+                  <label className="flex items-center gap-2 text-xs font-bold text-indigo-800 cursor-pointer select-none">
+                    <Checkbox
+                      checked={(meta as any).showTimeMarksInPrint !== false}
+                      onCheckedChange={(c) => setMeta(prev => ({ ...prev, showTimeMarksInPrint: Boolean(c) }))}
+                    />
+                    <span>প্রিন্টে সময় ও পূর্ণমান দেখান</span>
+                  </label>
                   <div className="space-y-1">
                     <div className="flex items-center justify-between">
                       <label className="text-xs font-bold text-slate-700">অধ্যায় নির্বাচন (একাধিক যুক্ত করুন)</label>
@@ -1602,6 +1630,12 @@ function CreateQuestionContent() {
                           {questionsB.length > 0 && <span className="text-xs font-black border border-black px-2 py-0.5">সেট: ক (A)</span>}
                           <span>বিষয়: {meta.subject} {meta.chapter && `(${meta.chapter})`}</span>
                         </div>
+                        {(meta as any).showTimeMarksInPrint !== false && (meta.time || meta.totalMarks) && (
+                          <div className="flex justify-between items-center text-xs font-bold mt-1.5 px-2">
+                            <span>{meta.time ? `সময়: ${meta.time}` : ''}</span>
+                            <span>{meta.totalMarks ? `পূর্ণমান: ${meta.totalMarks}` : ''}</span>
+                          </div>
+                        )}
                       </div>
 
                       {/* ContentEditable Live Area */}
