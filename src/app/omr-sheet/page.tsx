@@ -745,22 +745,22 @@ function OmrSheetContent() {
     <div className="min-h-screen bg-slate-200 py-4 sm:py-6 px-2 font-kalpurush print:bg-white print:p-0">
       {/* ── Top Toolbar (No Print) ── */}
       <div className="max-w-[11.69in] mx-auto mb-4 bg-white p-3 sm:p-4 rounded-xl border-2 border-slate-300 shadow-sm no-print space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-col lg:flex-row lg:flex-wrap lg:items-center lg:justify-between gap-3">
           {/* Back & Title */}
-          <div className="flex items-center gap-2">
-            <Button variant="ghost" size="sm" onClick={() => router.back()} className="gap-1.5 font-bold">
+          <div className="flex flex-col items-start gap-2 lg:flex-row lg:items-center lg:gap-2">
+            <Button variant="ghost" size="sm" onClick={() => router.back()} className="gap-1.5 font-bold h-8 px-2 -ml-1 lg:h-9 lg:px-3 lg:ml-0">
               <ArrowLeft className="w-4 h-4" /> ফিরে যান
             </Button>
-            <h1 className="text-base sm:text-lg font-black text-slate-800 flex items-center gap-2 border-l-2 pl-3">
-              <FileText className="w-5 h-5 text-indigo-600" /> ওএমআর (OMR) শিট মেকার
+            <h1 className="text-base sm:text-lg font-black text-slate-800 flex items-center gap-2 lg:border-l-2 lg:pl-3 leading-snug lg:leading-normal">
+              <FileText className="w-5 h-5 text-indigo-600 shrink-0" /> ওএমআর (OMR) শিট মেকার
             </h1>
           </div>
 
           {/* Quick Actions */}
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="w-full lg:w-auto grid grid-cols-1 gap-2 lg:flex lg:flex-wrap lg:items-center lg:gap-2">
             {/* Question count selector */}
-            <div className="flex items-center gap-1.5 bg-slate-100 p-1 rounded-lg border">
-              <span className="text-xs font-bold text-slate-600 px-1 hidden sm:inline">প্রশ্ন:</span>
+            <div className="w-full lg:w-auto grid grid-cols-4 lg:flex lg:items-center gap-1 lg:gap-1.5 bg-slate-100 p-1 rounded-lg border">
+              <span className="text-xs font-bold text-slate-600 px-1 hidden lg:inline">প্রশ্ন:</span>
               {[20, 25, 30, 50].map(cnt => (
                 <button
                   key={cnt}
@@ -770,9 +770,9 @@ function OmrSheetContent() {
                     setFullMarks(String(cnt));
                   }}
                   className={cn(
-                    "px-2.5 py-1 rounded-md text-xs font-black transition-all",
+                    "px-2 py-1.5 lg:px-2.5 lg:py-1 rounded-md text-xs font-black transition-all whitespace-nowrap text-center lg:text-left",
                     questionCount === cnt
-                      ? "bg-indigo-600 text-white shadow-xs"
+                      ? "bg-indigo-600 text-white shadow-sm lg:shadow-xs"
                       : "text-slate-700 hover:text-slate-900 hover:bg-slate-200/60"
                   )}
                 >
@@ -782,43 +782,43 @@ function OmrSheetContent() {
             </div>
 
             {/* Layout Mode (Landscape 2-in-1 vs Portrait 1-in-1) */}
-            <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-lg border">
+            <div className="w-full lg:w-auto grid grid-cols-2 lg:flex lg:items-center gap-1 bg-slate-100 p-1 rounded-lg border">
               <button
                 type="button"
                 onClick={() => setLayoutMode('landscape_2up')}
                 className={cn(
-                  "px-2.5 py-1 rounded-md text-xs font-black transition-all flex items-center gap-1",
+                  "px-2 py-1.5 lg:px-2.5 lg:py-1 rounded-md text-xs font-black transition-all flex items-center justify-center lg:justify-start gap-1 whitespace-nowrap",
                   layoutMode === 'landscape_2up'
-                    ? "bg-emerald-600 text-white shadow-xs"
+                    ? "bg-emerald-600 text-white shadow-sm lg:shadow-xs"
                     : "text-slate-700 hover:text-slate-900"
                 )}
                 title="১টি A4 পাতায় পাশাপাশি ২টি ওএমআর শিট (কাগজ সাশ্রয়ী)"
               >
-                <Scissors className="w-3.5 h-3.5" /> ২-ইন-১ ল্যান্ডস্কেপ
+                <Scissors className="w-3.5 h-3.5 shrink-0" /> ২-ইন-১ ল্যান্ডস্কেপ
               </button>
               <button
                 type="button"
                 onClick={() => setLayoutMode('portrait_1up')}
                 className={cn(
-                  "px-2.5 py-1 rounded-md text-xs font-black transition-all flex items-center gap-1",
+                  "px-2 py-1.5 lg:px-2.5 lg:py-1 rounded-md text-xs font-black transition-all flex items-center justify-center lg:justify-start gap-1 whitespace-nowrap",
                   layoutMode === 'portrait_1up'
-                    ? "bg-indigo-600 text-white shadow-xs"
+                    ? "bg-indigo-600 text-white shadow-sm lg:shadow-xs"
                     : "text-slate-700 hover:text-slate-900"
                 )}
                 title="১টি A4 পাতায় ১টি ওএমআর শিট"
               >
-                <LayoutGrid className="w-3.5 h-3.5" /> ১টি পোর্ট্রেট
+                <LayoutGrid className="w-3.5 h-3.5 shrink-0" /> ১টি পোর্ট্রেট
               </button>
             </div>
 
             {/* Template Format Toggle */}
-            <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-lg border">
+            <div className="w-full lg:w-auto grid grid-cols-2 lg:flex lg:items-center gap-1 bg-slate-100 p-1 rounded-lg border">
               <button
                 type="button"
                 onClick={() => setTemplateFormat('board')}
                 className={cn(
-                  "px-2.5 py-1 rounded-md text-xs font-black transition-all",
-                  templateFormat === 'board' ? "bg-indigo-600 text-white shadow-xs" : "text-slate-700 hover:text-slate-900"
+                  "px-2 py-1.5 lg:px-2.5 lg:py-1 rounded-md text-[11px] sm:text-xs font-black transition-all flex lg:block items-center justify-center text-center leading-tight lg:leading-normal",
+                  templateFormat === 'board' ? "bg-indigo-600 text-white shadow-sm lg:shadow-xs" : "text-slate-700 hover:text-slate-900"
                 )}
               >
                 বোর্ড স্ট্যান্ডার্ড
@@ -827,38 +827,40 @@ function OmrSheetContent() {
                 type="button"
                 onClick={() => setTemplateFormat('topgrade_reg')}
                 className={cn(
-                  "px-2.5 py-1 rounded-md text-xs font-black transition-all",
-                  templateFormat === 'topgrade_reg' ? "bg-amber-600 text-white shadow-xs" : "text-slate-700 hover:text-slate-900"
+                  "px-2 py-1.5 lg:px-2.5 lg:py-1 rounded-md text-[11px] sm:text-xs font-black transition-all flex lg:block items-center justify-center text-center leading-tight lg:leading-normal",
+                  templateFormat === 'topgrade_reg' ? "bg-amber-600 text-white shadow-sm lg:shadow-xs" : "text-slate-700 hover:text-slate-900"
                 )}
               >
                 টপ গ্রেড (রেজিস্ট্রেশনসহ)
               </button>
             </div>
 
-            {/* Print Button */}
-            <Button
-              onClick={() => window.print()}
-              className="bg-indigo-600 hover:bg-indigo-700 text-white font-black gap-2 shadow-md h-9 px-4 no-print"
-            >
-              <Printer className="w-4 h-4" /> ওএমআর প্রিন্ট করুন
-            </Button>
+            <div className="grid grid-cols-2 gap-2 lg:contents">
+              {/* Print Button */}
+              <Button
+                onClick={() => window.print()}
+                className="w-full lg:w-auto bg-indigo-600 hover:bg-indigo-700 text-white font-black gap-1.5 lg:gap-2 shadow-md h-10 lg:h-9 px-3 lg:px-4 text-xs sm:text-sm no-print whitespace-nowrap"
+              >
+                <Printer className="w-4 h-4 shrink-0" /> ওএমআর প্রিন্ট করুন
+              </Button>
 
-            {/* Scan Button */}
-            <Button
-              onClick={() => setScannerOpen(true)}
-              className="bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-700 hover:to-indigo-700 text-white font-black gap-2 shadow-md h-9 px-4 no-print"
-            >
-              <Camera className="w-4 h-4" /> মোবাইলে স্ক্যান
-            </Button>
+              {/* Scan Button */}
+              <Button
+                onClick={() => setScannerOpen(true)}
+                className="w-full lg:w-auto bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-700 hover:to-indigo-700 text-white font-black gap-1.5 lg:gap-2 shadow-md h-10 lg:h-9 px-3 lg:px-4 text-xs sm:text-sm no-print whitespace-nowrap"
+              >
+                <Camera className="w-4 h-4 shrink-0" /> মোবাইলে স্ক্যান
+              </Button>
 
-            {/* Results Button */}
-            <Button
-              onClick={() => router.push('/omr-results')}
-              variant="outline"
-              className="border-emerald-400 text-emerald-700 hover:bg-emerald-50 font-black gap-2 h-9 px-4 no-print"
-            >
-              <BarChart2 className="w-4 h-4" /> ফলাফল দেখুন
-            </Button>
+              {/* Results Button */}
+              <Button
+                onClick={() => router.push('/omr-results')}
+                variant="outline"
+                className="col-span-2 w-full lg:w-auto border-emerald-400 text-emerald-700 hover:bg-emerald-50 font-black gap-2 h-10 lg:h-9 px-4 no-print"
+              >
+                <BarChart2 className="w-4 h-4 shrink-0" /> ফলাফল দেখুন
+              </Button>
+            </div>
           </div>
         </div>
 
