@@ -1313,58 +1313,131 @@ export default function TeacherDiaryPage() {
                 </div>
               </div>
 
-              {formData.classId && subjectsList.length > 0 && (
-                <div className="px-4 py-2.5 bg-slate-50 border-b-2 border-black space-y-1.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-black text-slate-700">
-                    <span>
-                      📋 {CLASSES.find(c => c.id === formData.classId)?.label} শ্রেণির বিষয়ের অবস্থা ({routineMonthFilter === 'all' ? 'সকল মাস' : (MONTHS_BN.find(m => m.id === routineMonthFilter)?.name || '')}):
-                    </span>
-                    <span className="text-[10px] text-emerald-700">
-                      পরিকল্পনা তৈরি হয়েছে: {toBengaliNumber(subjectsList.filter(s => (formClassSubjectCounts[s] || 0) > 0).length)}/{toBengaliNumber(subjectsList.length)}টি বিষয়
-                    </span>
+              {formData.classId && subjectsList.length > 0 && (() => {
+                const plannedSubs = subjectsList.filter(s => (formClassSubjectCounts[s] || 0) > 0);
+                const unplannedSubs = subjectsList.filter(s => (formClassSubjectCounts[s] || 0) === 0);
+                return (
+                  <div className="p-3 sm:p-4 bg-slate-50 border-b-2 border-black space-y-3">
+                    <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                      <span className="text-xs font-black text-slate-800 leading-snug">
+                        {CLASSES.find(c => c.id === formData.classId)?.label} শ্রেণির বিষয়ের অবস্থা ({routineMonthFilter === 'all' ? 'সকল মাস' : (MONTHS_BN.find(m => m.id === routineMonthFilter)?.name || '')})
+                      </span>
+                      <div className={cn("grid gap-2 sm:flex sm:items-center sm:gap-1.5 text-[11px] font-black", unplannedSubs.length > 0 ? "grid-cols-2" : "grid-cols-1")}>
+                        <span className="inline-flex items-center justify-center h-7 px-2.5 rounded-lg bg-emerald-600 text-white border-2 border-emerald-800 whitespace-nowrap">
+                          তৈরি হয়েছে: {toBengaliNumber(plannedSubs.length)}/{toBengaliNumber(subjectsList.length)}টি
+                        </span>
+                        {unplannedSubs.length > 0 && (
+                          <span className="inline-flex items-center justify-center h-7 px-2.5 rounded-lg bg-white text-rose-700 border-2 border-rose-400 whitespace-nowrap">
+                            বাকি: {toBengaliNumber(unplannedSubs.length)}টি
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    {plannedSubs.length > 0 && (
+                      <div className="space-y-2">
+                        <div className="text-[11px] font-black text-emerald-900">
+                          পরিকল্পনা সম্পন্ন ({toBengaliNumber(plannedSubs.length)}টি)
+                        </div>
+                        <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-2">
+                          {plannedSubs.map((sub) => {
+                            const cnt = formClassSubjectCounts[sub] || 0;
+                            const examCnt = formClassWeeklyExamCounts[sub] || 0;
+                            const isActive = formData.subject === sub;
+                            return (
+                              <button
+                                key={sub}
+                                type="button"
+                                onClick={() => setFormData(prev => ({ ...prev, subject: sub }))}
+                                className={cn(
+                                  "flex flex-col justify-between items-start gap-1.5 min-h-[54px] p-2.5 rounded-xl border-2 text-left transition-all cursor-pointer sm:flex-row sm:items-center sm:min-h-0 sm:px-2.5 sm:py-1.5 sm:rounded-lg sm:gap-1.5",
+                                  isActive
+                                    ? "bg-indigo-600 text-white border-indigo-900 shadow-sm"
+                                    : "bg-emerald-50 text-emerald-950 border-emerald-400 hover:bg-emerald-100"
+                                )}
+                              >
+                                <span className="flex items-start sm:items-center gap-1.5 text-[11px] sm:text-xs font-bold leading-snug min-w-0">
+                                  <CheckCircle2 className={cn("w-3.5 h-3.5 shrink-0 mt-0.5 sm:mt-0", isActive ? "text-white" : "text-emerald-600")} />
+                                  <span className="break-words">{sub}</span>
+                                </span>
+                                <span className="flex flex-wrap items-center gap-1 shrink-0">
+                                  <span className={cn("text-[10px] font-black px-1.5 py-0.5 rounded-md leading-none tabular-nums", isActive ? "bg-white/20 text-white" : "bg-white text-emerald-900 border border-emerald-300")}>
+                                    {toBengaliNumber(cnt)}টি
+                                  </span>
+                                  {examCnt > 0 && (
+                                    <span className={cn("px-1.5 py-0.5 rounded-md text-[10px] font-black leading-none border", isActive ? "bg-purple-500/40 text-white border-white/40" : "bg-purple-100 text-purple-800 border-purple-300")}>
+                                      পরীক্ষা {toBengaliNumber(examCnt)}
+                                    </span>
+                                  )}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    {unplannedSubs.length > 0 && (
+                      <div className={cn("space-y-2", plannedSubs.length > 0 && "pt-3 border-t border-dashed border-slate-300")}>
+                        <div className="text-[11px] font-black text-slate-600">
+                          বাকি বিষয় ({toBengaliNumber(unplannedSubs.length)}টি) — সিলেক্ট করে তৈরি করুন
+                        </div>
+                        <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-2">
+                          {unplannedSubs.map((sub) => {
+                            const examCnt = formClassWeeklyExamCounts[sub] || 0;
+                            const isActive = formData.subject === sub;
+                            return (
+                              <button
+                                key={sub}
+                                type="button"
+                                onClick={() => setFormData(prev => ({ ...prev, subject: sub }))}
+                                className={cn(
+                                  "flex flex-col justify-between items-start gap-1.5 min-h-[54px] p-2.5 rounded-xl border-2 text-left transition-all cursor-pointer sm:flex-row sm:items-center sm:min-h-0 sm:px-2.5 sm:py-1.5 sm:rounded-lg sm:gap-1.5",
+                                  isActive
+                                    ? "bg-indigo-600 text-white border-indigo-900 shadow-sm border-solid"
+                                    : "bg-white text-slate-700 border-dashed border-slate-300 hover:border-slate-400 hover:bg-slate-100"
+                                )}
+                              >
+                                <span className="flex items-start sm:items-center gap-1.5 text-[11px] sm:text-xs font-bold leading-snug min-w-0">
+                                  <span
+                                    className={cn(
+                                      "w-2.5 h-2.5 rounded-full border-2 shrink-0 mt-0.5 sm:mt-0",
+                                      isActive ? "border-white bg-white/30" : "border-slate-400"
+                                    )}
+                                    aria-hidden="true"
+                                  />
+                                  <span className="break-words">{sub}</span>
+                                </span>
+                                <span className="flex flex-wrap items-center gap-1 shrink-0">
+                                  <span className={cn("text-[10px] font-black px-1.5 py-0.5 rounded-md leading-none", isActive ? "bg-white/20 text-white" : "bg-slate-100 text-slate-600 border border-slate-200")}>
+                                    তৈরি হয়নি
+                                  </span>
+                                  {examCnt > 0 && (
+                                    <span className={cn("px-1.5 py-0.5 rounded-md text-[10px] font-black leading-none border", isActive ? "bg-purple-500/40 text-white border-white/40" : "bg-purple-100 text-purple-800 border-purple-300")}>
+                                      পরীক্ষা {toBengaliNumber(examCnt)}
+                                    </span>
+                                  )}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
                   </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {subjectsList.map((sub) => {
-                      const cnt = formClassSubjectCounts[sub] || 0;
-                      const examCnt = formClassWeeklyExamCounts[sub] || 0;
-                      const isActive = formData.subject === sub;
-                      return (
-                        <button
-                          key={sub}
-                          type="button"
-                          onClick={() => setFormData(prev => ({ ...prev, subject: sub }))}
-                          className={cn(
-                            "inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border text-[11px] font-bold transition-all cursor-pointer",
-                            isActive
-                              ? "bg-indigo-600 text-white border-indigo-700 shadow-xs"
-                              : cnt > 0
-                                ? "bg-emerald-50 text-emerald-900 border-emerald-400 hover:bg-emerald-100"
-                                : "bg-white text-slate-500 border-slate-300 hover:bg-slate-100"
-                          )}
-                        >
-                          <span>{cnt > 0 ? '✅' : '○'} {sub} {cnt > 0 ? `(${toBengaliNumber(cnt)})` : ''}</span>
-                          {examCnt > 0 && (
-                            <span className={cn("px-1 py-0 rounded text-[10px] font-black border", isActive ? "bg-purple-500/40 text-white border-white/40" : "bg-purple-100 text-purple-800 border-purple-300")}>
-                              পরীক্ষা {toBengaliNumber(examCnt)}
-                            </span>
-                          )}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
+                );
+              })()}
 
               {formData.classId && formData.subject && (
-                <div className="p-4 bg-indigo-50/70 border-b-2 border-black space-y-2.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 text-xs font-black text-indigo-800">
-                      <Calendar className="w-4 h-4 text-indigo-600" />
+                <div className="p-3 sm:p-4 bg-indigo-50/70 border-b-2 border-black space-y-2.5">
+                  <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                    <div className="flex items-start sm:items-center gap-2 text-xs font-black text-indigo-800 leading-snug">
+                      <Calendar className="w-4 h-4 text-indigo-600 shrink-0 mt-0.5 sm:mt-0" />
                       <span>রুটিন অনুযায়ী নির্ধারিত বার ও তারিখ (ক্লিক করলে তারিখ অটো সেট হবে):</span>
                     </div>
-                    <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex flex-col sm:flex-row sm:items-center gap-2 w-full sm:w-auto">
                       <Select value={routineMonthFilter} onValueChange={setRoutineMonthFilter}>
-                        <SelectTrigger className="w-36 h-8 text-xs font-bold bg-white border-2 border-indigo-300">
+                        <SelectTrigger className="w-full sm:w-40 h-9 sm:h-8 rounded-lg text-xs font-bold bg-white border-2 border-indigo-400">
                           <SelectValue placeholder="সব মাস" />
                         </SelectTrigger>
                         <SelectContent className="font-kalpurush border-2 border-black">
@@ -1379,7 +1452,7 @@ export default function TeacherDiaryPage() {
                           type="button"
                           size="sm"
                           onClick={() => applyAllDatesToPlanRows(selectedMonthRoutineDates.map(d => d.date))}
-                          className="h-8 text-xs font-black bg-indigo-600 hover:bg-indigo-700 text-white px-2.5"
+                          className="w-full sm:w-auto min-h-9 h-auto sm:h-8 py-1.5 rounded-lg border-2 border-indigo-900 text-xs font-black bg-indigo-600 hover:bg-indigo-700 text-white px-3 leading-tight text-center whitespace-normal sm:whitespace-nowrap"
                         >
                           + সবগুলো পরিকল্পনায় যোগ করুন ({toBengaliNumber(selectedMonthRoutineDates.length)})
                         </Button>
