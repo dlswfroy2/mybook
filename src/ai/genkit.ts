@@ -33,10 +33,31 @@ export function getAvailableApiKeys(): string[] {
 
 export const CANDIDATE_MODELS = [
   'googleai/gemini-flash-lite-latest',
+  'googleai/gemini-3.1-flash-lite',
   'googleai/gemini-flash-latest',
   'googleai/gemini-3-flash-preview',
-  'googleai/gemini-3.1-flash-lite',
 ];
+
+export async function runWithTimeout<T>(
+  promise: Promise<T>,
+  timeoutMs: number,
+  message?: string
+): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error(message || `AI request timed out after ${timeoutMs}ms`)),
+          timeoutMs
+        );
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
 
 const clientCache = new Map<string, ReturnType<typeof genkit>>();
 
@@ -50,17 +71,10 @@ export function createAiClient(apiKey: string, modelName = 'googleai/gemini-flas
     model: modelName,
   });
 
-  // Wrap generate with a 25s fast-failover timeout so stalled requests never hang
+  // Wrap generate with a 20s fast-failover timeout and proper timer cleanup
   const origGenerate = instance.generate.bind(instance);
-  (instance as any).generate = (opts: any) => {
-    const timeoutMs = 25000;
-    return Promise.race([
-      origGenerate(opts),
-      new Promise<never>((_, reject) =>
-        setTimeout(() => reject(new Error('AI request timed out after 25s')), timeoutMs)
-      ),
-    ]);
-  };
+  (instance as any).generate = (opts: any) =>
+    runWithTimeout(origGenerate(opts), 20000, 'AI request timed out after 20s');
 
   clientCache.set(cacheKey, instance);
   return instance;

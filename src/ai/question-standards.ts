@@ -290,16 +290,14 @@ CRITICAL ILLUSTRATION RULES (MUST OBEY 100%):
    - Never cross pointer lines. Keep everything inside viewBox 0..380 x 0..230.`;
 
   const availableKeys = getAvailableApiKeys();
-  const preferredModels = Array.from(
-    new Set([
-      'googleai/gemini-3-flash-preview',
-      'googleai/gemini-flash-latest',
-      ...CANDIDATE_MODELS,
-    ])
-  );
+  const preferredModels = [
+    'googleai/gemini-flash-latest',
+    'googleai/gemini-3-flash-preview',
+  ];
 
   for (const key of availableKeys) {
     for (const model of preferredModels) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
       try {
         const client = createAiClient(key, model);
         const resp: any = await Promise.race([
@@ -311,7 +309,9 @@ CRITICAL ILLUSTRATION RULES (MUST OBEY 100%):
               temperature: 0.2,
             },
           }),
-          new Promise((_, reject) => setTimeout(() => reject(new Error('Diagram timeout')), 18000)),
+          new Promise((_, reject) => {
+            timer = setTimeout(() => reject(new Error('Diagram timeout')), 12000);
+          }),
         ]);
         const text = (resp?.text || '').replace(/```(?:svg|xml)?|```/gi, '').trim();
         if (isDetailedDiagramSvg(text)) {
@@ -319,6 +319,8 @@ CRITICAL ILLUSTRATION RULES (MUST OBEY 100%):
         }
       } catch {
         // try next model/key
+      } finally {
+        if (timer) clearTimeout(timer);
       }
     }
   }
@@ -337,6 +339,29 @@ function normalizeRefUrl(rawUrl: string): string {
   return trimmed;
 }
 
+type CachedMediaPart = { media: { url: string; contentType?: string } };
+const MEDIA_CACHE_TTL_MS = 15 * 60 * 1000;
+const MAX_MEDIA_CACHE_ENTRIES = 16;
+const referenceMediaCache = new Map<string, { part: CachedMediaPart; expiresAt: number }>();
+
+function getCachedMediaPart(key: string): CachedMediaPart | null {
+  const entry = referenceMediaCache.get(key);
+  if (!entry) return null;
+  if (Date.now() > entry.expiresAt) {
+    referenceMediaCache.delete(key);
+    return null;
+  }
+  return entry.part;
+}
+
+function setCachedMediaPart(key: string, part: CachedMediaPart): void {
+  if (referenceMediaCache.size >= MAX_MEDIA_CACHE_ENTRIES) {
+    const oldestKey = referenceMediaCache.keys().next().value;
+    if (oldestKey) referenceMediaCache.delete(oldestKey);
+  }
+  referenceMediaCache.set(key, { part, expiresAt: Date.now() + MEDIA_CACHE_TTL_MS });
+}
+
 export async function resolveReferenceMediaParts(
   referencePdfUrls?: string[],
   referenceTitles?: string[]
@@ -348,43 +373,53 @@ export async function resolveReferenceMediaParts(
   const titles = Array.isArray(referenceTitles) ? referenceTitles.filter(Boolean) : [];
   const mediaParts: Array<{ media: { url: string; contentType?: string } }> = [];
 
-  await Promise.all(
-    urls.map(async (rawUrl) => {
-      try {
-        if (rawUrl.startsWith('data:application/pdf') || rawUrl.startsWith('data:image/')) {
-          if (rawUrl.length <= 8_500_000) {
-            const mime = rawUrl.slice(5, rawUrl.indexOf(';')) || 'application/pdf';
-            mediaParts.push({ media: { url: rawUrl, contentType: mime } });
-          }
-          return;
-        }
-        const fetchUrl = normalizeRefUrl(rawUrl);
-        if (!/^https?:\/\//i.test(fetchUrl)) return;
-
-        const ctrl = new AbortController();
-        const timer = setTimeout(() => ctrl.abort(), 5500);
+  if (urls.length > 0) {
+    await Promise.all(
+      urls.map(async (rawUrl) => {
         try {
-          const resp = await fetch(fetchUrl, { signal: ctrl.signal });
-          if (!resp.ok) return;
-          const contentType = resp.headers.get('content-type') || 'application/pdf';
-          if (!/pdf|image\//i.test(contentType)) return;
-          const lenHeader = Number(resp.headers.get('content-length') || 0);
-          if (lenHeader > 6_000_000) return;
-          const buf = Buffer.from(await resp.arrayBuffer());
-          if (buf.byteLength === 0 || buf.byteLength > 6_000_000) return;
-          const cleanMime = contentType.split(';')[0].trim();
-          mediaParts.push({
-            media: {
-              url: `data:${cleanMime};base64,${buf.toString('base64')}`,
-              contentType: cleanMime,
-            },
-          });
-        } finally {
-          clearTimeout(timer);
-        }
-      } catch {}
-    })
-  );
+          if (rawUrl.startsWith('data:application/pdf') || rawUrl.startsWith('data:image/')) {
+            if (rawUrl.length <= 8_500_000) {
+              const mime = rawUrl.slice(5, rawUrl.indexOf(';')) || 'application/pdf';
+              mediaParts.push({ media: { url: rawUrl, contentType: mime } });
+            }
+            return;
+          }
+          const fetchUrl = normalizeRefUrl(rawUrl);
+          if (!/^https?:\/\//i.test(fetchUrl)) return;
+
+          const cached = getCachedMediaPart(fetchUrl);
+          if (cached) {
+            mediaParts.push(cached);
+            return;
+          }
+
+          const ctrl = new AbortController();
+          const timer = setTimeout(() => ctrl.abort(), 3500);
+          try {
+            const resp = await fetch(fetchUrl, { signal: ctrl.signal });
+            if (!resp.ok) return;
+            const contentType = resp.headers.get('content-type') || 'application/pdf';
+            if (!/pdf|image\//i.test(contentType)) return;
+            const lenHeader = Number(resp.headers.get('content-length') || 0);
+            if (lenHeader > 6_000_000) return;
+            const buf = Buffer.from(await resp.arrayBuffer());
+            if (buf.byteLength === 0 || buf.byteLength > 6_000_000) return;
+            const cleanMime = contentType.split(';')[0].trim();
+            const part: CachedMediaPart = {
+              media: {
+                url: `data:${cleanMime};base64,${buf.toString('base64')}`,
+                contentType: cleanMime,
+              },
+            };
+            setCachedMediaPart(fetchUrl, part);
+            mediaParts.push(part);
+          } finally {
+            clearTimeout(timer);
+          }
+        } catch {}
+      })
+    );
+  }
 
   const referenceNote = (titles.length > 0 || mediaParts.length > 0)
     ? `\n[বোর্ড বই / রেফারেন্স PDF তথ্য]: ${titles.length > 0 ? `সংযুক্ত বই/ফাইল: ${titles.join(', ')}। ` : ''}${mediaParts.length > 0 ? 'সংযুক্ত বোর্ড বইয়ের PDF/ছবি সরাসরি দেখে সেখানকার আসল সংজ্ঞা, অনুচ্ছেদ, উদাহরণ, প্রশ্ন ও চিত্র হুবহু অনুসরণ করো।' : 'উল্লিখিত NCTB বোর্ড বইয়ের অধ্যায় ও টপিক অনুসরণ করে নির্ভুলভাবে তৈরি করো।'}`

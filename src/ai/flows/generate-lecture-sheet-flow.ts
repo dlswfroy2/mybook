@@ -65,7 +65,7 @@ function cleanMarkdownSymbols(text: string): string {
   return cleaned.trim();
 }
 
-import { createAiClient, getAvailableApiKeys, CANDIDATE_MODELS } from '@/ai/genkit';
+import { createAiClient, getAvailableApiKeys, CANDIDATE_MODELS, runWithTimeout } from '@/ai/genkit';
 import { getSubjectCategory } from '@/lib/subject-utils';
 import { repairCorruptedLatex } from '@/lib/math-formatter';
 import {
@@ -75,86 +75,18 @@ import {
   isDetailedDiagramSvg,
   svgToDataUri,
   extractInlineSvgFromText,
+  resolveReferenceMediaParts,
 } from '@/ai/question-standards';
 
 /**
- * Executes an AI generation request with a strict timeout to prevent slow/hanging API models.
+ * Executes an AI generation request with a strict timeout and timer cleanup to prevent slow/hanging API models.
  */
 async function generateWithTimeout(client: any, options: any, timeoutMs = 12000): Promise<any> {
-  return Promise.race([
+  return runWithTimeout(
     client.generate(options),
-    new Promise((_, reject) =>
-      setTimeout(() => reject(new Error(`AI generation timed out after ${timeoutMs}ms`)), timeoutMs)
-    ),
-  ]);
-}
-
-function normalizeReferenceUrl(rawUrl: string): string {
-  const trimmed = String(rawUrl || '').trim();
-  const driveMatch = trimmed.match(/drive\.google\.com\/file\/d\/([^/?#]+)/i)
-    || trimmed.match(/drive\.google\.com\/open\?id=([^&#]+)/i);
-  if (driveMatch?.[1]) {
-    return `https://drive.google.com/uc?export=download&id=${driveMatch[1]}`;
-  }
-  return trimmed;
-}
-
-async function resolveReferenceMediaParts(
-  referencePdfUrls?: string[],
-  referenceTitles?: string[]
-): Promise<{
-  mediaParts: Array<{ media: { url: string; contentType?: string } }>;
-  referenceNote: string;
-}> {
-  const urls = Array.isArray(referencePdfUrls) ? referencePdfUrls.filter(Boolean).slice(0, 2) : [];
-  const titles = Array.isArray(referenceTitles) ? referenceTitles.filter(Boolean) : [];
-  const mediaParts: Array<{ media: { url: string; contentType?: string } }> = [];
-
-  await Promise.all(
-    urls.map(async (rawUrl) => {
-      try {
-        if (rawUrl.startsWith('data:application/pdf') || rawUrl.startsWith('data:image/')) {
-          if (rawUrl.length <= 8_500_000) {
-            const mime = rawUrl.slice(5, rawUrl.indexOf(';')) || 'application/pdf';
-            mediaParts.push({ media: { url: rawUrl, contentType: mime } });
-          }
-          return;
-        }
-        const fetchUrl = normalizeReferenceUrl(rawUrl);
-        if (!/^https?:\/\//i.test(fetchUrl)) return;
-
-        const ctrl = new AbortController();
-        const timer = setTimeout(() => ctrl.abort(), 5500);
-        try {
-          const resp = await fetch(fetchUrl, { signal: ctrl.signal });
-          if (!resp.ok) return;
-          const contentType = resp.headers.get('content-type') || 'application/pdf';
-          if (!/pdf|image\//i.test(contentType)) return;
-          const lenHeader = Number(resp.headers.get('content-length') || 0);
-          if (lenHeader > 6_000_000) return;
-          const buf = Buffer.from(await resp.arrayBuffer());
-          if (buf.byteLength === 0 || buf.byteLength > 6_000_000) return;
-          const cleanMime = contentType.split(';')[0].trim();
-          mediaParts.push({
-            media: {
-              url: `data:${cleanMime};base64,${buf.toString('base64')}`,
-              contentType: cleanMime,
-            },
-          });
-        } finally {
-          clearTimeout(timer);
-        }
-      } catch {
-        // Gracefully ignore unreachable or oversized reference PDFs
-      }
-    })
+    timeoutMs,
+    `AI generation timed out after ${timeoutMs}ms`
   );
-
-  const referenceNote = (titles.length > 0 || mediaParts.length > 0)
-    ? `\n[বোর্ড বই / রেফারেন্স PDF তথ্য]: ${titles.length > 0 ? `সংযুক্ত বই/ফাইল: ${titles.join(', ')}। ` : ''}${mediaParts.length > 0 ? 'সংযুক্ত বোর্ড বইয়ের PDF/ছবি সরাসরি দেখে সেখানকার আসল সংজ্ঞা, অনুচ্ছেদ, উদাহরণ, প্রশ্ন ও চিত্র হুবহু অনুসরণ করো।' : 'উল্লিখিত NCTB বোর্ড বইয়ের অধ্যায় ও টপিক অনুসরণ করে নির্ভুলভাবে তৈরি করো।'}`
-    : '';
-
-  return { mediaParts, referenceNote };
 }
 
 export interface LectureTopicItem {
@@ -734,8 +666,18 @@ function isNearDuplicateQuestion(
   return false;
 }
 
+const TOPIC_MAP_CACHE_TTL_MS = 60 * 60 * 1000;
+const MAX_TOPIC_MAP_CACHE = 80;
+const chapterTopicsCache = new Map<string, { topics: string[]; expiresAt: number }>();
+
 async function extractChapterTopicsMap(input: ExpandLectureContentInput): Promise<string[]> {
   if (!input.chapter || !input.subject) return [];
+  const cacheKey = `${input.className || '9-10'}::${input.subject.trim().toLowerCase()}::${input.chapter.trim().toLowerCase()}`;
+  const cached = chapterTopicsCache.get(cacheKey);
+  if (cached && Date.now() < cached.expiresAt) {
+    return shuffleArray(cached.topics);
+  }
+
   const availableKeys = getAvailableApiKeys();
   const isEng = /english|ইংরেজি/i.test(input.subject);
   const prompt = `তুমি বাংলাদেশ NCTB পাঠ্যবই বিশেষজ্ঞ।
@@ -749,10 +691,14 @@ Output strictly in valid JSON (no markdown):
 { "topics": ["টপিক ১", "টপিক ২"] }`;
 
   for (const key of availableKeys) {
-    for (const model of ['googleai/gemini-flash-latest', 'googleai/gemini-3-flash-preview', 'googleai/gemini-2.5-flash']) {
+    for (const model of ['googleai/gemini-flash-lite-latest', 'googleai/gemini-flash-latest']) {
       try {
         const ai = createAiClient(key, model);
-        const res = await generateWithTimeout(ai, { model, prompt, config: { temperature: 0.4 } }, 15000);
+        const res = await generateWithTimeout(
+          ai,
+          { model, prompt, config: { temperature: 0.3, responseMimeType: 'application/json', maxOutputTokens: 1024 } },
+          7000
+        );
         const raw = (res.text || '').replace(/```(?:json)?|```/gi, '').trim();
         const s = raw.indexOf('{');
         const e = raw.lastIndexOf('}');
@@ -760,6 +706,13 @@ Output strictly in valid JSON (no markdown):
           const parsed = JSON.parse(raw.slice(s, e + 1));
           if (Array.isArray(parsed?.topics)) {
             const topics = parsed.topics.map((t: any) => String(t || '').trim()).filter(Boolean);
+            if (topics.length > 0) {
+              if (chapterTopicsCache.size >= MAX_TOPIC_MAP_CACHE) {
+                const oldestKey = chapterTopicsCache.keys().next().value;
+                if (oldestKey) chapterTopicsCache.delete(oldestKey);
+              }
+              chapterTopicsCache.set(cacheKey, { topics, expiresAt: Date.now() + TOPIC_MAP_CACHE_TTL_MS });
+            }
             return shuffleArray(topics);
           }
         }
@@ -913,7 +866,7 @@ function buildCategoryPrompt(
 • গুরুত্বপূর্ণ টপিক থেকে প্রশ্ন করার সময় **হুবহু আগের প্রশ্ন কপি না করে নতুন উদ্দীপক, নতুন সংখ্যা/উপাত্ত, ভিন্ন প্রেক্ষাপট ও নতুন প্রশ্নবাক্যে** সাজাবে যাতে প্রতিবারই নতুন কিন্তু অতি গুরুত্বপূর্ণ প্রশ্ন পাওয়া যায়।${
         Array.isArray(input.boardReferenceSamples) && input.boardReferenceSamples.length > 0
           ? `\n• প্রশ্নব্যাংকে সংরক্ষিত বাস্তব বোর্ড প্রশ্নসমূহের নমুনা (শুধু গুরুত্ব ও মান বিশ্লেষণের জন্য — এগুলো হুবহু কপি করা কঠোরভাবে নিষিদ্ধ!):\n${shuffleArray(input.boardReferenceSamples)
-              .slice(0, 12)
+              .slice(0, 8)
               .map((s, idx) => `  [${idx + 1}] ${s}`)
               .join('\n')}`
           : ''
@@ -927,7 +880,7 @@ function buildCategoryPrompt(
         .map(q => String(q || '').replace(/📌\s*(?:টপিক|Topic)\s*[:：][^\n]*\n?/gi, '').replace(/\s+/g, ' ').trim())
         .filter(q => q.length >= 10)
     )
-  ).slice(-60);
+  ).slice(-35);
 
   const cqSubAnswerNote =
     subCat === 'creative' && cqSubMode === 'g_only'
@@ -947,7 +900,7 @@ ${assignedTopics.length > 0 ? `[★ ১০০% সিলেবাস কাভ�
 নিচের টপিকগুলোর প্রতিটি থেকে বৈচিত্র্যপূর্ণ ও অতি গুরুত্বপূর্ণ প্রশ্ন তৈরি করবে যাতে অধ্যায়ের কোনো গুরুত্বপূর্ণ পয়েন্ট বাদ না পড়ে:
 ${assignedTopics.map((t, idx) => `  ${idx + 1}. ${t}`).join('\n')}` : `ব্যাচ নং: ${batchIndex + 1} — অধ্যায়ের ${batchIndex % 3 === 0 ? 'প্রথমার্ধ ও মূল গুরুত্বপূর্ণ ধারণা' : batchIndex % 3 === 1 ? 'দ্বিতীয়ার্ধ, গুরুত্বপূর্ণ সূত্র ও প্রয়োগ' : 'বিশেষ উদাহরণ, ব্যতিক্রম ও গভীর বিশ্লেষণ'} অংশ থেকে সম্পূর্ণ নতুন ও বৈচিত্র্যপূর্ণ প্রশ্ন তৈরি করবে।`}
 ${variationDirectiveText}
-${cleanAvoidItems.length > 0 ? `কঠোর নিষেধাজ্ঞা (পুনরাবৃত্তি সম্পূর্ণ নিষিদ্ধ): নিচের ইতিমধ্যে থাকা/তৈরিকৃত প্রশ্নগুলোর কোনোটিই, বা সামান্য শব্দ/সংখ্যা পাল্টে একই ধরনের কোনো প্রশ্ন ভুলেও আর লিখবে না:\n${cleanAvoidItems.map((q, idx) => `${idx + 1}. ${q.slice(0, 140)}`).join('\n')}` : ''}
+${cleanAvoidItems.length > 0 ? `কঠোর নিষেধাজ্ঞা (পুনরাবৃত্তি সম্পূর্ণ নিষিদ্ধ): নিচের ইতিমধ্যে থাকা/তৈরিকৃত প্রশ্নগুলোর কোনোটিই, বা সামান্য শব্দ/সংখ্যা পাল্টে একই ধরনের কোনো প্রশ্ন ভুলেও আর লিখবে না:\n${cleanAvoidItems.map((q, idx) => `${idx + 1}. ${q.slice(0, 110)}`).join('\n')}` : ''}
 
 ${diffDesc}${importantDirectiveText}
 
@@ -979,21 +932,17 @@ async function generateCategoryBatch(
   input: ExpandLectureContentInput,
   diffDesc: string,
   avoidQuestions: string[] = [],
-  assignedTopics: string[] = []
+  assignedTopics: string[] = [],
+  preResolvedRef?: { mediaParts: Array<{ media: { url: string; contentType?: string } }>; referenceNote: string }
 ): Promise<AssistantQuestionItem[]> {
   const prompt = buildCategoryPrompt(subCat, batchCount, batchIndex, input, diffDesc, avoidQuestions, assignedTopics);
-  const { mediaParts: batchRefMedia, referenceNote: batchRefNote } = await resolveReferenceMediaParts(input.referencePdfUrls, input.referenceTitles);
+  const { mediaParts: batchRefMedia, referenceNote: batchRefNote } =
+    preResolvedRef ?? (await resolveReferenceMediaParts(input.referencePdfUrls, input.referenceTitles));
   const batchPromptParts: any = batchRefMedia.length > 0
     ? [{ text: prompt + batchRefNote }, ...batchRefMedia]
     : (prompt + batchRefNote);
   const availableKeys = getAvailableApiKeys();
-  const candidateModels = Array.from(
-    new Set([
-      'googleai/gemini-flash-latest',
-      'googleai/gemini-3-flash-preview',
-      ...CANDIDATE_MODELS,
-    ])
-  );
+  const candidateModels = [...CANDIDATE_MODELS];
 
   const catForMap = getSubjectCategory(input.subject || '');
   const mappedType: 'creative' | 'short' | 'mcq' =
@@ -1005,6 +954,7 @@ async function generateCategoryBatch(
           ? 'mcq'
           : 'short';
 
+  const outputTokenCap = !input.includeAnswers && batchCount <= 10 ? 8192 : 16384;
   let rawText = '';
   for (const key of availableKeys) {
     for (const model of candidateModels) {
@@ -1017,12 +967,12 @@ async function generateCategoryBatch(
             prompt: batchPromptParts,
             config: {
               responseMimeType: 'application/json',
-              maxOutputTokens: 16384,
+              maxOutputTokens: outputTokenCap,
               temperature: batchIndex > 0 ? 0.88 : 0.78,
               topP: 0.95,
             },
           },
-          35000
+          22000
         );
         rawText = resp.text?.trim() || '';
         if (rawText) break;
@@ -1084,8 +1034,8 @@ async function generateCategoryBatch(
         .map((item, idx) => ({ item, idx }))
         .filter(({ item }) => !item.imageUrl && item._diagDesc && item._diagDesc.length >= 4);
 
-  for (let i = 0; i < needSvgIndices.length; i += 4) {
-    const chunk = needSvgIndices.slice(i, i + 4);
+  for (let i = 0; i < needSvgIndices.length; i += 6) {
+    const chunk = needSvgIndices.slice(i, i + 6);
     await Promise.all(
       chunk.map(async ({ item, idx }) => {
         const svg = await generateAuthenticExamDiagramSvg(item._diagDesc!, input.subject || '');
@@ -1159,6 +1109,91 @@ export async function generateAssistantQuestionsStructured(
     ? input.avoidQuestions.map(q => String(q || '').replace(/\s+/g, ' ').trim()).filter(q => q.length >= 10)
     : [];
 
+  const totalTargetCount = tasks.reduce((sum, t) => sum + t.targetCount, 0);
+
+  // Resolve reference PDFs once (cached) and only fetch topic map for larger requests (>= 8 questions), in parallel!
+  const [preResolvedRef, chapterTopics] = await Promise.all([
+    resolveReferenceMediaParts(input.referencePdfUrls, input.referenceTitles),
+    totalTargetCount >= 8 ? extractChapterTopicsMap(input) : Promise.resolve<string[]>([]),
+  ]);
+
+  // Run all requested question categories concurrently instead of sequentially
+  const taskResults = await Promise.all(
+    tasks.map(async (task, taskIdx) => {
+      const localSeenStems = new Set<string>();
+      const localSeenTokenSets: Array<Set<string>> = [];
+      for (const prevQ of priorAvoidList) {
+        const key = normalizeQuestionForDedup(prevQ);
+        if (key) localSeenStems.add(key);
+        const toks = extractDedupTokens(prevQ);
+        if (toks.size >= 4) localSeenTokenSets.push(toks);
+      }
+
+      const taskQuestions: AssistantQuestionItem[] = [];
+      const fallbackUniqueCandidates: AssistantQuestionItem[] = [];
+      const taskSeenKeys = new Set<string>();
+      const shuffledTopics = shuffleArray(chapterTopics);
+      let bIdx = 0;
+      let emptyRetries = 0;
+
+      while (taskQuestions.length < task.targetCount && bIdx < 3) {
+        const needed = task.targetCount - taskQuestions.length;
+        const take = Math.min(needed, task.batchSize);
+        const generatedSoFar = [
+          ...priorAvoidList.slice(-25),
+          ...taskQuestions.map(q => q.content.replace(/\s+/g, ' ').trim()),
+        ];
+
+        let batchTopics: string[] = [];
+        if (shuffledTopics.length > 0) {
+          const start = ((bIdx + taskIdx) * Math.max(1, Math.min(take, shuffledTopics.length))) % shuffledTopics.length;
+          const rotated = [...shuffledTopics.slice(start), ...shuffledTopics.slice(0, start)];
+          batchTopics = rotated.slice(0, Math.min(rotated.length, Math.max(take, 6)));
+        }
+
+        const items = await generateCategoryBatch(
+          task.subCat,
+          take,
+          bIdx++,
+          input,
+          diffDesc,
+          generatedSoFar,
+          batchTopics,
+          preResolvedRef
+        );
+        let addedInBatch = 0;
+        for (const it of items) {
+          const key = normalizeQuestionForDedup(it.content);
+          if (!key) continue;
+          if (!taskSeenKeys.has(key)) {
+            taskSeenKeys.add(key);
+            fallbackUniqueCandidates.push(it);
+          }
+          if (isNearDuplicateQuestion(it.content, localSeenStems, localSeenTokenSets)) continue;
+          localSeenStems.add(key);
+          const toks = extractDedupTokens(it.content);
+          if (toks.size >= 4) localSeenTokenSets.push(toks);
+          taskQuestions.push(it);
+          addedInBatch++;
+          if (taskQuestions.length >= task.targetCount) break;
+        }
+        if (addedInBatch === 0) {
+          emptyRetries++;
+          if (emptyRetries >= 2 || items.length === 0) break;
+        } else {
+          emptyRetries = 0;
+        }
+      }
+
+      // If a tiny chapter already has almost all questions in the bank, still return fresh unique-in-batch items rather than failing completely
+      if (taskQuestions.length === 0 && fallbackUniqueCandidates.length > 0) {
+        return fallbackUniqueCandidates.slice(0, task.targetCount);
+      }
+      return taskQuestions;
+    })
+  );
+
+  // Merge in original task order with cross-task deduplication
   const seenStems = new Set<string>();
   const seenTokenSets: Array<Set<string>> = [];
   for (const prevQ of priorAvoidList) {
@@ -1167,72 +1202,16 @@ export async function generateAssistantQuestionsStructured(
     const toks = extractDedupTokens(prevQ);
     if (toks.size >= 4) seenTokenSets.push(toks);
   }
-
-  const chapterTopics = await extractChapterTopicsMap(input);
   const allQuestions: AssistantQuestionItem[] = [];
-
-  for (const task of tasks) {
-    const taskQuestions: AssistantQuestionItem[] = [];
-    const fallbackUniqueCandidates: AssistantQuestionItem[] = [];
-    const taskSeenKeys = new Set<string>();
-    const shuffledTopics = shuffleArray(chapterTopics);
-    let bIdx = 0;
-    let emptyRetries = 0;
-
-    while (taskQuestions.length < task.targetCount && bIdx < 6) {
-      const needed = task.targetCount - taskQuestions.length;
-      const take = Math.min(needed, task.batchSize);
-      const generatedSoFar = [
-        ...priorAvoidList.slice(-35),
-        ...allQuestions.map(q => q.content.replace(/\s+/g, ' ').trim()),
-        ...taskQuestions.map(q => q.content.replace(/\s+/g, ' ').trim()),
-      ];
-
-      let batchTopics: string[] = [];
-      if (shuffledTopics.length > 0) {
-        const start = (bIdx * Math.max(1, Math.min(take, shuffledTopics.length))) % shuffledTopics.length;
-        const rotated = [...shuffledTopics.slice(start), ...shuffledTopics.slice(0, start)];
-        batchTopics = rotated.slice(0, Math.min(rotated.length, Math.max(take, 6)));
-      }
-
-      const items = await generateCategoryBatch(
-        task.subCat,
-        take,
-        bIdx++,
-        input,
-        diffDesc,
-        generatedSoFar,
-        batchTopics
-      );
-      let addedInBatch = 0;
-      for (const it of items) {
-        const key = normalizeQuestionForDedup(it.content);
-        if (!key) continue;
-        if (!taskSeenKeys.has(key)) {
-          taskSeenKeys.add(key);
-          fallbackUniqueCandidates.push(it);
-        }
-        if (isNearDuplicateQuestion(it.content, seenStems, seenTokenSets)) continue;
-        seenStems.add(key);
-        const toks = extractDedupTokens(it.content);
-        if (toks.size >= 4) seenTokenSets.push(toks);
-        taskQuestions.push(it);
-        addedInBatch++;
-        if (taskQuestions.length >= task.targetCount) break;
-      }
-      if (addedInBatch === 0) {
-        emptyRetries++;
-        if (emptyRetries >= 2 || items.length === 0) break;
-      } else {
-        emptyRetries = 0;
-      }
-    }
-
-    // If a tiny chapter already has almost all questions in the bank, still return fresh unique-in-batch items rather than failing completely
-    if (taskQuestions.length === 0 && fallbackUniqueCandidates.length > 0) {
-      allQuestions.push(...fallbackUniqueCandidates.slice(0, task.targetCount));
-    } else {
-      allQuestions.push(...taskQuestions);
+  for (const list of taskResults) {
+    for (const it of list) {
+      const key = normalizeQuestionForDedup(it.content);
+      if (!key) continue;
+      if (isNearDuplicateQuestion(it.content, seenStems, seenTokenSets) && allQuestions.length > 0) continue;
+      seenStems.add(key);
+      const toks = extractDedupTokens(it.content);
+      if (toks.size >= 4) seenTokenSets.push(toks);
+      allQuestions.push(it);
     }
   }
 

@@ -6,7 +6,7 @@
  * Supports: student name/roll search, notice auto-draft, conversation memory, holiday-aware notices.
  */
 
-import { createAiClient, getAvailableApiKeys } from '@/ai/genkit';
+import { createAiClient, getAvailableApiKeys, runWithTimeout } from '@/ai/genkit';
 
 export interface ChatMessage {
   role: 'user' | 'ai';
@@ -242,11 +242,19 @@ Raw JSON only, no backticks.`;
       const targetModel = candidateModels[m];
       const client = createAiClient(currentKey, targetModel);
       try {
-        const response = await client.generate({
-          model: targetModel,
-          prompt: systemPrompt,
-          config: { responseMimeType: 'application/json' },
-        });
+        const response = await runWithTimeout(
+          client.generate({
+            model: targetModel,
+            prompt: systemPrompt,
+            config: {
+              responseMimeType: 'application/json',
+              maxOutputTokens: 1024,
+              temperature: 0.4,
+            },
+          }),
+          12000,
+          `Universal AI timeout (${targetModel})`
+        );
         text = response.text?.trim() || '';
         if (text) break keyLoop;
       } catch (err: any) {

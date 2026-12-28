@@ -94,6 +94,9 @@ async function writeBankToIndexedDbAsync(list: BankQuestion[]): Promise<void> {
  */
 export async function loadBankFromIndexedDbCacheAsync(): Promise<BankQuestion[]> {
   if (typeof window === 'undefined') return [];
+  if (memoryCache && memoryCache.length > 0) {
+    return [...memoryCache];
+  }
   const idb = await openBankCacheIdb();
   if (!idb) return getBankQuestions();
   try {
