@@ -2002,7 +2002,7 @@ export default function Home() {
           {canViewAiPortal && (
           <Dialog open={isAiPortalOpen} onOpenChange={setIsAiPortalOpen}>
               <DialogTrigger asChild>
-                  <Button className="col-span-2 sm:col-span-1 w-full sm:w-auto h-11 sm:h-12 px-2.5 sm:px-6 rounded-2xl bg-indigo-600 hover:bg-indigo-700 border-b-[5px] sm:border-b-[6px] border-indigo-800 shadow-lg font-black text-xs sm:text-base gap-1.5 sm:gap-2 transition-all active:translate-y-1 text-white flex items-center justify-center">
+                  <Button className="w-full sm:w-auto h-11 sm:h-12 px-2.5 sm:px-6 rounded-2xl bg-indigo-600 hover:bg-indigo-700 border-b-[5px] sm:border-b-[6px] border-indigo-800 shadow-lg font-black text-xs sm:text-base gap-1.5 sm:gap-2 transition-all active:translate-y-1 text-white flex items-center justify-center">
                       <Sparkles className="h-4 w-4 sm:h-5 sm:w-5" /> এআই অ্যাসিস্ট্যান্ট
                   </Button>
               </DialogTrigger>
