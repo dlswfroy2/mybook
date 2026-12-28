@@ -227,21 +227,48 @@ function formatChapterDisplay(name: string): string {
 
 const MONTHS = ['জানুয়ারি', 'ফেব্রুয়ারি', 'মার্চ', 'এপ্রিল', 'মে', 'জুন', 'জুলাই', 'আগস্ট', 'সেপ্টেম্বর', 'অক্টোবর', 'নভেম্বর', 'ডিসেম্বর'];
 
+const GALLERY_CACHE_KEY = 'dashboard_gallery_cache';
+
 const GalleryCard = () => {
     const db = useFirestore();
-    const { user } = useUser();
     const [config, setConfig] = useState<GalleryConfig>(defaultGalleryConfig);
     const [currentIdx, setCurrentIdx] = useState(0);
     const [isLoading, setIsLoading] = useState(true);
 
     useEffect(() => {
-        if (!db || !user?.uid) return;
+        if (typeof window !== 'undefined') {
+            try {
+                const raw = localStorage.getItem(GALLERY_CACHE_KEY);
+                if (raw) {
+                    const parsed = JSON.parse(raw) as Partial<GalleryConfig>;
+                    if (parsed && Array.isArray(parsed.images)) {
+                        setConfig({ ...defaultGalleryConfig, ...parsed });
+                        setIsLoading(false);
+                    }
+                }
+            } catch {
+                // ignore corrupt cache
+            }
+        }
+        if (!db) {
+            setIsLoading(false);
+            return;
+        }
         const unsub = onSnapshot(doc(db, 'school', 'gallery'), (snap) => {
             if (snap.exists()) {
-                setConfig(snap.data() as GalleryConfig);
+                const next = { ...defaultGalleryConfig, ...snap.data() } as GalleryConfig;
+                setConfig(next);
+                if (typeof window !== 'undefined') {
+                    try {
+                        localStorage.setItem(GALLERY_CACHE_KEY, JSON.stringify(next));
+                    } catch {
+                        // ignore quota errors
+                    }
+                }
             }
             setIsLoading(false);
         }, async (error: any) => {
+            setIsLoading(false);
             if (error.code === 'permission-denied') {
                 errorEmitter.emit('permission-error', new FirestorePermissionError({
                     path: 'school/gallery',
@@ -250,15 +277,19 @@ const GalleryCard = () => {
             }
         });
         return () => unsub();
-    }, [db, user?.uid]);
+    }, [db]);
 
-    const activeImages = useMemo(() => config.images.filter(img => img.isActive), [config.images]);
+    const activeImages = useMemo(
+        () => (Array.isArray(config.images) ? config.images.filter(img => img.isActive) : []),
+        [config.images]
+    );
 
     useEffect(() => {
         if (activeImages.length <= 1) return;
+        const durationSec = Number(config.duration) > 0 ? Number(config.duration) : 5;
         const interval = setInterval(() => {
             setCurrentIdx(prev => (prev + 1) % activeImages.length);
-        }, config.duration * 1000);
+        }, durationSec * 1000);
         return () => clearInterval(interval);
     }, [activeImages, config.duration]);
 
