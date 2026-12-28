@@ -436,7 +436,7 @@ Output strictly in JSON format (no markdown backticks):
 - গুরুত্বপূর্ণ টপিক থেকে প্রশ্ন করার সময় হুবহু আগের প্রশ্ন কপি না করে সম্পূর্ণ নতুন উদ্দীপক, নতুন সংখ্যা/উপাত্ত, ভিন্ন প্রেক্ষাপট ও নতুন প্রশ্নবাক্যে সাজাবে।${
         Array.isArray(input.boardReferenceSamples) && input.boardReferenceSamples.length > 0
           ? `\n- প্রশ্নব্যাংকের বোর্ড নমুনা (শুধু গুরুত্ব ও মান বিশ্লেষণের জন্য — হুবহু কপি নিষিদ্ধ):\n${shuffleList(input.boardReferenceSamples)
-              .slice(0, 12)
+              .slice(0, 8)
               .map((s, idx) => `  [${idx + 1}] ${s}`)
               .join('\n')}`
           : ''
@@ -460,28 +460,23 @@ Output strictly in JSON format (no markdown backticks):
             .map(q => String(q || '').replace(/📌\s*(?:টপিক|Topic)\s*[:：][^\n]*\n?/gi, '').replace(/\s+/g, ' ').trim())
             .filter(q => q.length >= 10)
         )
-      ).slice(-60)
+      ).slice(-35)
     : [];
   const avoidBlock = cleanAvoidList.length > 0
-    ? `\n\nকঠোর নিষেধাজ্ঞা (পুনরাবৃত্তি সম্পূর্ণ নিষিদ্ধ): নিচের ইতিমধ্যে থাকা/তৈরিকৃত প্রশ্নগুলোর কোনোটিই বা সামান্য শব্দ/সংখ্যা পাল্টে একই ধরনের কোনো প্রশ্ন ভুলেও আর লিখবে না:\n${cleanAvoidList.map((q, idx) => `${idx + 1}. ${q.slice(0, 140)}`).join('\n')}`
+    ? `\n\nকঠোর নিষেধাজ্ঞা (পুনরাবৃত্তি সম্পূর্ণ নিষিদ্ধ): নিচের ইতিমধ্যে থাকা/তৈরিকৃত প্রশ্নগুলোর কোনোটিই বা সামান্য শব্দ/সংখ্যা পাল্টে একই ধরনের কোনো প্রশ্ন ভুলেও আর লিখবে না:\n${cleanAvoidList.map((q, idx) => `${idx + 1}. ${q.slice(0, 110)}`).join('\n')}`
     : '';
 
   prompt = `${prompt}${importantPromptBlock}${variationBlock}${avoidBlock}\n\n${standardsBlock}`;
 
   const availableKeys = getAvailableApiKeys();
-  const candidateModels = Array.from(
-    new Set([
-      'googleai/gemini-flash-latest',
-      'googleai/gemini-3-flash-preview',
-      ...CANDIDATE_MODELS,
-    ])
-  );
+  const candidateModels = [...CANDIDATE_MODELS];
 
   const { mediaParts: refMedia, referenceNote: refNote } = await resolveReferenceMediaParts(input.referencePdfUrls, input.referenceTitles);
   const promptWithRef: any = refMedia.length > 0
     ? [{ text: prompt + refNote }, ...refMedia]
     : (prompt + refNote);
 
+  const outputTokenCap = !shouldIncludeAnswers && totalExpectedCount <= 10 ? 8192 : 16384;
   let rawText = '';
 
   for (const key of availableKeys) {
@@ -493,7 +488,7 @@ Output strictly in JSON format (no markdown backticks):
           prompt: promptWithRef,
           config: {
             responseMimeType: 'application/json',
-            maxOutputTokens: 16384,
+            maxOutputTokens: outputTokenCap,
             temperature: 0.75,
             topP: 0.95,
           },
@@ -626,8 +621,8 @@ Output strictly in JSON format (no markdown backticks):
           .map((item, idx) => ({ item, idx }))
           .filter(({ item }) => !item.imageUrl && item.diagramDescription && item.diagramDescription.length >= 4);
 
-    for (let i = 0; i < diagramIndices.length; i += 4) {
-      const batch = diagramIndices.slice(i, i + 4);
+    for (let i = 0; i < diagramIndices.length; i += 6) {
+      const batch = diagramIndices.slice(i, i + 6);
       await Promise.all(
         batch.map(async ({ item, idx }) => {
           const svg = await generateAuthenticExamDiagramSvg(item.diagramDescription!, input.subject);

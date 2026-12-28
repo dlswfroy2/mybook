@@ -337,7 +337,10 @@ function CreateQuestionContent() {
             }))
         : undefined;
 
-      const refs = await fetchClassSubjectReferences(db, aiAssistantClassId, aiAssistantSubject, aiAssistantChapter);
+      const [refs, allBank] = await Promise.all([
+        fetchClassSubjectReferences(db, aiAssistantClassId, aiAssistantSubject, aiAssistantChapter),
+        loadBankFromIndexedDbCacheAsync().catch(() => getBankQuestions()),
+      ]);
 
       let boardReferenceSamples: string[] | undefined = undefined;
       const currentEditorQuestions = [...questions, ...questionsB]
@@ -346,7 +349,6 @@ function CreateQuestionContent() {
       const bankAvoidQuestions: string[] = [];
 
       try {
-        const allBank = await loadBankFromIndexedDbCacheAsync().catch(() => getBankQuestions());
         const normSub = (aiAssistantSubject || '').trim().toLowerCase();
         const normClass = String(aiAssistantClassId || '').trim();
         const chList = aiAssistantChapter
@@ -377,8 +379,8 @@ function CreateQuestionContent() {
 
         // Always collect matching bank questions to prevent repeating already-saved questions
         const shuffledMatched = shuffleItems(matched);
-        for (const q of shuffledMatched.slice(0, 45)) {
-          const snippet = q.content.replace(/📌\s*(?:টপিক|Topic)\s*[:：][^\n]*\n?/gi, '').replace(/\s+/g, ' ').trim().slice(0, 160);
+        for (const q of shuffledMatched.slice(0, 30)) {
+          const snippet = q.content.replace(/📌\s*(?:টপিক|Topic)\s*[:：][^\n]*\n?/gi, '').replace(/\s+/g, ' ').trim().slice(0, 120);
           if (snippet.length >= 10) bankAvoidQuestions.push(snippet);
         }
 
@@ -388,9 +390,9 @@ function CreateQuestionContent() {
           const otherPriority = shuffleItems(matched.filter(q => !q.board && !q.year && q.source !== 'board-pdf'));
           const prioritized = [...boardPriority, ...otherPriority];
           if (prioritized.length > 0) {
-            boardReferenceSamples = prioritized.slice(0, 15).map(q => {
+            boardReferenceSamples = prioritized.slice(0, 10).map(q => {
               const tag = [q.board, q.year].filter(Boolean).join(' ');
-              const cleanSnippet = q.content.replace(/\s+/g, ' ').trim().slice(0, 180);
+              const cleanSnippet = q.content.replace(/\s+/g, ' ').trim().slice(0, 140);
               return tag ? `(${tag}) ${cleanSnippet}` : cleanSnippet;
             });
           }
@@ -399,7 +401,7 @@ function CreateQuestionContent() {
         // Proceed cleanly with model board-trend analysis even if bank read fails
       }
 
-      const avoidQuestions = Array.from(new Set([...currentEditorQuestions, ...bankAvoidQuestions])).slice(-60);
+      const avoidQuestions = Array.from(new Set([...currentEditorQuestions, ...bankAvoidQuestions])).slice(-35);
 
       const result = await generateAssistantQuestionsStructured({
         referencePdfUrls: refs.referencePdfUrls,
@@ -659,8 +661,9 @@ function CreateQuestionContent() {
         type: meta.examType === 'mcq' ? 'mcq' : 'mixed',
         count: count,
         institutionName: meta.institution,
+        includeDiagrams: false,
         importantOnly: true,
-        avoidQuestions: existingOnBoard.slice(-60),
+        avoidQuestions: existingOnBoard.slice(-35),
       });
 
       if (!result.questions || result.questions.length === 0) {
@@ -728,14 +731,16 @@ function CreateQuestionContent() {
             }))
         : undefined;
 
-      const refs = await fetchClassSubjectReferences(db, meta.classId, meta.subject, meta.chapter || '');
+      const [refs, allBank] = await Promise.all([
+        fetchClassSubjectReferences(db, meta.classId, meta.subject, meta.chapter || ''),
+        loadBankFromIndexedDbCacheAsync().catch(() => getBankQuestions()),
+      ]);
       const currentBoardAvoid = [...questions, ...questionsB]
         .map(q => (q.content || '').replace(/📌\s*(?:টপিক|Topic)\s*[:：][^\n]*\n?/gi, '').replace(/\s+/g, ' ').trim())
         .filter(q => q.length >= 10);
       const bankAvoid: string[] = [];
       let boardSamples: string[] | undefined = undefined;
       try {
-        const allBank = await loadBankFromIndexedDbCacheAsync().catch(() => getBankQuestions());
         const normSub = (meta.subject || '').trim().toLowerCase();
         const normClass = String(meta.classId || '').trim();
         const chList = meta.chapter
@@ -761,8 +766,8 @@ function CreateQuestionContent() {
           }
           return out;
         };
-        for (const q of shuffleLocal(matched).slice(0, 45)) {
-          const sn = q.content.replace(/📌\s*(?:টপিক|Topic)\s*[:：][^\n]*\n?/gi, '').replace(/\s+/g, ' ').trim().slice(0, 160);
+        for (const q of shuffleLocal(matched).slice(0, 30)) {
+          const sn = q.content.replace(/📌\s*(?:টপিক|Topic)\s*[:：][^\n]*\n?/gi, '').replace(/\s+/g, ' ').trim().slice(0, 120);
           if (sn.length >= 10) bankAvoid.push(sn);
         }
         const prioritized = [
@@ -770,9 +775,9 @@ function CreateQuestionContent() {
           ...shuffleLocal(matched.filter(q => !q.board && !q.year && q.source !== 'board-pdf')),
         ];
         if (prioritized.length > 0) {
-          boardSamples = prioritized.slice(0, 15).map(q => {
+          boardSamples = prioritized.slice(0, 10).map(q => {
             const tag = [q.board, q.year].filter(Boolean).join(' ');
-            const sn = q.content.replace(/\s+/g, ' ').trim().slice(0, 180);
+            const sn = q.content.replace(/\s+/g, ' ').trim().slice(0, 140);
             return tag ? `(${tag}) ${sn}` : sn;
           });
         }
@@ -794,7 +799,7 @@ function CreateQuestionContent() {
         includeAnswers: aiIncludeAnswers,
         importantOnly: true,
         boardReferenceSamples: boardSamples,
-        avoidQuestions: Array.from(new Set([...currentBoardAvoid, ...bankAvoid])).slice(-60),
+        avoidQuestions: Array.from(new Set([...currentBoardAvoid, ...bankAvoid])).slice(-35),
         diagramQuestionTypes: aiIncludeDiagrams ? aiDiagramTypes : undefined,
         focusInstruction: aiTopic.trim(),
         selectedBoardItems: chosenMainItems && chosenMainItems.length > 0 ? chosenMainItems : undefined,
