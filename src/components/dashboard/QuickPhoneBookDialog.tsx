@@ -253,9 +253,9 @@ export function QuickPhoneBookDialog({
     }
     const isAndroid = typeof navigator !== 'undefined' && /Android/i.test(navigator.userAgent);
     if (isAndroid) {
-      window.location.href = 'intent:#Intent;package=com.btcl.alaap;S.browser_fallback_url=https%3A%2F%2Fplay.google.com%2Fstore%2Fapps%2Fdetails%3Fid%3Dcom.btcl.alaap;end';
+      window.location.href = 'intent:#Intent;action=android.intent.action.MAIN;category=android.intent.category.LAUNCHER;package=com.alaap.app;S.browser_fallback_url=https%3A%2F%2Fplay.google.com%2Fstore%2Fapps%2Fdetails%3Fid%3Dcom.alaap.app;end';
     } else {
-      window.open('https://play.google.com/store/apps/details?id=com.btcl.alaap', '_blank', 'noopener,noreferrer');
+      window.open('https://play.google.com/store/apps/details?id=com.alaap.app', '_blank', 'noopener,noreferrer');
     }
   };
 
