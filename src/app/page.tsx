@@ -78,6 +78,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { Progress } from '@/components/ui/progress';
 import { DashboardAnalyticsCharts } from '@/components/dashboard/DashboardAnalyticsCharts';
 import { QuickPhoneBookDialog } from '@/components/dashboard/QuickPhoneBookDialog';
+import { LiveRoutineCard } from '@/components/dashboard/LiveRoutineCard';
 import { useAuth } from '@/hooks/useAuth';
 import { PermissionNotice } from '@/components/PermissionNotice';
 
@@ -2331,6 +2332,8 @@ export default function Home() {
       {canViewStatsCards && (
       <div className="grid gap-4 md:grid-cols-2 md:gap-4 lg:grid-cols-5">
         <GalleryCard />
+
+        <LiveRoutineCard selectedYear={selectedYear} />
         
         <Card className="relative overflow-hidden bg-gradient-to-br from-blue-50 to-indigo-100 border-2 border-black shadow-sm hover:shadow-lg transition-all duration-300 hover:-translate-y-1 group rounded-xl">
           <div className="absolute -right-4 -top-4 opacity-5 group-hover:scale-110 transition-transform duration-500">
@@ -2384,21 +2387,7 @@ export default function Home() {
           </CardContent>
         </Card>
 
-        <Card className="relative overflow-hidden bg-gradient-to-br from-amber-50 to-orange-100 border-2 border-black shadow-sm hover:shadow-lg transition-all duration-300 hover:-translate-y-1 group rounded-xl">
-           <div className="absolute -right-4 -top-4 opacity-5 group-hover:scale-110 transition-transform duration-500">
-             <GraduationCap className="h-28 w-28 text-orange-900" />
-          </div>
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2 relative z-10">
-            <CardTitle className="text-sm font-bold text-orange-900">মোট শিক্ষক</CardTitle>
-            <div className="p-2 bg-white/60 rounded-full backdrop-blur-sm shadow-sm">
-              <GraduationCap className="h-4 w-4 text-orange-700" />
-            </div>
-          </CardHeader>
-          <CardContent className="relative z-10">
-            <div className="text-3xl font-black text-orange-950 mb-1">{toBengaliNumber(totalTeachers)}</div>
-            <p className="text-xs text-orange-700 font-medium">নিবন্ধিত সক্রিয় শিক্ষক</p>
-          </CardContent>
-        </Card>
+
       </div>
       )}
 

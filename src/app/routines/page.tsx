@@ -3305,7 +3305,7 @@ export default function RoutinesPage() {
         setTargetInsertIndex(insertAfterIndex);
         setNewColType('period');
         
-        const currentPeriodCount = columns.filter(c => c.type === 'period').length;
+        const currentPeriodCount = activeColumns.filter(c => c.type === 'period').length;
         const ordinals = ['১ম', '২য়', '৩য়', '৪র্থ', '৫ম', '৬ষ্ঠ', '৭ম', '৮ম', '৯ম', '১০ম', '১১তম', '১২তম'];
         const suggestedName = ordinals[currentPeriodCount] || `${toBengaliNumber(currentPeriodCount + 1)}ম`;
         
@@ -3341,7 +3341,39 @@ export default function RoutinesPage() {
 
         if (newColType === 'period') {
             const newPeriodIdx = activeColumns.slice(0, targetIndex).filter(c => c.type === 'period').length;
-            if (routineScope === 'standalone' && standaloneRoutine) {
+            if (routineScope === 'standalone') {
+                setStandaloneRoutine(prev => {
+                    const base = prev || {
+                        className: selectedClassFilter,
+                        academicYear: selectedYear,
+                        title: '',
+                        columns: activeColumns,
+                        preferredFormat: routineFormat,
+                        dayData: {},
+                        dateRows: []
+                    };
+                    const prevCols = base.columns && base.columns.length > 0 ? base.columns : activeColumns;
+                    const nextDayData: Record<string, string[]> = {};
+                    Object.entries(base.dayData || {}).forEach(([day, arr]) => {
+                        const copy = Array.isArray(arr) ? [...arr] : [];
+                        copy.splice(newPeriodIdx, 0, '');
+                        nextDayData[day] = copy;
+                    });
+                    const nextDateRows = (base.dateRows || []).map(r => {
+                        const copy = Array.isArray(r.periods) ? [...r.periods] : [];
+                        copy.splice(newPeriodIdx, 0, '');
+                        return { ...r, periods: copy };
+                    });
+                    const nextCols = [...prevCols];
+                    nextCols.splice(targetIndex, 0, newCol);
+                    return { ...base, columns: nextCols, dayData: nextDayData, dateRows: nextDateRows };
+                });
+                setIsEditMode(true);
+                setAddColumnDialogOpen(false);
+                toast({ title: `"${newCol.name}" কলাম স্বতন্ত্র রুটিনে যোগ করা হয়েছে। পরিবর্তন সেভ করতে 'সেভ করুন' বাটনে ক্লিক করুন।` });
+                return;
+            }
+            if (false) {
                 setStandaloneRoutine(prev => {
                     if (!prev) return prev;
                     const nextDayData: Record<string, string[]> = {};
@@ -3386,7 +3418,26 @@ export default function RoutinesPage() {
                     return { ...r, classes: nextClasses };
                 })
             );
-        } else if (routineScope === 'standalone' && standaloneRoutine) {
+        } else if (routineScope === 'standalone') {
+            setStandaloneRoutine(prev => {
+                const base = prev || {
+                    className: selectedClassFilter,
+                    academicYear: selectedYear,
+                    title: '',
+                    columns: activeColumns,
+                    preferredFormat: routineFormat,
+                    dayData: {},
+                    dateRows: []
+                };
+                const nextCols = [...(base.columns && base.columns.length > 0 ? base.columns : activeColumns)];
+                nextCols.splice(targetIndex, 0, newCol);
+                return { ...base, columns: nextCols };
+            });
+            setIsEditMode(true);
+            setAddColumnDialogOpen(false);
+            toast({ title: `"${newCol.name}" কলাম স্বতন্ত্র রুটিনে যোগ করা হয়েছে।` });
+            return;
+        } else if (false) {
             setStandaloneRoutine(prev => {
                 if (!prev) return prev;
                 const nextCols = [...(prev.columns && prev.columns.length > 0 ? prev.columns : DEFAULT_ROUTINE_COLUMNS)];
@@ -3960,8 +4011,8 @@ export default function RoutinesPage() {
                                             </div>
 
                                             {routineFormat === 'date' ? (() => {
-                                                const allMappedDateRows = routineScope === 'standalone' && standaloneRoutine
-                                                    ? standaloneRoutine.dateRows.map(r => ({
+                                                const allMappedDateRows = routineScope === 'standalone'
+                                                    ? (standaloneRoutine?.dateRows || []).map(r => ({
                                                         id: r.id,
                                                         date: r.date,
                                                         classes: { [selectedClassFilter]: r.periods }
@@ -4058,18 +4109,21 @@ export default function RoutinesPage() {
                                                             }
                                                             const atIndex = (resolvedAfterIdx !== undefined && resolvedAfterIdx >= 0) ? resolvedAfterIdx + 1 : baseRows.length;
                                                             
-                                                            // Find reference date from prior row
+                                                            // Find reference date from prior row (respecting active month filter)
                                                             let refDateStr = '';
+                                                            const matchesMonthFilter = (d?: string) => selectedDateMonth === 'all' || extractMonthFromDateStr(d || '') === selectedDateMonth;
                                                             for (let i = atIndex - 1; i >= 0; i--) {
-                                                                if (baseRows[i]?.date && baseRows[i].date.trim()) {
-                                                                    refDateStr = baseRows[i].date.trim();
+                                                                const d = baseRows[i]?.date?.trim();
+                                                                if (d && matchesMonthFilter(d)) {
+                                                                    refDateStr = d;
                                                                     break;
                                                                 }
                                                             }
                                                             if (!refDateStr) {
                                                                 for (let i = atIndex; i < baseRows.length; i++) {
-                                                                    if (baseRows[i]?.date && baseRows[i].date.trim()) {
-                                                                        refDateStr = baseRows[i].date.trim();
+                                                                    const d = baseRows[i]?.date?.trim();
+                                                                    if (d && matchesMonthFilter(d)) {
+                                                                        refDateStr = d;
                                                                         break;
                                                                     }
                                                                 }
