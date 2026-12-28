@@ -40,7 +40,8 @@ import {
   FileSearch,
   RefreshCw,
   FileType,
-  Save
+  Save,
+  Phone
 } from 'lucide-react';
 import { CLASSES, getSubjectsForClass, getChaptersForSubject } from '@/lib/constants';
 import { collection, query, orderBy, limit, onSnapshot, Timestamp, doc, getDocs, where, QueryDocumentSnapshot, addDoc, serverTimestamp, deleteDoc, writeBatch } from 'firebase/firestore';
@@ -76,6 +77,7 @@ import { runMultiTaskAi } from '@/ai/flows/multi-task-ai-flow';
 import { Textarea } from '@/components/ui/textarea';
 import { Progress } from '@/components/ui/progress';
 import { DashboardAnalyticsCharts } from '@/components/dashboard/DashboardAnalyticsCharts';
+import { QuickPhoneBookDialog } from '@/components/dashboard/QuickPhoneBookDialog';
 import { useAuth } from '@/hooks/useAuth';
 import { PermissionNotice } from '@/components/PermissionNotice';
 
@@ -766,6 +768,7 @@ export default function Home() {
   const [totalAbsent, setTotalAbsent] = useState(0);
 
   const [isQuickPaymentOpen, setIsQuickPaymentOpen] = useState(false);
+  const [isQuickPhoneBookOpen, setIsQuickPhoneBookOpen] = useState(false);
   const [quickSearchInput, setQuickSearchInput] = useState('');
   const [quickSearchClass, setQuickSearchClass] = useState<string>('');
   const [studentsForYear, setStudentsForYear] = useState<Student[]>([]);
@@ -1755,7 +1758,6 @@ export default function Home() {
     <div className="space-y-8 animate-fade-in font-kalpurush">
       {canViewHomeNotices && <NoticeTicker />}
 
-      {(canViewQuickAdmission || canViewQuickPayment || canViewQuickAttendance || canViewQuickUpload || canViewAiPortal) && (
       <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-2.5 sm:gap-4 items-center w-full">
           {canViewQuickAdmission && (canManageQuickAdmission ? (
             <Link href="/add-student" className="w-full sm:w-auto">
@@ -2309,8 +2311,22 @@ export default function Home() {
               </DialogContent>
           </Dialog>
           )}
+
+          <Button
+            type="button"
+            onClick={() => setIsQuickPhoneBookOpen(true)}
+            className="w-full sm:w-auto h-11 sm:h-12 px-2.5 sm:px-6 rounded-2xl bg-sky-600 hover:bg-sky-700 border-b-[5px] sm:border-b-[6px] border-sky-800 shadow-lg font-black text-xs sm:text-base gap-1.5 sm:gap-2 transition-all active:translate-y-1 text-white flex items-center justify-center"
+          >
+            <Phone className="h-4 w-4 sm:h-5 sm:w-5" /> কুইক ফোনবুক
+          </Button>
       </div>
-      )}
+
+      <QuickPhoneBookDialog
+        open={isQuickPhoneBookOpen}
+        onOpenChange={setIsQuickPhoneBookOpen}
+        allStudents={studentsForYear}
+        selectedYear={selectedYear}
+      />
 
       {canViewStatsCards && (
       <div className="grid gap-4 md:grid-cols-2 md:gap-4 lg:grid-cols-5">
