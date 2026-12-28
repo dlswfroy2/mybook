@@ -76,6 +76,8 @@ import {
   findAndHighlightDuplicatesInDom,
   findDuplicateQuestionsInList,
   stripDuplicateHighlightsFromHtml,
+  type DuplicateGroup,
+  type DuplicateItemInfo,
 } from '@/lib/duplicate-question-checker';
 import { format } from 'date-fns';
 
@@ -281,7 +283,14 @@ function CreateQuestionContent() {
   const [duplicateCount, setDuplicateCount] = useState(0);
   const [duplicateCardIds, setDuplicateCardIds] = useState<Set<string>>(() => new Set());
   const [duplicateCardGroups, setDuplicateCardGroups] = useState<Map<string, number>>(() => new Map());
+  const [duplicateCardPeerLabels, setDuplicateCardPeerLabels] = useState<Map<string, string[]>>(() => new Map());
+  const [duplicateGroups, setDuplicateGroups] = useState<DuplicateGroup[]>([]);
+  const [orderedDuplicateItems, setOrderedDuplicateItems] = useState<DuplicateItemInfo[]>([]);
+  const [activeDuplicateJumpIndex, setActiveDuplicateJumpIndex] = useState(0);
+  const [showDuplicatePanel, setShowDuplicatePanel] = useState(false);
+  const [pulsingCardId, setPulsingCardId] = useState<string | null>(null);
   const pendingDuplicateCheckRef = useRef(false);
+  const pulseTimeoutRef = useRef<number | null>(null);
   const [aiQuestionTypes, setAiQuestionTypes] = useState({
     creative: true,
     creativeCount: 3,
@@ -1239,10 +1248,86 @@ function CreateQuestionContent() {
     setDuplicateCount(0);
     setDuplicateCardIds(new Set());
     setDuplicateCardGroups(new Map());
+    setDuplicateCardPeerLabels(new Map());
+    setDuplicateGroups([]);
+    setOrderedDuplicateItems([]);
+    setActiveDuplicateJumpIndex(0);
+    setShowDuplicatePanel(false);
+    setPulsingCardId(null);
     pendingDuplicateCheckRef.current = false;
     setClearConfirmOpen(false);
     toast({ title: 'ক্যানভাস পরিষ্কার করা হয়েছে ✓' });
   }, [toast]);
+
+  const pulseDomElement = useCallback((el: HTMLElement | null) => {
+    if (!el) return;
+    if (pulseTimeoutRef.current !== null) {
+      window.clearTimeout(pulseTimeoutRef.current);
+    }
+    contentEditableRef.current
+      ?.querySelectorAll('.duplicate-question-pulse')
+      .forEach((node) => node.classList.remove('duplicate-question-pulse'));
+    // Force reflow so re-clicking the same chip replays the animation
+    el.classList.remove('duplicate-question-pulse');
+    void el.offsetWidth;
+    el.classList.add('duplicate-question-pulse');
+    pulseTimeoutRef.current = window.setTimeout(() => {
+      el.classList.remove('duplicate-question-pulse');
+    }, 1700);
+  }, []);
+
+  const jumpToDuplicateItem = useCallback((item: DuplicateItemInfo, jumpIdx?: number) => {
+    if (typeof jumpIdx === 'number') {
+      setActiveDuplicateJumpIndex(jumpIdx);
+    }
+
+    if (activeMainTab === 'editor' && contentEditableRef.current && typeof item.domIndex === 'number') {
+      const target = contentEditableRef.current.querySelector<HTMLElement>(
+        `[data-duplicate-index="${item.domIndex}"]`
+      );
+      if (target) {
+        target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        pulseDomElement(target);
+      }
+      return;
+    }
+
+    if (activeMainTab === 'cards' && item.cardId) {
+      const safeId = item.cardId.replace(/"/g, '\\"');
+      const target = document.querySelector<HTMLElement>(`[data-duplicate-card-id="${safeId}"]`);
+      if (target) {
+        target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        setPulsingCardId(null);
+        requestAnimationFrame(() => {
+          setPulsingCardId(item.cardId || null);
+          if (pulseTimeoutRef.current !== null) {
+            window.clearTimeout(pulseTimeoutRef.current);
+          }
+          pulseTimeoutRef.current = window.setTimeout(() => {
+            setPulsingCardId(null);
+          }, 1700);
+        });
+      }
+    }
+  }, [activeMainTab, pulseDomElement]);
+
+  const stepDuplicateJump = useCallback((delta: number) => {
+    if (orderedDuplicateItems.length === 0) return;
+    const total = orderedDuplicateItems.length;
+    const nextIdx = (activeDuplicateJumpIndex + delta + total) % total;
+    const target = orderedDuplicateItems[nextIdx];
+    if (target) {
+      jumpToDuplicateItem(target, nextIdx);
+    }
+  }, [orderedDuplicateItems, activeDuplicateJumpIndex, jumpToDuplicateItem]);
+
+  useEffect(() => {
+    return () => {
+      if (pulseTimeoutRef.current !== null) {
+        window.clearTimeout(pulseTimeoutRef.current);
+      }
+    };
+  }, []);
 
   const reportDuplicateResult = useCallback((
     totalChecked: number,
@@ -1275,16 +1360,28 @@ function CreateQuestionContent() {
 
   const runDuplicateCheckInCurrentView = useCallback((shouldNotify: boolean, shouldScroll: boolean) => {
     const activeList = activeSet === 'A' ? questions : questionsB;
-    const listResult = findDuplicateQuestionsInList(activeList);
+    const listResult = findDuplicateQuestionsInList(activeList, { isEnglish, set: activeSet });
     setDuplicateCardIds(listResult.duplicateIds);
     setDuplicateCardGroups(listResult.groupById);
+    setDuplicateCardPeerLabels(listResult.peerLabelsById);
 
     if (activeMainTab === 'editor' && contentEditableRef.current) {
-      const domResult = findAndHighlightDuplicatesInDom(contentEditableRef.current);
+      const domResult = findAndHighlightDuplicatesInDom(contentEditableRef.current, isEnglish);
       setHasCheckedDuplicates(true);
       setDuplicateCount(domResult.duplicateCount);
+      setDuplicateGroups(domResult.duplicateGroups);
+      setOrderedDuplicateItems(domResult.orderedItems);
+      setActiveDuplicateJumpIndex((prev) =>
+        domResult.orderedItems.length === 0 ? 0 : (shouldScroll ? 0 : Math.min(prev, domResult.orderedItems.length - 1))
+      );
+      if (shouldNotify) {
+        setShowDuplicatePanel(domResult.duplicateCount > 0);
+      } else if (domResult.duplicateCount === 0) {
+        setShowDuplicatePanel(false);
+      }
       if (shouldScroll && domResult.firstDuplicateElement) {
         domResult.firstDuplicateElement.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        pulseDomElement(domResult.firstDuplicateElement);
       }
       if (shouldNotify) {
         reportDuplicateResult(
@@ -1300,14 +1397,29 @@ function CreateQuestionContent() {
     if (activeMainTab === 'cards') {
       setHasCheckedDuplicates(true);
       setDuplicateCount(listResult.duplicateCount);
-      if (shouldScroll && listResult.duplicateCount > 0) {
-        const firstCard = document.querySelector('[data-duplicate-card="true"]');
+      setDuplicateGroups(listResult.duplicateGroups);
+      setOrderedDuplicateItems(listResult.orderedItems);
+      setActiveDuplicateJumpIndex((prev) =>
+        listResult.orderedItems.length === 0 ? 0 : (shouldScroll ? 0 : Math.min(prev, listResult.orderedItems.length - 1))
+      );
+      if (shouldNotify) {
+        setShowDuplicatePanel(listResult.duplicateCount > 0);
+      } else if (listResult.duplicateCount === 0) {
+        setShowDuplicatePanel(false);
+      }
+      if (shouldScroll && listResult.orderedItems[0]?.cardId) {
+        const firstCardId = listResult.orderedItems[0].cardId;
+        const safeId = firstCardId.replace(/"/g, '\\"');
+        const firstCard = document.querySelector<HTMLElement>(`[data-duplicate-card-id="${safeId}"]`);
         firstCard?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        setPulsingCardId(firstCardId);
+        if (pulseTimeoutRef.current !== null) {
+          window.clearTimeout(pulseTimeoutRef.current);
+        }
+        pulseTimeoutRef.current = window.setTimeout(() => setPulsingCardId(null), 1700);
       }
       if (shouldNotify) {
-        const labels = listResult.duplicateIndices.map((idx) =>
-          isEnglish ? `${idx + 1}.` : `${toBengaliNumber(idx + 1)}।`
-        );
+        const labels = listResult.orderedItems.map((item) => item.label);
         reportDuplicateResult(
           listResult.totalChecked,
           listResult.duplicateCount,
@@ -1323,11 +1435,37 @@ function CreateQuestionContent() {
       setHasCheckedDuplicates(true);
       setActiveMainTab('editor');
     }
-  }, [activeMainTab, activeSet, questions, questionsB, isEnglish, reportDuplicateResult]);
+  }, [activeMainTab, activeSet, questions, questionsB, isEnglish, reportDuplicateResult, pulseDomElement]);
 
   const handleCheckDuplicates = useCallback(() => {
+    // If duplicates are already found and displayed in the current view, re-open the list and cycle to the next duplicate
+    if (
+      hasCheckedDuplicates &&
+      duplicateCount > 0 &&
+      orderedDuplicateItems.length > 0 &&
+      (activeMainTab === 'editor' || activeMainTab === 'cards')
+    ) {
+      if (!showDuplicatePanel) {
+        setShowDuplicatePanel(true);
+        const current = orderedDuplicateItems[Math.min(activeDuplicateJumpIndex, orderedDuplicateItems.length - 1)];
+        if (current) jumpToDuplicateItem(current, Math.min(activeDuplicateJumpIndex, orderedDuplicateItems.length - 1));
+        return;
+      }
+      stepDuplicateJump(1);
+      return;
+    }
     runDuplicateCheckInCurrentView(true, true);
-  }, [runDuplicateCheckInCurrentView]);
+  }, [
+    hasCheckedDuplicates,
+    duplicateCount,
+    orderedDuplicateItems,
+    activeMainTab,
+    showDuplicatePanel,
+    activeDuplicateJumpIndex,
+    jumpToDuplicateItem,
+    stepDuplicateJump,
+    runDuplicateCheckInCurrentView,
+  ]);
 
   // Re-apply duplicate highlights cleanly when switching back to editor/cards after a check
   useEffect(() => {
@@ -1348,6 +1486,16 @@ function CreateQuestionContent() {
       return () => cancelAnimationFrame(raf);
     }
   }, [activeMainTab, activeSet, hasCheckedDuplicates, runDuplicateCheckInCurrentView]);
+
+  // Keep highlights & duplicate list alive after editor blur/input or question card edits
+  useEffect(() => {
+    if (!hasCheckedDuplicates) return;
+    if (activeMainTab !== 'editor' && activeMainTab !== 'cards') return;
+    const timer = window.setTimeout(() => {
+      runDuplicateCheckInCurrentView(false, false);
+    }, 180);
+    return () => window.clearTimeout(timer);
+  }, [documentContent, questions, questionsB, hasCheckedDuplicates, activeMainTab, runDuplicateCheckInCurrentView]);
 
   const handleSaveAndClearCanvas = async () => {
     setIsClearingWithSave(true);
@@ -1797,7 +1945,11 @@ function CreateQuestionContent() {
                               ? "text-emerald-700 border-emerald-300 bg-emerald-50 hover:bg-emerald-100"
                               : "text-amber-700 border-amber-300 bg-amber-50 hover:bg-amber-100"
                         )}
-                        title="এডিটরে কোনো ডুপ্লিকেট প্রশ্ন আছে কিনা চেক করে লাল রঙে দেখাবে"
+                        title={
+                          duplicateCount > 0
+                            ? 'ট্যাপ করলে প্রতিটি ডুপ্লিকেট প্রশ্নে একে একে নিয়ে যাবে'
+                            : 'এডিটরে কোনো ডুপ্লিকেট প্রশ্ন আছে কিনা চেক করে লাল রঙে দেখাবে'
+                        }
                       >
                         {duplicateCount > 0 ? (
                           <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
@@ -1841,6 +1993,108 @@ function CreateQuestionContent() {
                       <Code2 className="w-3.5 h-3.5 shrink-0" /> কোড ভিউ
                     </TabsTrigger>
                   </TabsList>
+
+                  {hasCheckedDuplicates && duplicateCount > 0 && showDuplicatePanel && duplicateGroups.length > 0 && (activeMainTab === 'editor' || activeMainTab === 'cards') && (
+                    <div className="no-print rounded-xl border border-red-200 bg-red-50/90 p-2.5 space-y-2 text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5 font-black text-red-700 min-w-0">
+                          <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                          <span className="leading-snug">
+                            ডুপ্লিকেট প্রশ্ন: মোট {toBengaliNumber(duplicateCount)}টি ({toBengaliNumber(duplicateGroups.length)}টি গ্রুপ)
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          {orderedDuplicateItems.length > 1 && (
+                            <>
+                              <span className="text-[11px] font-bold text-red-600 px-1">
+                                {toBengaliNumber(Math.min(activeDuplicateJumpIndex, orderedDuplicateItems.length - 1) + 1)}/{toBengaliNumber(orderedDuplicateItems.length)}
+                              </span>
+                              <Button
+                                type="button"
+                                size="icon"
+                                variant="outline"
+                                onClick={() => stepDuplicateJump(-1)}
+                                className="h-6 w-6 border-red-300 bg-white text-red-700 hover:bg-red-100"
+                                title="আগের ডুপ্লিকেট প্রশ্ন"
+                              >
+                                <ChevronLeft className="w-3.5 h-3.5" />
+                              </Button>
+                              <Button
+                                type="button"
+                                size="icon"
+                                variant="outline"
+                                onClick={() => stepDuplicateJump(1)}
+                                className="h-6 w-6 border-red-300 bg-white text-red-700 hover:bg-red-100"
+                                title="পরের ডুপ্লিকেট প্রশ্ন"
+                              >
+                                <ChevronRight className="w-3.5 h-3.5" />
+                              </Button>
+                            </>
+                          )}
+                          <Button
+                            type="button"
+                            size="icon"
+                            variant="ghost"
+                            onClick={() => setShowDuplicatePanel(false)}
+                            className="h-6 w-6 text-red-600 hover:bg-red-100 hover:text-red-800"
+                            title="তালিকা লুকান"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </Button>
+                        </div>
+                      </div>
+
+                      <div className="space-y-1.5 max-h-48 overflow-y-auto pr-0.5">
+                        {duplicateGroups.map((group) => (
+                          <div
+                            key={group.groupNumber}
+                            className="rounded-lg bg-white/95 border border-red-200 px-2.5 py-2 space-y-1.5"
+                          >
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="px-1.5 py-0.5 rounded-full bg-red-600 text-white text-[10px] font-black shrink-0">
+                                {group.groupLabel}
+                              </span>
+                              <div className="flex flex-wrap items-center gap-1">
+                                {group.items.map((item, idx) => {
+                                  const jumpIdx = orderedDuplicateItems.findIndex((ord) =>
+                                    activeMainTab === 'editor'
+                                      ? ord.domIndex === item.domIndex
+                                      : ord.cardId === item.cardId
+                                  );
+                                  const isActive = jumpIdx >= 0 && jumpIdx === activeDuplicateJumpIndex;
+                                  return (
+                                    <button
+                                      key={`${group.groupNumber}-${item.label}-${idx}`}
+                                      type="button"
+                                      onClick={() => jumpToDuplicateItem(item, jumpIdx >= 0 ? jumpIdx : undefined)}
+                                      className={cn(
+                                        "px-2 py-0.5 rounded-md text-[11px] font-black border transition-colors cursor-pointer",
+                                        isActive
+                                          ? "bg-red-600 text-white border-red-700 shadow-xs"
+                                          : "bg-red-50 text-red-700 border-red-300 hover:bg-red-100"
+                                      )}
+                                      title="এই প্রশ্নে সরাসরি যেতে ট্যাপ করুন"
+                                    >
+                                      {item.label}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                            {group.preview && (
+                              <p className="text-[11px] font-medium text-slate-600 truncate" title={group.preview}>
+                                {group.preview}
+                              </p>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+
+                      <p className="text-[10px] font-semibold text-red-600/90">
+                        প্রশ্ন নম্বরে ট্যাপ করলে সরাসরি ওই প্রশ্নে চলে যাবে।
+                      </p>
+                    </div>
+                  )}
                 </CardHeader>
 
               {/* Tab 1: Live Visual Paper Editor */}
@@ -1950,10 +2204,15 @@ function CreateQuestionContent() {
                       (activeSet === 'A' ? questions : questionsB).map((q, idx) => {
                         const isDuplicateCard = hasCheckedDuplicates && duplicateCardIds.has(q.id);
                         const dupGroup = isDuplicateCard ? duplicateCardGroups.get(q.id) : undefined;
+                        const peerLabels = isDuplicateCard ? (duplicateCardPeerLabels.get(q.id) || []) : [];
+                        const peerText = peerLabels.length > 0
+                          ? ` • একই: ${peerLabels.slice(0, 3).join(', ')}${peerLabels.length > 3 ? ` +${toBengaliNumber(peerLabels.length - 3)}` : ''}`
+                          : '';
                         return (
                         <Card
                           key={q.id}
                           data-duplicate-card={isDuplicateCard ? 'true' : undefined}
+                          data-duplicate-card-id={isDuplicateCard ? q.id : undefined}
                           className={cn(
                             "relative border-l-4 shadow-xs transition-all",
                             isDuplicateCard
@@ -1962,7 +2221,8 @@ function CreateQuestionContent() {
                                 ? 'border-l-orange-500'
                                 : q.type === 'short'
                                   ? 'border-l-emerald-500'
-                                  : 'border-l-indigo-600'
+                                  : 'border-l-indigo-600',
+                            pulsingCardId === q.id && "ring-4 ring-red-400/80 ring-offset-2"
                           )}
                         >
                           <div className="absolute top-2 right-2 no-print flex gap-1">
@@ -1986,7 +2246,7 @@ function CreateQuestionContent() {
                             </Button>
                           </div>
                           <CardContent className="pt-4 space-y-3">
-                            <div className="flex flex-wrap items-center gap-2">
+                            <div className="flex flex-wrap items-center gap-2 pr-8">
                               <span className={cn("px-2 py-0.5 text-[10px] font-bold rounded", q.type === 'mcq' ? 'bg-orange-100 text-orange-700' : q.type === 'short' ? 'bg-emerald-100 text-emerald-700' : 'bg-indigo-100 text-indigo-700')}>
                                 {q.type === 'mcq' ? 'বহুনির্বাচনি' : q.type === 'short' ? 'সংক্ষিপ্ত' : 'সৃজনশীল'}
                               </span>
@@ -1995,7 +2255,7 @@ function CreateQuestionContent() {
                               </span>
                               {isDuplicateCard && (
                                 <span className="px-2 py-0.5 text-[10px] font-black rounded-full bg-red-600 text-white">
-                                  ডুপ্লিকেট{dupGroup ? ` #${toBengaliNumber(dupGroup)}` : ''}
+                                  ডুপ্লিকেট{dupGroup ? ` #${toBengaliNumber(dupGroup)}` : ''}{peerText}
                                 </span>
                               )}
                             </div>
@@ -3057,16 +3317,36 @@ function CreateQuestionContent() {
           .duplicate-question-highlight::before {
             content: attr(data-duplicate-label);
             display: inline-block;
+            max-width: 100%;
+            box-sizing: border-box;
             background-color: #dc2626;
             color: #ffffff !important;
             font-size: 10px;
             font-weight: 800;
-            line-height: 1.2;
-            padding: 2px 7px;
+            line-height: 1.3;
+            padding: 2px 8px;
             border-radius: 9999px;
-            margin-bottom: 4px;
+            margin-bottom: 5px;
             margin-right: 6px;
             vertical-align: middle;
+            overflow-wrap: anywhere;
+          }
+          @keyframes duplicatePulseRing {
+            0% {
+              box-shadow: 0 0 0 0 rgba(220, 38, 38, 0.65);
+              background-color: #fee2e2;
+            }
+            50% {
+              box-shadow: 0 0 0 8px rgba(220, 38, 38, 0.15);
+              background-color: #fecaca;
+            }
+            100% {
+              box-shadow: 0 0 0 0 rgba(220, 38, 38, 0);
+              background-color: #fef2f2;
+            }
+          }
+          .duplicate-question-pulse {
+            animation: duplicatePulseRing 0.8s ease-in-out 2 !important;
           }
         }
         @media print {
