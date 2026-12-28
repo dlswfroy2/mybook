@@ -49,7 +49,8 @@ import {
   Code2,
   ChevronLeft,
   ChevronRight,
-  Award
+  Award,
+  AlertTriangle
 } from 'lucide-react';
 import { BoardQuestionSection } from '@/components/BoardQuestionSection';
 import { useToast } from '@/hooks/use-toast';
@@ -70,6 +71,12 @@ import { QuestionPrintView } from '@/components/QuestionPrintView';
 import { formatQuestionToBoardStandardHtml, stripAnswers, stripQuestionAnswersComplete, parseGeneratedQuestions, convertMarkdownTablesToHtml } from '@/lib/question-formatter';
 import { repairCorruptedLatex } from '@/lib/math-formatter';
 import { fetchClassSubjectReferences } from '@/lib/book-reference';
+import {
+  clearDuplicateHighlightsFromDom,
+  findAndHighlightDuplicatesInDom,
+  findDuplicateQuestionsInList,
+  stripDuplicateHighlightsFromHtml,
+} from '@/lib/duplicate-question-checker';
 import { format } from 'date-fns';
 
 type Question = {
@@ -270,6 +277,11 @@ function CreateQuestionContent() {
   const [clearConfirmOpen, setClearConfirmOpen] = useState(false);
   const [isClearingWithSave, setIsClearingWithSave] = useState(false);
   const [mobileInfoCollapsed, setMobileInfoCollapsed] = useState(false);
+  const [hasCheckedDuplicates, setHasCheckedDuplicates] = useState(false);
+  const [duplicateCount, setDuplicateCount] = useState(0);
+  const [duplicateCardIds, setDuplicateCardIds] = useState<Set<string>>(() => new Set());
+  const [duplicateCardGroups, setDuplicateCardGroups] = useState<Map<string, number>>(() => new Map());
+  const pendingDuplicateCheckRef = useRef(false);
   const [aiQuestionTypes, setAiQuestionTypes] = useState({
     creative: true,
     creativeCount: 3,
@@ -1190,7 +1202,7 @@ function CreateQuestionContent() {
     const docId = editId || doc(collection(db, 'questions')).id;
     const data: any = { 
       ...meta, 
-      content: documentContent,
+      content: stripDuplicateHighlightsFromHtml(documentContent),
       questions: formattedQuestions, 
       userId: user.uid, 
       updatedAt: serverTimestamp(), 
@@ -1220,11 +1232,122 @@ function CreateQuestionContent() {
     setDocumentContent('');
     setMeta(prev => ({ ...prev, content: '' }));
     if (contentEditableRef.current) {
+      clearDuplicateHighlightsFromDom(contentEditableRef.current);
       contentEditableRef.current.innerHTML = '';
     }
+    setHasCheckedDuplicates(false);
+    setDuplicateCount(0);
+    setDuplicateCardIds(new Set());
+    setDuplicateCardGroups(new Map());
+    pendingDuplicateCheckRef.current = false;
     setClearConfirmOpen(false);
     toast({ title: 'ক্যানভাস পরিষ্কার করা হয়েছে ✓' });
   }, [toast]);
+
+  const reportDuplicateResult = useCallback((
+    totalChecked: number,
+    dupCount: number,
+    groupCount: number,
+    labels: string[]
+  ) => {
+    if (totalChecked === 0) {
+      toast({
+        title: 'চেক করার মতো কোনো প্রশ্ন নেই',
+        description: 'এডিটরে আগে প্রশ্ন লিখুন বা যোগ করুন।'
+      });
+      return;
+    }
+    if (dupCount > 0) {
+      const shownLabels = labels.slice(0, 8).join(', ');
+      const extraMore = labels.length > 8 ? ` ও আরও ${toBengaliNumber(labels.length - 8)}টি` : '';
+      toast({
+        variant: 'destructive',
+        title: 'ডুপ্লিকেট প্রশ্ন পাওয়া গেছে!',
+        description: `মোট ${toBengaliNumber(dupCount)}টি প্রশ্ন (${toBengaliNumber(groupCount)}টি গ্রুপ) ডুপ্লিকেট হিসেবে লাল রঙে চিহ্নিত করা হয়েছে।${shownLabels ? ` (${shownLabels}${extraMore})` : ''}`
+      });
+    } else {
+      toast({
+        title: 'কোনো ডুপ্লিকেট প্রশ্ন পাওয়া যায়নি ✓',
+        description: `মোট ${toBengaliNumber(totalChecked)}টি প্রশ্ন চেক করা হয়েছে — সব প্রশ্ন আলাদা।`
+      });
+    }
+  }, [toast]);
+
+  const runDuplicateCheckInCurrentView = useCallback((shouldNotify: boolean, shouldScroll: boolean) => {
+    const activeList = activeSet === 'A' ? questions : questionsB;
+    const listResult = findDuplicateQuestionsInList(activeList);
+    setDuplicateCardIds(listResult.duplicateIds);
+    setDuplicateCardGroups(listResult.groupById);
+
+    if (activeMainTab === 'editor' && contentEditableRef.current) {
+      const domResult = findAndHighlightDuplicatesInDom(contentEditableRef.current);
+      setHasCheckedDuplicates(true);
+      setDuplicateCount(domResult.duplicateCount);
+      if (shouldScroll && domResult.firstDuplicateElement) {
+        domResult.firstDuplicateElement.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+      if (shouldNotify) {
+        reportDuplicateResult(
+          domResult.totalChecked,
+          domResult.duplicateCount,
+          domResult.duplicateGroupCount,
+          domResult.duplicateLabels
+        );
+      }
+      return;
+    }
+
+    if (activeMainTab === 'cards') {
+      setHasCheckedDuplicates(true);
+      setDuplicateCount(listResult.duplicateCount);
+      if (shouldScroll && listResult.duplicateCount > 0) {
+        const firstCard = document.querySelector('[data-duplicate-card="true"]');
+        firstCard?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+      if (shouldNotify) {
+        const labels = listResult.duplicateIndices.map((idx) =>
+          isEnglish ? `${idx + 1}.` : `${toBengaliNumber(idx + 1)}।`
+        );
+        reportDuplicateResult(
+          listResult.totalChecked,
+          listResult.duplicateCount,
+          listResult.duplicateGroupCount,
+          labels
+        );
+      }
+      return;
+    }
+
+    if (shouldNotify) {
+      pendingDuplicateCheckRef.current = true;
+      setHasCheckedDuplicates(true);
+      setActiveMainTab('editor');
+    }
+  }, [activeMainTab, activeSet, questions, questionsB, isEnglish, reportDuplicateResult]);
+
+  const handleCheckDuplicates = useCallback(() => {
+    runDuplicateCheckInCurrentView(true, true);
+  }, [runDuplicateCheckInCurrentView]);
+
+  // Re-apply duplicate highlights cleanly when switching back to editor/cards after a check
+  useEffect(() => {
+    if (pendingDuplicateCheckRef.current && activeMainTab === 'editor') {
+      const raf = requestAnimationFrame(() => {
+        if (contentEditableRef.current) {
+          pendingDuplicateCheckRef.current = false;
+          runDuplicateCheckInCurrentView(true, true);
+        }
+      });
+      return () => cancelAnimationFrame(raf);
+    }
+    if (!hasCheckedDuplicates) return;
+    if (activeMainTab === 'editor' || activeMainTab === 'cards') {
+      const raf = requestAnimationFrame(() => {
+        runDuplicateCheckInCurrentView(false, false);
+      });
+      return () => cancelAnimationFrame(raf);
+    }
+  }, [activeMainTab, activeSet, hasCheckedDuplicates, runDuplicateCheckInCurrentView]);
 
   const handleSaveAndClearCanvas = async () => {
     setIsClearingWithSave(true);
@@ -1237,9 +1360,9 @@ function CreateQuestionContent() {
   };
 
   const handleGoToPrint = useCallback(() => {
-    let contentToUse = meta.content || documentContent || '';
+    let contentToUse = stripDuplicateHighlightsFromHtml(meta.content || documentContent || '');
     if (contentEditableRef.current) {
-      const currentHtml = contentEditableRef.current.innerHTML?.trim() || '';
+      const currentHtml = stripDuplicateHighlightsFromHtml(contentEditableRef.current.innerHTML?.trim() || '');
       if (currentHtml && !currentHtml.includes('এখানে আপনার প্রশ্নপত্রের কন্টেন্ট সরাসরি লিখুন')) {
         contentToUse = currentHtml;
       }
@@ -1660,7 +1783,33 @@ function CreateQuestionContent() {
                     <span className="text-xs sm:text-sm font-black text-slate-800 flex items-center gap-1.5">
                       📄 লাইভ প্রিন্ট-স্টাইল লেআউট
                     </span>
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={handleCheckDuplicates}
+                        className={cn(
+                          "text-xs font-bold h-7 px-2.5 gap-1 shrink-0 transition-colors",
+                          duplicateCount > 0
+                            ? "bg-red-600 text-white border-red-600 hover:bg-red-700 hover:text-white"
+                            : hasCheckedDuplicates
+                              ? "text-emerald-700 border-emerald-300 bg-emerald-50 hover:bg-emerald-100"
+                              : "text-amber-700 border-amber-300 bg-amber-50 hover:bg-amber-100"
+                        )}
+                        title="এডিটরে কোনো ডুপ্লিকেট প্রশ্ন আছে কিনা চেক করে লাল রঙে দেখাবে"
+                      >
+                        {duplicateCount > 0 ? (
+                          <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                        ) : (
+                          <Search className="w-3.5 h-3.5 shrink-0" />
+                        )}
+                        <span>
+                          {duplicateCount > 0
+                            ? `ডুপ্লিকেট (${toBengaliNumber(duplicateCount)})`
+                            : 'ডুপ্লিকেট চেক'}
+                        </span>
+                      </Button>
                       <Button
                         type="button"
                         size="sm"
@@ -1730,12 +1879,12 @@ function CreateQuestionContent() {
                         suppressContentEditableWarning
                         onKeyDown={handleEditorKeyDown}
                         onInput={(e) => {
-                          const newHtml = e.currentTarget.innerHTML;
+                          const newHtml = stripDuplicateHighlightsFromHtml(e.currentTarget.innerHTML);
                           setDocumentContent(newHtml);
                           setMeta(prev => ({ ...prev, content: newHtml }));
                         }}
                         onBlur={(e) => {
-                          const newHtml = e.currentTarget.innerHTML;
+                          const newHtml = stripDuplicateHighlightsFromHtml(e.currentTarget.innerHTML);
                           setDocumentContent(newHtml);
                           setMeta(prev => ({ ...prev, content: newHtml }));
                         }}
@@ -1798,8 +1947,24 @@ function CreateQuestionContent() {
                         <p className="text-xs text-slate-500 mt-1">বাম পাশের AI বাটন বা ওপরের বাটন ব্যবহার করে প্রশ্ন যোগ করুন।</p>
                       </div>
                     ) : (
-                      (activeSet === 'A' ? questions : questionsB).map((q, idx) => (
-                        <Card key={q.id} className={cn("relative border-l-4 shadow-xs transition-all", q.type === 'mcq' ? 'border-l-orange-500' : q.type === 'short' ? 'border-l-emerald-500' : 'border-l-indigo-600')}>
+                      (activeSet === 'A' ? questions : questionsB).map((q, idx) => {
+                        const isDuplicateCard = hasCheckedDuplicates && duplicateCardIds.has(q.id);
+                        const dupGroup = isDuplicateCard ? duplicateCardGroups.get(q.id) : undefined;
+                        return (
+                        <Card
+                          key={q.id}
+                          data-duplicate-card={isDuplicateCard ? 'true' : undefined}
+                          className={cn(
+                            "relative border-l-4 shadow-xs transition-all",
+                            isDuplicateCard
+                              ? "border-2 border-red-500 border-l-4 border-l-red-600 bg-red-50/70"
+                              : q.type === 'mcq'
+                                ? 'border-l-orange-500'
+                                : q.type === 'short'
+                                  ? 'border-l-emerald-500'
+                                  : 'border-l-indigo-600'
+                          )}
+                        >
                           <div className="absolute top-2 right-2 no-print flex gap-1">
                             <Button 
                               variant="ghost" 
@@ -1821,13 +1986,18 @@ function CreateQuestionContent() {
                             </Button>
                           </div>
                           <CardContent className="pt-4 space-y-3">
-                            <div className="flex items-center gap-2">
+                            <div className="flex flex-wrap items-center gap-2">
                               <span className={cn("px-2 py-0.5 text-[10px] font-bold rounded", q.type === 'mcq' ? 'bg-orange-100 text-orange-700' : q.type === 'short' ? 'bg-emerald-100 text-emerald-700' : 'bg-indigo-100 text-indigo-700')}>
                                 {q.type === 'mcq' ? 'বহুনির্বাচনি' : q.type === 'short' ? 'সংক্ষিপ্ত' : 'সৃজনশীল'}
                               </span>
-                              <span className="text-xs font-black text-slate-700">
+                              <span className={cn("text-xs font-black", isDuplicateCard ? "text-red-700" : "text-slate-700")}>
                                 প্রশ্ন নং: {isEnglish ? (idx + 1) : toBengaliNumber(idx + 1)}
                               </span>
+                              {isDuplicateCard && (
+                                <span className="px-2 py-0.5 text-[10px] font-black rounded-full bg-red-600 text-white">
+                                  ডুপ্লিকেট{dupGroup ? ` #${toBengaliNumber(dupGroup)}` : ''}
+                                </span>
+                              )}
                             </div>
                             <Textarea 
                               placeholder="উদ্দীপক ও প্রশ্ন ক. খ. গ. ঘ. সহ লিখুন..." 
@@ -1844,7 +2014,10 @@ function CreateQuestionContent() {
                                   syncQuestionsToContent(questions, updated);
                                 }
                               }} 
-                              className="min-h-[100px] text-xs font-bold leading-relaxed" 
+                              className={cn(
+                                "min-h-[100px] text-xs font-bold leading-relaxed",
+                                isDuplicateCard && "text-red-700 border-red-400 bg-white focus-visible:ring-red-400"
+                              )} 
                             />
                             {q.imageUrl && (
                               <div className="p-2 rounded-lg border border-indigo-100 bg-slate-50 flex justify-center">
@@ -1853,7 +2026,8 @@ function CreateQuestionContent() {
                             )}
                           </CardContent>
                         </Card>
-                      ))
+                        );
+                      })
                     )}
                   </CardContent>
                 </Card>
@@ -2782,9 +2956,11 @@ function CreateQuestionContent() {
         <QuestionPrintView
           meta={{
             ...meta,
-            content: (contentEditableRef.current?.innerHTML?.trim() && !contentEditableRef.current?.innerHTML?.includes('এখানে আপনার প্রশ্নপত্রের কন্টেন্ট সরাসরি লিখুন'))
-              ? contentEditableRef.current.innerHTML
-              : (documentContent || meta.content)
+            content: stripDuplicateHighlightsFromHtml(
+              (contentEditableRef.current?.innerHTML?.trim() && !contentEditableRef.current?.innerHTML?.includes('এখানে আপনার প্রশ্নপত্রের কন্টেন্ট সরাসরি লিখুন'))
+                ? contentEditableRef.current.innerHTML
+                : (documentContent || meta.content)
+            )
           }}
           questions={questions}
           questionsB={questionsB}
@@ -2797,7 +2973,7 @@ function CreateQuestionContent() {
             const dataToSave: any = {
               ...meta,
               ...(extra?.metaUpdates || {}),
-              content: updatedContent,
+              content: stripDuplicateHighlightsFromHtml(updatedContent),
               manualPages: extra?.manualPages || null,
               pageStyles: styles,
               fileName: extra?.fileName || null,
@@ -2863,6 +3039,35 @@ function CreateQuestionContent() {
             display: inline-block !important;
             user-select: text !important;
           }
+          .duplicate-question-highlight {
+            position: relative !important;
+            background-color: #fef2f2 !important;
+            border: 1.5px solid #ef4444 !important;
+            border-left: 5px solid #dc2626 !important;
+            border-radius: 6px !important;
+            padding: 8px 10px !important;
+            margin: 6px 0 !important;
+            color: #dc2626 !important;
+          }
+          .duplicate-question-highlight *,
+          .duplicate-question-highlight .q-num,
+          .duplicate-question-highlight strong {
+            color: #dc2626 !important;
+          }
+          .duplicate-question-highlight::before {
+            content: attr(data-duplicate-label);
+            display: inline-block;
+            background-color: #dc2626;
+            color: #ffffff !important;
+            font-size: 10px;
+            font-weight: 800;
+            line-height: 1.2;
+            padding: 2px 7px;
+            border-radius: 9999px;
+            margin-bottom: 4px;
+            margin-right: 6px;
+            vertical-align: middle;
+          }
         }
         @media print {
           :root,
@@ -2913,6 +3118,17 @@ function CreateQuestionContent() {
           .paper * {
             color: #000000 !important;
             text-shadow: none !important;
+          }
+          .duplicate-question-highlight {
+            background: transparent !important;
+            background-color: transparent !important;
+            border: none !important;
+            padding: 0 !important;
+            margin: 0 !important;
+          }
+          .duplicate-question-highlight::before {
+            display: none !important;
+            content: none !important;
           }
           body > div,
           #__next,
