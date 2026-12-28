@@ -4,15 +4,12 @@ import React, { useEffect, useMemo, useState, useCallback } from 'react';
 import Link from 'next/link';
 import { addDays, format } from 'date-fns';
 import { bn } from 'date-fns/locale';
-import { CalendarClock, ArrowUpRight, Radio, BookOpen } from 'lucide-react';
+import { CalendarClock, ArrowUpRight, Radio, BookOpen, Loader2 } from 'lucide-react';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { useFirestore } from '@/firebase';
 import {
-  getFullRoutine,
-  getDateRoutine,
-  getStandaloneRoutine,
-  getRoutineColumns,
+  ROUTINE_COLLECTION,
   ClassRoutine,
   DateRoutineRow,
   StandaloneClassRoutine,
@@ -59,6 +56,107 @@ function parseCell(cell: string): { subject: string; teacher: string } {
   return { subject: raw, teacher: '' };
 }
 
+const WEEKDAY_EN: Record<number, string> = {
+  0: 'Sunday',
+  1: 'Monday',
+  2: 'Tuesday',
+  3: 'Wednesday',
+  4: 'Thursday',
+  5: 'Friday',
+  6: 'Saturday',
+};
+
+const CLS_LIST = ['6', '7', '8', '9', '10'];
+const IGNORED_DOC_PREFIXES = ['columns_', 'date_', 'standalone_', 'limits_', 'settings_', 'days_'];
+
+interface LiveRoutineCache {
+  routineRecords: ClassRoutine[];
+  dateRoutineRows: DateRoutineRow[];
+  standaloneMap: Record<string, StandaloneClassRoutine>;
+  columns: RoutineColumnConfig[];
+}
+
+function getCacheKey(year: string) {
+  return `live_routine_cache_${year}`;
+}
+
+function readCachedRoutine(year: string): LiveRoutineCache | null {
+  if (typeof window === 'undefined' || !year) return null;
+  try {
+    const raw = localStorage.getItem(getCacheKey(year));
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<LiveRoutineCache>;
+      if (parsed && typeof parsed === 'object') {
+        return {
+          routineRecords: Array.isArray(parsed.routineRecords) ? parsed.routineRecords : [],
+          dateRoutineRows: Array.isArray(parsed.dateRoutineRows) ? parsed.dateRoutineRows : [],
+          standaloneMap: parsed.standaloneMap && typeof parsed.standaloneMap === 'object' ? parsed.standaloneMap : {},
+          columns: Array.isArray(parsed.columns) && parsed.columns.length > 0 ? parsed.columns : DEFAULT_ROUTINE_COLUMNS,
+        };
+      }
+    }
+
+    // Fallback to existing localStorage keys written by the /routines page
+    let foundAny = false;
+    let columns = DEFAULT_ROUTINE_COLUMNS;
+    const rawCols = localStorage.getItem(`routine_columns_${year}`);
+    if (rawCols) {
+      const parsedCols = JSON.parse(rawCols);
+      if (Array.isArray(parsedCols) && parsedCols.length > 0) {
+        columns = parsedCols;
+        foundAny = true;
+      }
+    }
+
+    let dateRoutineRows: DateRoutineRow[] = [];
+    const rawDate = localStorage.getItem(`date_routine_${year}`);
+    if (rawDate) {
+      const parsedDate = JSON.parse(rawDate);
+      if (Array.isArray(parsedDate)) {
+        dateRoutineRows = parsedDate;
+        foundAny = true;
+      }
+    }
+
+    const standaloneMap: Record<string, StandaloneClassRoutine> = {};
+    for (const clsId of CLS_LIST) {
+      const rawSt = localStorage.getItem(`standalone_routine_${year}_${clsId}`);
+      if (rawSt) {
+        const parsedSt = JSON.parse(rawSt);
+        if (parsedSt && typeof parsedSt === 'object') {
+          standaloneMap[clsId] = {
+            className: clsId,
+            academicYear: year,
+            title: parsedSt.title || '',
+            preferredFormat: parsedSt.preferredFormat || undefined,
+            days: Array.isArray(parsedSt.days) && parsedSt.days.length > 0 ? parsedSt.days : undefined,
+            columns: Array.isArray(parsedSt.columns) && parsedSt.columns.length > 0 ? parsedSt.columns : DEFAULT_ROUTINE_COLUMNS,
+            dayData: parsedSt.dayData || {},
+            dateRows: Array.isArray(parsedSt.dateRows) ? parsedSt.dateRows : [],
+          };
+          foundAny = true;
+        }
+      }
+    }
+
+    if (foundAny) {
+      return { routineRecords: [], dateRoutineRows, standaloneMap, columns };
+    }
+  } catch {
+    // ignore corrupt cache
+  }
+  return null;
+}
+
+function writeCachedRoutine(year: string, data: LiveRoutineCache) {
+  if (typeof window === 'undefined' || !year) return;
+  try {
+    localStorage.setItem(getCacheKey(year), JSON.stringify(data));
+  } catch {
+    // ignore quota errors
+  }
+}
+
 export function LiveRoutineCard({ selectedYear }: LiveRoutineCardProps) {
   const db = useFirestore();
   const [now, setNow] = useState<Date>(() => new Date());
@@ -66,6 +164,7 @@ export function LiveRoutineCard({ selectedYear }: LiveRoutineCardProps) {
   const [dateRoutineRows, setDateRoutineRows] = useState<DateRoutineRow[]>([]);
   const [standaloneMap, setStandaloneMap] = useState<Record<string, StandaloneClassRoutine>>({});
   const [columns, setColumns] = useState<RoutineColumnConfig[]>(DEFAULT_ROUTINE_COLUMNS);
+  const [isLoading, setIsLoading] = useState<boolean>(true);
   const [selectedClass, setSelectedClass] = useState<string>('all');
   const [viewMode, setViewMode] = useState<'today' | 'week'>('today');
 
@@ -75,45 +174,109 @@ export function LiveRoutineCard({ selectedYear }: LiveRoutineCardProps) {
   }, []);
 
   useEffect(() => {
-    if (!db || !selectedYear) return;
-    let active = true;
+    if (!selectedYear) return;
 
-    const loadAll = async () => {
-      try {
-        const clsList = ['6', '7', '8', '9', '10'];
-        const [full, dateRows, cols, stEntries] = await Promise.all([
-          getFullRoutine(db, selectedYear),
-          getDateRoutine(db, selectedYear),
-          getRoutineColumns(db, selectedYear),
-          Promise.all(clsList.map((c) => getStandaloneRoutine(db, selectedYear, c).then((r) => [c, r] as const))),
-        ]);
-        if (!active) return;
-        setRoutineRecords(full);
-        setDateRoutineRows(dateRows);
-        setColumns(cols.length > 0 ? cols : DEFAULT_ROUTINE_COLUMNS);
-        const map: Record<string, StandaloneClassRoutine> = {};
-        stEntries.forEach(([c, r]) => {
-          map[c] = r;
-        });
-        setStandaloneMap(map);
-      } catch {
-        // ignore transient load errors
-      }
-    };
+    // Paint immediately from cache before network responds
+    const cached = readCachedRoutine(selectedYear);
+    if (cached) {
+      setRoutineRecords(cached.routineRecords);
+      setDateRoutineRows(cached.dateRoutineRows);
+      setStandaloneMap(cached.standaloneMap);
+      setColumns(cached.columns);
+      setIsLoading(false);
+    } else {
+      setRoutineRecords([]);
+      setDateRoutineRows([]);
+      setStandaloneMap({});
+      setColumns(DEFAULT_ROUTINE_COLUMNS);
+      setIsLoading(true);
+    }
 
-    loadAll();
+    if (!db) {
+      setIsLoading(false);
+      return;
+    }
 
-    const q = query(collection(db, 'classRoutines'), where('academicYear', '==', selectedYear));
+    const q = query(
+      collection(db, ROUTINE_COLLECTION),
+      where('academicYear', '==', selectedYear)
+    );
+
+    const standalonePrefix = `standalone_${selectedYear}_`;
+    const columnsDocId = `columns_${selectedYear}`;
+    const dateDocId = `date_${selectedYear}`;
+
+    // Single real-time listener parses main, date, columns, and standalone docs in memory (no extra getDoc/getDocs calls).
     const unsub = onSnapshot(
       q,
-      () => {
-        loadAll();
+      (snapshot) => {
+        const nextFull: ClassRoutine[] = [];
+        let nextDateRows: DateRoutineRow[] = [];
+        let nextColumns: RoutineColumnConfig[] = DEFAULT_ROUTINE_COLUMNS;
+        const nextStandalone: Record<string, StandaloneClassRoutine> = {};
+
+        for (const docSnap of snapshot.docs) {
+          const id = docSnap.id;
+          const data = docSnap.data();
+
+          if (id === columnsDocId) {
+            if (Array.isArray(data.columns) && data.columns.length > 0) {
+              nextColumns = data.columns as RoutineColumnConfig[];
+            }
+          } else if (id === dateDocId) {
+            if (Array.isArray(data.rows)) {
+              nextDateRows = data.rows as DateRoutineRow[];
+            }
+          } else if (id.startsWith(standalonePrefix)) {
+            const clsId = id.slice(standalonePrefix.length);
+            if (CLS_LIST.includes(clsId)) {
+              nextStandalone[clsId] = {
+                className: clsId,
+                academicYear: selectedYear,
+                title: data.title || '',
+                preferredFormat: data.preferredFormat || undefined,
+                days:
+                  Array.isArray(data.days) && data.days.length > 0
+                    ? data.days
+                    : Object.keys(data.dayData || {}).length > 0
+                      ? Object.keys(data.dayData)
+                      : undefined,
+                columns:
+                  Array.isArray(data.columns) && data.columns.length > 0
+                    ? data.columns
+                    : DEFAULT_ROUTINE_COLUMNS,
+                dayData: data.dayData || {},
+                dateRows: Array.isArray(data.dateRows) ? data.dateRows : [],
+              };
+            }
+          } else if (
+            !IGNORED_DOC_PREFIXES.some((prefix) => id.startsWith(prefix)) &&
+            data.className &&
+            data.day
+          ) {
+            nextFull.push({ id, ...data } as ClassRoutine);
+          }
+        }
+
+        setRoutineRecords(nextFull);
+        setDateRoutineRows(nextDateRows);
+        setColumns(nextColumns);
+        setStandaloneMap(nextStandalone);
+        setIsLoading(false);
+
+        writeCachedRoutine(selectedYear, {
+          routineRecords: nextFull,
+          dateRoutineRows: nextDateRows,
+          standaloneMap: nextStandalone,
+          columns: nextColumns,
+        });
       },
-      () => {}
+      () => {
+        setIsLoading(false);
+      }
     );
 
     return () => {
-      active = false;
       unsub();
     };
   }, [db, selectedYear]);
@@ -126,6 +289,7 @@ export function LiveRoutineCard({ selectedYear }: LiveRoutineCardProps) {
   const getClassesForDate = useCallback((dateObj: Date) => {
     const dateStr = format(dateObj, 'yyyy-MM-dd');
     const dayBn = WEEKDAY_BN[dateObj.getDay()] || '';
+    const dayEn = WEEKDAY_EN[dateObj.getDay()] || '';
     const items: {
       classId: string;
       classLabel: string;
@@ -133,9 +297,7 @@ export function LiveRoutineCard({ selectedYear }: LiveRoutineCardProps) {
       source: string;
     }[] = [];
 
-    const clsList = ['6', '7', '8', '9', '10'];
-
-    for (const clsId of clsList) {
+    for (const clsId of CLS_LIST) {
       let rawPeriods: string[] = [];
       let colSource: RoutineColumnConfig[] = periodColumns;
       let source = '';
@@ -147,11 +309,12 @@ export function LiveRoutineCard({ selectedYear }: LiveRoutineCardProps) {
       }
 
       const stDateMatch = st?.dateRows?.find((r) => r.date === dateStr);
+      const stDayPeriods = st?.dayData?.[dayBn] || (dayEn ? st?.dayData?.[dayEn] : undefined);
       if (stDateMatch && (stDateMatch.periods || []).some((p) => String(p || '').trim())) {
         rawPeriods = stDateMatch.periods;
         source = 'স্বতন্ত্র';
-      } else if (st?.dayData?.[dayBn]?.some((p) => String(p || '').trim())) {
-        rawPeriods = st.dayData[dayBn];
+      } else if (stDayPeriods?.some((p) => String(p || '').trim())) {
+        rawPeriods = stDayPeriods;
         source = 'স্বতন্ত্র';
       } else {
         const mainDateRow = dateRoutineRows.find((r) => r.date === dateStr);
@@ -161,7 +324,7 @@ export function LiveRoutineCard({ selectedYear }: LiveRoutineCardProps) {
           source = 'তারিখ রুটিন';
         } else {
           const mainDayMatch = routineRecords.find(
-            (r) => r.className === clsId && r.day === dayBn
+            (r) => r.className === clsId && (r.day === dayBn || (dayEn && r.day === dayEn))
           );
           if (mainDayMatch && (mainDayMatch.periods || []).some((p) => String(p || '').trim())) {
             rawPeriods = mainDayMatch.periods;
@@ -285,7 +448,7 @@ export function LiveRoutineCard({ selectedYear }: LiveRoutineCardProps) {
             </button>
           </div>
           <span className="bg-white/80 px-1.5 py-0.5 rounded border border-sky-200 text-sky-900 font-black text-[10px]">
-            {toBengaliNumber(totalPeriodsCount)}টি ক্লাস
+            {isLoading ? '...' : `${toBengaliNumber(totalPeriodsCount)}টি ক্লাস`}
           </span>
         </div>
 
@@ -328,7 +491,12 @@ export function LiveRoutineCard({ selectedYear }: LiveRoutineCardProps) {
       </CardHeader>
 
       <CardContent className="px-3.5 pb-3 pt-0 flex-1 relative z-10">
-        {viewMode === 'today' ? (
+        {isLoading ? (
+          <div className="h-24 flex flex-col items-center justify-center text-center bg-white/60 rounded-lg border border-dashed border-sky-200 p-2 gap-1.5">
+            <Loader2 className="h-5 w-5 text-sky-500 animate-spin" />
+            <p className="text-[11px] font-bold text-sky-800">রুটিন লোড হচ্ছে...</p>
+          </div>
+        ) : viewMode === 'today' ? (
           visibleTodayItems.length === 0 ? (
             <div className="h-24 flex flex-col items-center justify-center text-center bg-white/60 rounded-lg border border-dashed border-sky-200 p-2">
               <BookOpen className="h-5 w-5 text-sky-400 mb-1" />
