@@ -61,6 +61,7 @@ export interface GeneratePracticeQuestionsInput {
   includeAnswers?: boolean;
   importantOnly?: boolean;
   boardReferenceSamples?: string[];
+  avoidQuestions?: string[];
   selectedBoardItems?: SelectedBoardItemInput[];
 }
 
@@ -418,12 +419,23 @@ Output strictly in JSON format (no markdown backticks):
     includeAnswers: shouldIncludeAnswers,
   });
 
-  const importantPromptBlock = input.importantOnly
-    ? `\n\n[★ অতি গুরুত্বপূর্ণ বোর্ড প্রশ্ন বিশ্লেষণ মোড — সক্রিয়]:
-- সকল শিক্ষা বোর্ডে (ঢাকা, রাজশাহী, চট্টগ্রাম, কুমিল্লা, যশোর, বরিশাল, সিলেট, দিনাজপুর, ময়মনসিংহ ও মাদ্রাসা বোর্ড) বারবার আসা ও নির্বাচনি পরীক্ষায় সর্বাধিক কমনযোগ্য প্রশ্নগুলো বিশ্লেষণ করে **শুধু অতি গুরুত্বপূর্ণ বোর্ড-মানের প্রশ্নগুলোই** তৈরি করবে।
-- কম গুরুত্বপূর্ণ অংশ এড়িয়ে সবচেয়ে বেশি নম্বর-উপযোগী ও কমন-সম্ভাবনাময় টপিক থেকে প্রশ্ন দিবে।${
+  const shuffleList = <T,>(arr: T[]): T[] => {
+    const out = [...arr];
+    for (let i = out.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [out[i], out[j]] = [out[j], out[i]];
+    }
+    return out;
+  };
+
+  const isImportantMode = input.importantOnly !== false;
+  const importantPromptBlock = isImportantMode
+    ? `\n\n[★ অতি গুরুত্বপূর্ণ বোর্ড প্রশ্ন বিশ্লেষণ মোড — সর্বদা সক্রিয়]:
+- সকল শিক্ষা বোর্ডে (ঢাকা, রাজশাহী, চট্টগ্রাম, কুমিল্লা, যশোর, বরিশাল, সিলেট, দিনাজপুর, ময়মনসিংহ ও মাদ্রাসা বোর্ড) বারবার আসা ও নির্বাচনি পরীক্ষায় সর্বাধিক কমনযোগ্য প্রশ্নগুলো বিশ্লেষণ করে **সর্বদা কেবল অতি গুরুত্বপূর্ণ বোর্ড-মানের প্রশ্নগুলোই** তৈরি করবে।
+- কম গুরুত্বপূর্ণ অংশ এড়িয়ে সবচেয়ে বেশি নম্বর-উপযোগী ও কমন-সম্ভাবনাময় টপিক থেকে প্রশ্ন দিবে।
+- গুরুত্বপূর্ণ টপিক থেকে প্রশ্ন করার সময় হুবহু আগের প্রশ্ন কপি না করে সম্পূর্ণ নতুন উদ্দীপক, নতুন সংখ্যা/উপাত্ত, ভিন্ন প্রেক্ষাপট ও নতুন প্রশ্নবাক্যে সাজাবে।${
         Array.isArray(input.boardReferenceSamples) && input.boardReferenceSamples.length > 0
-          ? `\n- প্রশ্নব্যাংকের বোর্ড নমুনা (ধরন ও গুরুত্ব বিশ্লেষণের জন্য, হুবহু কপি নয়):\n${input.boardReferenceSamples
+          ? `\n- প্রশ্নব্যাংকের বোর্ড নমুনা (শুধু গুরুত্ব ও মান বিশ্লেষণের জন্য — হুবহু কপি নিষিদ্ধ):\n${shuffleList(input.boardReferenceSamples)
               .slice(0, 12)
               .map((s, idx) => `  [${idx + 1}] ${s}`)
               .join('\n')}`
@@ -431,14 +443,37 @@ Output strictly in JSON format (no markdown backticks):
       }`
     : '';
 
-  prompt = `${prompt}${importantPromptBlock}\n\n${standardsBlock}`;
+  const runCode = `${Date.now().toString(36).slice(-4)}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
+  const variationAngles = [
+    'নতুন বাস্তবজীবনভিত্তিক দৃশ্যকল্প, ভিন্ন চরিত্র ও ভিন্ন সংখ্যা/উপাত্ত ব্যবহার করো।',
+    'বোর্ড পরীক্ষার সৃজনশীল তুলনামূলক বিশ্লেষণ ও প্রয়োগধর্মী নতুন কোণ থেকে প্রশ্ন সাজাও।',
+    'প্রচলিত মুখস্থ প্রশ্নের বদলে ভিন্ন প্রেক্ষাপট ও ঘুরিয়ে করা গুরুত্বপূর্ণ প্রশ্ন তৈরি করো।',
+    'মূল সূত্র/ধারণাকে নতুন উদাহরণ, সমীকরণ বা ঘটনায় উপস্থাপন করো।',
+  ];
+  const pickedAngle = variationAngles[Math.floor(Math.random() * variationAngles.length)];
+  const variationBlock = `\n\n[নতুন সেট কোড: ${runCode} — বৈচিত্র্য নির্দেশনা]: ${pickedAngle} প্রতিবার সম্পূর্ণ নতুন প্রশ্ন, নতুন উদ্দীপক ও নতুন অপশন তৈরি করবে।`;
+
+  const cleanAvoidList = Array.isArray(input.avoidQuestions)
+    ? Array.from(
+        new Set(
+          input.avoidQuestions
+            .map(q => String(q || '').replace(/📌\s*(?:টপিক|Topic)\s*[:：][^\n]*\n?/gi, '').replace(/\s+/g, ' ').trim())
+            .filter(q => q.length >= 10)
+        )
+      ).slice(-60)
+    : [];
+  const avoidBlock = cleanAvoidList.length > 0
+    ? `\n\nকঠোর নিষেধাজ্ঞা (পুনরাবৃত্তি সম্পূর্ণ নিষিদ্ধ): নিচের ইতিমধ্যে থাকা/তৈরিকৃত প্রশ্নগুলোর কোনোটিই বা সামান্য শব্দ/সংখ্যা পাল্টে একই ধরনের কোনো প্রশ্ন ভুলেও আর লিখবে না:\n${cleanAvoidList.map((q, idx) => `${idx + 1}. ${q.slice(0, 140)}`).join('\n')}`
+    : '';
+
+  prompt = `${prompt}${importantPromptBlock}${variationBlock}${avoidBlock}\n\n${standardsBlock}`;
 
   const availableKeys = getAvailableApiKeys();
   const candidateModels = Array.from(
     new Set([
-      ...CANDIDATE_MODELS,
-      'googleai/gemini-flash-lite-latest',
       'googleai/gemini-flash-latest',
+      'googleai/gemini-3-flash-preview',
+      ...CANDIDATE_MODELS,
     ])
   );
 
@@ -459,7 +494,8 @@ Output strictly in JSON format (no markdown backticks):
           config: {
             responseMimeType: 'application/json',
             maxOutputTokens: 16384,
-            temperature: 0.15,
+            temperature: 0.75,
+            topP: 0.95,
           },
         });
         rawText = resp.text?.trim() || '';
@@ -488,10 +524,37 @@ Output strictly in JSON format (no markdown backticks):
     const rawItems: any[] = Array.isArray(parsed?.questions) ? parsed.questions : [];
 
     // Filter strictly to requested type (when single type and not multi-item board selection) and exact requested count
-    const filteredItems = (!boardItems && input.type !== 'mixed'
+    const typeFiltered = (!boardItems && input.type !== 'mixed'
       ? rawItems.filter(q => q && (q.type === input.type || !q.type)).map(q => ({ ...q, type: input.type }))
       : rawItems.filter(Boolean)
-    ).slice(0, totalExpectedCount);
+    );
+
+    const normStem = (t: string) =>
+      String(t || '')
+        .replace(/📌\s*(?:টপিক|Topic)\s*[:：][^\n]*\n?/gi, '')
+        .replace(/<[^>]+>/g, ' ')
+        .toLowerCase()
+        .replace(/[\s\n\r.,।?!;:'"()\[\]{}\-—–•]+/g, '')
+        .slice(0, 100);
+    const avoidKeySet = new Set(cleanAvoidList.map(normStem).filter(Boolean));
+    const dedupedItems = avoidKeySet.size > 0
+      ? typeFiltered.filter(q => {
+          const text = q.formattedText || q.stimulus || q.mcqQuestion || q.shortText || '';
+          const k = normStem(text);
+          if (!k) return true;
+          if (avoidKeySet.has(k)) return false;
+          const p = k.slice(0, 48);
+          if (p.length >= 28) {
+            for (const ex of avoidKeySet) {
+              if (ex.startsWith(p) || (ex.length >= 28 && k.startsWith(ex.slice(0, 48)))) return false;
+            }
+          }
+          avoidKeySet.add(k);
+          return true;
+        })
+      : typeFiltered;
+
+    const filteredItems = (dedupedItems.length > 0 ? dedupedItems : typeFiltered).slice(0, totalExpectedCount);
 
     const mappedItems: GeneratedQuestionItem[] = filteredItems.map((q: any) => {
       const normalizedType: 'creative' | 'short' | 'mcq' =

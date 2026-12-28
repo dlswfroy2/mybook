@@ -262,7 +262,7 @@ function CreateQuestionContent() {
   const [aiAssistantIncludeDiagrams, setAiAssistantIncludeDiagrams] = useState<boolean>(false);
   const [aiAssistantIncludeAnswers, setAiAssistantIncludeAnswers] = useState<boolean>(false);
   const [aiAssistantCqSubParts, setAiAssistantCqSubParts] = useState<'all' | 'g_only' | 'gh_only' | 'g_gh'>('all');
-  const [aiAssistantImportantOnly, setAiAssistantImportantOnly] = useState<boolean>(false);
+  const [aiAssistantImportantOnly, setAiAssistantImportantOnly] = useState<boolean>(true);
   const [aiAssistantIncludeTopicHeaders, setAiAssistantIncludeTopicHeaders] = useState<boolean>(true);
   const [aiAssistantDiagramTypes, setAiAssistantDiagramTypes] = useState<Array<'creative' | 'short' | 'mcq'>>(['creative', 'mcq', 'short']);
   const [aiAssistantBoardSelection, setAiAssistantBoardSelection] = useState<Record<string, number>>({});
@@ -340,33 +340,53 @@ function CreateQuestionContent() {
       const refs = await fetchClassSubjectReferences(db, aiAssistantClassId, aiAssistantSubject, aiAssistantChapter);
 
       let boardReferenceSamples: string[] | undefined = undefined;
-      if (aiAssistantImportantOnly) {
-        try {
-          const allBank = await loadBankFromIndexedDbCacheAsync().catch(() => getBankQuestions());
-          const normSub = (aiAssistantSubject || '').trim().toLowerCase();
-          const normClass = String(aiAssistantClassId || '').trim();
-          const chList = aiAssistantChapter
-            ? aiAssistantChapter.split(',').map(s => s.trim().toLowerCase()).filter(Boolean)
-            : [];
+      const currentEditorQuestions = [...questions, ...questionsB]
+        .map(q => (q.content || '').replace(/📌\s*(?:টপিক|Topic)\s*[:：][^\n]*\n?/gi, '').replace(/\s+/g, ' ').trim())
+        .filter(q => q.length >= 10);
+      const bankAvoidQuestions: string[] = [];
 
-          const matched = (allBank || []).filter(q => {
-            if (!q || !q.content) return false;
-            const qClass = String(q.classId || '').trim();
-            const qSub = (q.subject || '').trim().toLowerCase();
-            if (normClass && qClass && qClass !== normClass) return false;
-            if (normSub && qSub && !qSub.includes(normSub) && !normSub.includes(qSub)) return false;
-            if (chList.length > 0 && q.chapter) {
-              const qCh = q.chapter.trim().toLowerCase();
-              if (!chList.some(c => qCh.includes(c) || c.includes(qCh))) return false;
-            }
-            return true;
-          });
+      try {
+        const allBank = await loadBankFromIndexedDbCacheAsync().catch(() => getBankQuestions());
+        const normSub = (aiAssistantSubject || '').trim().toLowerCase();
+        const normClass = String(aiAssistantClassId || '').trim();
+        const chList = aiAssistantChapter
+          ? aiAssistantChapter.split(',').map(s => s.trim().toLowerCase()).filter(Boolean)
+          : [];
 
-          // Prioritize real Board / Year questions first, then remaining matching bank questions
-          const prioritized = [
-            ...matched.filter(q => q.board || q.year || q.source === 'board-pdf'),
-            ...matched.filter(q => !q.board && !q.year && q.source !== 'board-pdf'),
-          ];
+        const matched = (allBank || []).filter(q => {
+          if (!q || !q.content) return false;
+          const qClass = String(q.classId || '').trim();
+          const qSub = (q.subject || '').trim().toLowerCase();
+          if (normClass && qClass && qClass !== normClass) return false;
+          if (normSub && qSub && !qSub.includes(normSub) && !normSub.includes(qSub)) return false;
+          if (chList.length > 0 && q.chapter) {
+            const qCh = q.chapter.trim().toLowerCase();
+            if (!chList.some(c => qCh.includes(c) || c.includes(qCh))) return false;
+          }
+          return true;
+        });
+
+        const shuffleItems = <T,>(arr: T[]): T[] => {
+          const out = [...arr];
+          for (let i = out.length - 1; i > 0; i--) {
+            const j = Math.floor(Math.random() * (i + 1));
+            [out[i], out[j]] = [out[j], out[i]];
+          }
+          return out;
+        };
+
+        // Always collect matching bank questions to prevent repeating already-saved questions
+        const shuffledMatched = shuffleItems(matched);
+        for (const q of shuffledMatched.slice(0, 45)) {
+          const snippet = q.content.replace(/📌\s*(?:টপিক|Topic)\s*[:：][^\n]*\n?/gi, '').replace(/\s+/g, ' ').trim().slice(0, 160);
+          if (snippet.length >= 10) bankAvoidQuestions.push(snippet);
+        }
+
+        if (aiAssistantImportantOnly) {
+          // Prioritize real Board / Year questions first, shuffled so each run sees fresh samples
+          const boardPriority = shuffleItems(matched.filter(q => q.board || q.year || q.source === 'board-pdf'));
+          const otherPriority = shuffleItems(matched.filter(q => !q.board && !q.year && q.source !== 'board-pdf'));
+          const prioritized = [...boardPriority, ...otherPriority];
           if (prioritized.length > 0) {
             boardReferenceSamples = prioritized.slice(0, 15).map(q => {
               const tag = [q.board, q.year].filter(Boolean).join(' ');
@@ -374,10 +394,12 @@ function CreateQuestionContent() {
               return tag ? `(${tag}) ${cleanSnippet}` : cleanSnippet;
             });
           }
-        } catch {
-          // Proceed cleanly with model board-trend analysis even if bank read fails
         }
+      } catch {
+        // Proceed cleanly with model board-trend analysis even if bank read fails
       }
+
+      const avoidQuestions = Array.from(new Set([...currentEditorQuestions, ...bankAvoidQuestions])).slice(-60);
 
       const result = await generateAssistantQuestionsStructured({
         referencePdfUrls: refs.referencePdfUrls,
@@ -394,6 +416,7 @@ function CreateQuestionContent() {
         importantOnly: aiAssistantImportantOnly,
         includeTopicHeaders: aiAssistantIncludeTopicHeaders,
         boardReferenceSamples,
+        avoidQuestions,
         diagramQuestionTypes: aiAssistantIncludeDiagrams ? aiAssistantDiagramTypes : undefined,
         mode: 'questions',
         questionCounts: {
@@ -624,6 +647,9 @@ function CreateQuestionContent() {
     try {
       const count = meta.examType === 'mcq' ? 20 : 5;
       const refs = await fetchClassSubjectReferences(db, meta.classId, meta.subject, meta.chapter || '');
+      const existingOnBoard = [...questions, ...questionsB]
+        .map(q => (q.content || '').replace(/📌\s*(?:টপিক|Topic)\s*[:：][^\n]*\n?/gi, '').replace(/\s+/g, ' ').trim())
+        .filter(q => q.length >= 10);
       const result = await generatePracticeQuestions({
         referencePdfUrls: refs.referencePdfUrls,
         referenceTitles: refs.referenceTitles,
@@ -633,6 +659,8 @@ function CreateQuestionContent() {
         type: meta.examType === 'mcq' ? 'mcq' : 'mixed',
         count: count,
         institutionName: meta.institution,
+        importantOnly: true,
+        avoidQuestions: existingOnBoard.slice(-60),
       });
 
       if (!result.questions || result.questions.length === 0) {
@@ -701,6 +729,55 @@ function CreateQuestionContent() {
         : undefined;
 
       const refs = await fetchClassSubjectReferences(db, meta.classId, meta.subject, meta.chapter || '');
+      const currentBoardAvoid = [...questions, ...questionsB]
+        .map(q => (q.content || '').replace(/📌\s*(?:টপিক|Topic)\s*[:：][^\n]*\n?/gi, '').replace(/\s+/g, ' ').trim())
+        .filter(q => q.length >= 10);
+      const bankAvoid: string[] = [];
+      let boardSamples: string[] | undefined = undefined;
+      try {
+        const allBank = await loadBankFromIndexedDbCacheAsync().catch(() => getBankQuestions());
+        const normSub = (meta.subject || '').trim().toLowerCase();
+        const normClass = String(meta.classId || '').trim();
+        const chList = meta.chapter
+          ? meta.chapter.split(',').map(s => s.trim().toLowerCase()).filter(Boolean)
+          : [];
+        const matched = (allBank || []).filter(q => {
+          if (!q || !q.content) return false;
+          const qClass = String(q.classId || '').trim();
+          const qSub = (q.subject || '').trim().toLowerCase();
+          if (normClass && qClass && qClass !== normClass) return false;
+          if (normSub && qSub && !qSub.includes(normSub) && !normSub.includes(qSub)) return false;
+          if (chList.length > 0 && q.chapter) {
+            const qCh = q.chapter.trim().toLowerCase();
+            if (!chList.some(c => qCh.includes(c) || c.includes(qCh))) return false;
+          }
+          return true;
+        });
+        const shuffleLocal = <T,>(arr: T[]): T[] => {
+          const out = [...arr];
+          for (let i = out.length - 1; i > 0; i--) {
+            const j = Math.floor(Math.random() * (i + 1));
+            [out[i], out[j]] = [out[j], out[i]];
+          }
+          return out;
+        };
+        for (const q of shuffleLocal(matched).slice(0, 45)) {
+          const sn = q.content.replace(/📌\s*(?:টপিক|Topic)\s*[:：][^\n]*\n?/gi, '').replace(/\s+/g, ' ').trim().slice(0, 160);
+          if (sn.length >= 10) bankAvoid.push(sn);
+        }
+        const prioritized = [
+          ...shuffleLocal(matched.filter(q => q.board || q.year || q.source === 'board-pdf')),
+          ...shuffleLocal(matched.filter(q => !q.board && !q.year && q.source !== 'board-pdf')),
+        ];
+        if (prioritized.length > 0) {
+          boardSamples = prioritized.slice(0, 15).map(q => {
+            const tag = [q.board, q.year].filter(Boolean).join(' ');
+            const sn = q.content.replace(/\s+/g, ' ').trim().slice(0, 180);
+            return tag ? `(${tag}) ${sn}` : sn;
+          });
+        }
+      } catch {}
+
       const result = await generatePracticeQuestions({
         referencePdfUrls: refs.referencePdfUrls,
         referenceTitles: refs.referenceTitles,
@@ -715,6 +792,9 @@ function CreateQuestionContent() {
         difficulty: aiDifficulty,
         includeDiagrams: aiIncludeDiagrams,
         includeAnswers: aiIncludeAnswers,
+        importantOnly: true,
+        boardReferenceSamples: boardSamples,
+        avoidQuestions: Array.from(new Set([...currentBoardAvoid, ...bankAvoid])).slice(-60),
         diagramQuestionTypes: aiIncludeDiagrams ? aiDiagramTypes : undefined,
         focusInstruction: aiTopic.trim(),
         selectedBoardItems: chosenMainItems && chosenMainItems.length > 0 ? chosenMainItems : undefined,

@@ -618,6 +618,7 @@ export interface ExpandLectureContentInput {
   importantOnly?: boolean;
   includeTopicHeaders?: boolean;
   boardReferenceSamples?: string[];
+  avoidQuestions?: string[];
   diagramQuestionTypes?: Array<'creative' | 'short' | 'mcq'>;
   selectedBoardItems?: Array<{
     id: string;
@@ -650,6 +651,89 @@ function stripAnswersFromText(txt: string): string {
     .trim();
 }
 
+function shuffleArray<T>(items: T[]): T[] {
+  const arr = [...items];
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
+const QUESTION_VARIATION_ANGLES = [
+  'নতুন বাস্তবজীবনভিত্তিক দৃশ্যকল্প, ভিন্ন চরিত্র ও ভিন্ন সংখ্যা/উপাত্ত ব্যবহার করো।',
+  'বোর্ড পরীক্ষার সৃজনশীল তুলনামূলক বিশ্লেষণ ও প্রয়োগধর্মী নতুন কোণ থেকে প্রশ্ন সাজাও।',
+  'প্রচলিত মুখস্থ প্রশ্নের বদলে একটু ভিন্ন প্রেক্ষাপট ও ঘুরিয়ে করা গুরুত্বপূর্ণ প্রশ্ন তৈরি করো।',
+  'পরীক্ষায় প্রায়ই আসে এমন মূল সূত্র/ধারণাকে নতুন উদাহরণ, সমীকরণ বা ঘটনায় উপস্থাপন করো।',
+  'একই অধ্যায়ের দুটি সম্পর্কিত গুরুত্বপূর্ণ ধারণা মিলিয়ে নতুন মানসম্পন্ন প্রশ্ন তৈরি করো।',
+  'শিক্ষার্থীদের প্রকৃত ধারণা যাচাই করে এমন নতুন পরীক্ষামূলক, হিসাবমূলক বা বিশ্লেষণাত্মক প্রশ্ন দাও।',
+];
+
+function pickVariationInstruction(seedOffset = 0): string {
+  const idx = (Math.floor(Math.random() * QUESTION_VARIATION_ANGLES.length) + seedOffset) % QUESTION_VARIATION_ANGLES.length;
+  const runCode = `${Date.now().toString(36).slice(-4)}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
+  return `[নতুন সেট কোড: ${runCode} — বৈচিত্র্য নির্দেশনা]: ${QUESTION_VARIATION_ANGLES[idx]} প্রতিবার সম্পূর্ণ নতুন উদ্দীপক, নতুন সংখ্যা/তথ্য, নতুন প্রশ্নবাক্য ও নতুন অপশন ব্যবহার করবে; আগে কখনো তৈরি করা কোনো প্রশ্ন হুবহু বা সামান্য শব্দ বদলে পুনরাবৃত্তি করবে না।`;
+}
+
+function normalizeQuestionForDedup(txt: string): string {
+  return String(txt || '')
+    .replace(/📌\s*(?:টপিক|Topic)\s*[:：][^\n]*\n?/gi, '')
+    .replace(/<[^>]+>/g, ' ')
+    .toLowerCase()
+    .replace(/^[০-৯\d]+\s*[।.)]\s*/u, '')
+    .replace(/[\s\n\r.,।?!;:'"()\[\]{}\-—–•]+/g, '')
+    .slice(0, 120);
+}
+
+function extractDedupTokens(txt: string): Set<string> {
+  const cleaned = String(txt || '')
+    .replace(/📌\s*(?:টপিক|Topic)\s*[:：][^\n]*\n?/gi, '')
+    .replace(/<[^>]+>/g, ' ')
+    .toLowerCase()
+    .replace(/[.,।?!;:'"()\[\]{}\-—–•]+/g, ' ');
+  const tokens = cleaned
+    .split(/\s+/)
+    .map(t => t.trim())
+    .filter(t => t.length >= 2 || /[\d০-৯]/.test(t));
+  return new Set(tokens);
+}
+
+function isNearDuplicateQuestion(
+  candidate: string,
+  seenKeys: Set<string>,
+  seenTokenSets: Array<Set<string>>
+): boolean {
+  const key = normalizeQuestionForDedup(candidate);
+  if (!key) return true;
+  if (seenKeys.has(key)) return true;
+
+  const prefix = key.slice(0, 56);
+  if (prefix.length >= 36) {
+    for (const existingKey of seenKeys) {
+      if (existingKey.startsWith(prefix) || (existingKey.length >= 36 && key.startsWith(existingKey.slice(0, 56)))) {
+        return true;
+      }
+    }
+  }
+
+  const candTokens = extractDedupTokens(candidate);
+  if (candTokens.size >= 6) {
+    for (const prevTokens of seenTokenSets) {
+      if (prevTokens.size < 6) continue;
+      let common = 0;
+      for (const t of candTokens) {
+        if (prevTokens.has(t)) common++;
+      }
+      const minSize = Math.min(candTokens.size, prevTokens.size);
+      const unionSize = candTokens.size + prevTokens.size - common;
+      if (common / minSize >= 0.88 || common / unionSize >= 0.75) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 async function extractChapterTopicsMap(input: ExpandLectureContentInput): Promise<string[]> {
   if (!input.chapter || !input.subject) return [];
   const availableKeys = getAvailableApiKeys();
@@ -659,23 +743,24 @@ async function extractChapterTopicsMap(input: ExpandLectureContentInput): Promis
 বিষয়: ${input.subject}
 অধ্যায়: ${input.chapter}
 
-এই অধ্যায়ের পাঠ্যবই অনুযায়ী শুরু থেকে শেষ পর্যন্ত **একটিও গুরুত্বপূর্ণ পয়েন্ট বা সাব-টপিক বাদ না দিয়ে** ৬ থেকে ১৬টি মূল টপিকের (Topic/Sub-topic) তালিকা তৈরি কর।
+এই অধ্যায়ের পাঠ্যবই অনুযায়ী শুরু থেকে শেষ পর্যন্ত **একটিও গুরুত্বপূর্ণ পয়েন্ট বা সাব-টপিক বাদ না দিয়ে** ৬ থেকে ১৬টি মূল ও পরীক্ষায় গুরুত্বপূর্ণ টপিকের (Topic/Sub-topic) তালিকা তৈরি কর।
 ${isEng ? 'Write topic titles in English.' : 'টপিকের নাম সংক্ষিপ্ত ও স্পষ্ট বাংলায় লিখবে।'}
 Output strictly in valid JSON (no markdown):
 { "topics": ["টপিক ১", "টপিক ২"] }`;
 
   for (const key of availableKeys) {
-    for (const model of ['googleai/gemini-2.5-flash', 'googleai/gemini-flash-latest']) {
+    for (const model of ['googleai/gemini-flash-latest', 'googleai/gemini-3-flash-preview', 'googleai/gemini-2.5-flash']) {
       try {
-        const ai = createAiClient(key);
-        const res = await ai.generate({ model, prompt });
+        const ai = createAiClient(key, model);
+        const res = await generateWithTimeout(ai, { model, prompt, config: { temperature: 0.4 } }, 15000);
         const raw = (res.text || '').replace(/```(?:json)?|```/gi, '').trim();
         const s = raw.indexOf('{');
         const e = raw.lastIndexOf('}');
         if (s !== -1 && e > s) {
           const parsed = JSON.parse(raw.slice(s, e + 1));
           if (Array.isArray(parsed?.topics)) {
-            return parsed.topics.map((t: any) => String(t || '').trim()).filter(Boolean);
+            const topics = parsed.topics.map((t: any) => String(t || '').trim()).filter(Boolean);
+            return shuffleArray(topics);
           }
         }
       } catch {
@@ -820,19 +905,29 @@ function buildCategoryPrompt(
     - ইংরেজি হলে সহজ ও নির্ভুল ইংরেজিতে ঠিক পূর্ণ-নম্বর উপযোগী উত্তর।`
     : `- কোনো অবস্থাতেই প্রশ্নের উত্তর বা উত্তরমালা লিখবে না।`;
 
-  const importantDirectiveText = input.importantOnly
-    ? `\n[★ অতি গুরুত্বপূর্ণ প্রশ্ন নির্বাচন ও বোর্ড প্রশ্ন বিশ্লেষণ মোড — সক্রিয়]:
-• ঢাকা, রাজশাহী, চট্টগ্রাম, কুমিল্লা, যশোর, বরিশাল, সিলেট, দিনাজপুর, ময়মনসিংহ ও মাদ্রাসা বোর্ডের বিগত বছরের (SSC/JSC/HSC/Dakhil ও স্কুল নির্বাচনি পরীক্ষা) বারবার আসা বোর্ড প্রশ্নগুলো গভীরভাবে বিশ্লেষণ করবে।
-• কম গুরুত্বপূর্ণ বা অপ্রচলিত প্রশ্ন বাদ দিয়ে **কেবল পরীক্ষার জন্য ১০০% কমন উপযোগী, সর্বোচ্চ গুরুত্বপূর্ণ (Top Most Important / Repeated Board Pattern) প্রশ্নগুলোই** তৈরি করবে।
-• অধ্যায়ের সবচেয়ে গুরুত্বপূর্ণ সূত্র, উপপাদ্য, মূলভাব, চিত্রভিত্তিক ও সর্বাধিক পরীক্ষিত টপিককে অগ্রাধিকার দেবে।${
+  const isImportantMode = input.importantOnly !== false;
+  const importantDirectiveText = isImportantMode
+    ? `\n[★ অতি গুরুত্বপূর্ণ বোর্ড প্রশ্ন বিশ্লেষণ মোড — সর্বদা সক্রিয়]:
+• ঢাকা, রাজশাহী, চট্টগ্রাম, কুমিল্লা, যশোর, বরিশাল, সিলেট, দিনাজপুর, ময়মনসিংহ ও মাদ্রাসা বোর্ডের বিগত বছরের (SSC/JSC/HSC/Dakhil ও স্কুল নির্বাচনি পরীক্ষা) বারবার আসা প্রশ্নগুলো বিশ্লেষণ করে **সর্বদা কেবল সবচেয়ে গুরুত্বপূর্ণ ও কমন-উপযোগী (High-Yield / Top Important) বোর্ড-মানের প্রশ্নই** তৈরি করবে।
+• কম গুরুত্বপূর্ণ বা অপ্রচলিত প্রশ্ন বাদ দিয়ে অধ্যায়ের মূল সূত্র, উপপাদ্য, মূলভাব, চিত্রভিত্তিক ও সর্বাধিক পরীক্ষিত টপিককে অগ্রাধিকার দেবে।
+• গুরুত্বপূর্ণ টপিক থেকে প্রশ্ন করার সময় **হুবহু আগের প্রশ্ন কপি না করে নতুন উদ্দীপক, নতুন সংখ্যা/উপাত্ত, ভিন্ন প্রেক্ষাপট ও নতুন প্রশ্নবাক্যে** সাজাবে যাতে প্রতিবারই নতুন কিন্তু অতি গুরুত্বপূর্ণ প্রশ্ন পাওয়া যায়।${
         Array.isArray(input.boardReferenceSamples) && input.boardReferenceSamples.length > 0
-          ? `\n• প্রশ্নব্যাংকে সংরক্ষিত বাস্তব বোর্ড প্রশ্নসমূহের নমুনা (এগুলোর ধরন, টপিক ও গুরুত্ব বিশ্লেষণ করে অনুরূপ বোর্ড-মানের গুরুত্বপূর্ণ প্রশ্ন তৈরি করবে, হুবহু কপি নয়):\n${input.boardReferenceSamples
-              .slice(0, 15)
+          ? `\n• প্রশ্নব্যাংকে সংরক্ষিত বাস্তব বোর্ড প্রশ্নসমূহের নমুনা (শুধু গুরুত্ব ও মান বিশ্লেষণের জন্য — এগুলো হুবহু কপি করা কঠোরভাবে নিষিদ্ধ!):\n${shuffleArray(input.boardReferenceSamples)
+              .slice(0, 12)
               .map((s, idx) => `  [${idx + 1}] ${s}`)
               .join('\n')}`
           : ''
       }`
     : '';
+
+  const variationDirectiveText = pickVariationInstruction(batchIndex);
+  const cleanAvoidItems = Array.from(
+    new Set(
+      avoidQuestions
+        .map(q => String(q || '').replace(/📌\s*(?:টপিক|Topic)\s*[:：][^\n]*\n?/gi, '').replace(/\s+/g, ' ').trim())
+        .filter(q => q.length >= 10)
+    )
+  ).slice(-60);
 
   const cqSubAnswerNote =
     subCat === 'creative' && cqSubMode === 'g_only'
@@ -848,10 +943,11 @@ function buildCategoryPrompt(
 বিষয়: ${subj}
 ${input.chapter ? `অধ্যায়: ${input.chapter} (কঠোর অধ্যায়-লক: শুধুমাত্র নির্বাচিত "${input.chapter}" অধ্যায়/অধ্যায়গুলো থেকেই সকল প্রশ্ন তৈরি করবে — অন্য কোনো অনির্বাচিত অধ্যায় থেকে একটি প্রশ্নও তৈরি করা সম্পূর্ণ নিষিদ্ধ!)` : ''}
 ${input.topicPrompt?.trim() ? `বিশেষ টপিক / নির্দেশনা (শতভাগ অনুসরণ বাধ্যতামূলক): "${input.topicPrompt.trim()}"` : ''}
-${assignedTopics.length > 0 ? `[★ ১০০% সিলেবাস কাভারেজ — বাধ্যতামূলক টপিক তালিকা (একটিও টপিক বাদ দেওয়া যাবে না)]:
-নিচের টপিকগুলোর প্রতিটি থেকে সমানুপাতিকভাবে প্রশ্ন তৈরি করবে যাতে অধ্যায়ের কোনো গুরুত্বপূর্ণ পয়েন্ট বাদ না পড়ে:
-${assignedTopics.map((t, idx) => `  ${idx + 1}. ${t}`).join('\n')}` : `ব্যাচ নং: ${batchIndex + 1} — অধ্যায়ের ${batchIndex === 0 ? 'প্রথমার্ধ ও মূল ধারণা' : batchIndex === 1 ? 'দ্বিতীয়ার্ধ, সূত্র ও প্রয়োগ' : 'বিশেষ উদাহরণ, ব্যতিক্রম ও গভীর বিশ্লেষণ'} অংশ থেকে সম্পূর্ণ নতুন ও বৈচিত্র্যপূর্ণ প্রশ্ন তৈরি করবে।`}
-${avoidQuestions.length > 0 ? `সতর্কতা (পুনরাবৃত্তি নিষিদ্ধ): নিচের ইতিমধ্যে তৈরি প্রশ্নগুলোর কোনোটিই বা কাছাকাছি কোনো প্রশ্ন আর লিখবে না:\n${avoidQuestions.slice(-45).map((q, idx) => `${idx + 1}. ${q.slice(0, 120)}`).join('\n')}` : ''}
+${assignedTopics.length > 0 ? `[★ ১০০% সিলেবাস কাভারেজ — বাধ্যতামূলক গুরুত্বপূর্ণ টপিক তালিকা]:
+নিচের টপিকগুলোর প্রতিটি থেকে বৈচিত্র্যপূর্ণ ও অতি গুরুত্বপূর্ণ প্রশ্ন তৈরি করবে যাতে অধ্যায়ের কোনো গুরুত্বপূর্ণ পয়েন্ট বাদ না পড়ে:
+${assignedTopics.map((t, idx) => `  ${idx + 1}. ${t}`).join('\n')}` : `ব্যাচ নং: ${batchIndex + 1} — অধ্যায়ের ${batchIndex % 3 === 0 ? 'প্রথমার্ধ ও মূল গুরুত্বপূর্ণ ধারণা' : batchIndex % 3 === 1 ? 'দ্বিতীয়ার্ধ, গুরুত্বপূর্ণ সূত্র ও প্রয়োগ' : 'বিশেষ উদাহরণ, ব্যতিক্রম ও গভীর বিশ্লেষণ'} অংশ থেকে সম্পূর্ণ নতুন ও বৈচিত্র্যপূর্ণ প্রশ্ন তৈরি করবে।`}
+${variationDirectiveText}
+${cleanAvoidItems.length > 0 ? `কঠোর নিষেধাজ্ঞা (পুনরাবৃত্তি সম্পূর্ণ নিষিদ্ধ): নিচের ইতিমধ্যে থাকা/তৈরিকৃত প্রশ্নগুলোর কোনোটিই, বা সামান্য শব্দ/সংখ্যা পাল্টে একই ধরনের কোনো প্রশ্ন ভুলেও আর লিখবে না:\n${cleanAvoidItems.map((q, idx) => `${idx + 1}. ${q.slice(0, 140)}`).join('\n')}` : ''}
 
 ${diffDesc}${importantDirectiveText}
 
@@ -893,9 +989,9 @@ async function generateCategoryBatch(
   const availableKeys = getAvailableApiKeys();
   const candidateModels = Array.from(
     new Set([
-      ...CANDIDATE_MODELS,
       'googleai/gemini-flash-latest',
-      'googleai/gemini-flash-lite-latest',
+      'googleai/gemini-3-flash-preview',
+      ...CANDIDATE_MODELS,
     ])
   );
 
@@ -922,7 +1018,8 @@ async function generateCategoryBatch(
             config: {
               responseMimeType: 'application/json',
               maxOutputTokens: 16384,
-              temperature: batchIndex > 0 ? 0.45 : 0.25,
+              temperature: batchIndex > 0 ? 0.88 : 0.78,
+              topP: 0.95,
             },
           },
           35000
@@ -1029,8 +1126,9 @@ export async function generateAssistantQuestionsStructured(
       includeAnswers: Boolean(input.includeAnswers),
       diagramQuestionTypes: input.diagramQuestionTypes,
       focusInstruction: input.topicPrompt || '',
-      importantOnly: Boolean(input.importantOnly),
+      importantOnly: input.importantOnly !== false,
       boardReferenceSamples: input.boardReferenceSamples,
+      avoidQuestions: input.avoidQuestions,
       selectedBoardItems: input.selectedBoardItems,
     });
     return {
@@ -1057,40 +1155,85 @@ export async function generateAssistantQuestionsStructured(
     tasks.push({ subCat: 'creative', targetCount: Number(input.totalQuestions), batchSize: 10 });
   }
 
-  const normalizeForDedup = (txt: string) =>
-    String(txt || '')
-      .toLowerCase()
-      .replace(/<[^>]+>/g, ' ')
-      .replace(/[\s\n\r.,।?!;:'"()\[\]{}\-]+/g, '')
-      .slice(0, 90);
+  const priorAvoidList = Array.isArray(input.avoidQuestions)
+    ? input.avoidQuestions.map(q => String(q || '').replace(/\s+/g, ' ').trim()).filter(q => q.length >= 10)
+    : [];
+
+  const seenStems = new Set<string>();
+  const seenTokenSets: Array<Set<string>> = [];
+  for (const prevQ of priorAvoidList) {
+    const key = normalizeQuestionForDedup(prevQ);
+    if (key) seenStems.add(key);
+    const toks = extractDedupTokens(prevQ);
+    if (toks.size >= 4) seenTokenSets.push(toks);
+  }
 
   const chapterTopics = await extractChapterTopicsMap(input);
   const allQuestions: AssistantQuestionItem[] = [];
 
   for (const task of tasks) {
     const taskQuestions: AssistantQuestionItem[] = [];
-    const seenStems = new Set<string>();
+    const fallbackUniqueCandidates: AssistantQuestionItem[] = [];
+    const taskSeenKeys = new Set<string>();
+    const shuffledTopics = shuffleArray(chapterTopics);
     let bIdx = 0;
+    let emptyRetries = 0;
 
     while (taskQuestions.length < task.targetCount && bIdx < 6) {
       const needed = task.targetCount - taskQuestions.length;
       const take = Math.min(needed, task.batchSize);
-      const avoidList = taskQuestions.map((q) => q.content.replace(/\s+/g, ' ').trim());
-      const batchTopics = chapterTopics.length > 0 ? chapterTopics.filter((_, idx) => idx % Math.max(1, Math.ceil(task.targetCount / task.batchSize)) === (bIdx % Math.max(1, Math.ceil(task.targetCount / task.batchSize)))) : [];
-      const items = await generateCategoryBatch(task.subCat, take, bIdx++, input, diffDesc, avoidList, batchTopics.length > 0 ? batchTopics : chapterTopics);
+      const generatedSoFar = [
+        ...priorAvoidList.slice(-35),
+        ...allQuestions.map(q => q.content.replace(/\s+/g, ' ').trim()),
+        ...taskQuestions.map(q => q.content.replace(/\s+/g, ' ').trim()),
+      ];
+
+      let batchTopics: string[] = [];
+      if (shuffledTopics.length > 0) {
+        const start = (bIdx * Math.max(1, Math.min(take, shuffledTopics.length))) % shuffledTopics.length;
+        const rotated = [...shuffledTopics.slice(start), ...shuffledTopics.slice(0, start)];
+        batchTopics = rotated.slice(0, Math.min(rotated.length, Math.max(take, 6)));
+      }
+
+      const items = await generateCategoryBatch(
+        task.subCat,
+        take,
+        bIdx++,
+        input,
+        diffDesc,
+        generatedSoFar,
+        batchTopics
+      );
       let addedInBatch = 0;
       for (const it of items) {
-        const key = normalizeForDedup(it.content);
-        if (!key || seenStems.has(key)) continue;
+        const key = normalizeQuestionForDedup(it.content);
+        if (!key) continue;
+        if (!taskSeenKeys.has(key)) {
+          taskSeenKeys.add(key);
+          fallbackUniqueCandidates.push(it);
+        }
+        if (isNearDuplicateQuestion(it.content, seenStems, seenTokenSets)) continue;
         seenStems.add(key);
+        const toks = extractDedupTokens(it.content);
+        if (toks.size >= 4) seenTokenSets.push(toks);
         taskQuestions.push(it);
         addedInBatch++;
         if (taskQuestions.length >= task.targetCount) break;
       }
-      if (addedInBatch === 0) break;
+      if (addedInBatch === 0) {
+        emptyRetries++;
+        if (emptyRetries >= 2 || items.length === 0) break;
+      } else {
+        emptyRetries = 0;
+      }
     }
 
-    allQuestions.push(...taskQuestions);
+    // If a tiny chapter already has almost all questions in the bank, still return fresh unique-in-batch items rather than failing completely
+    if (taskQuestions.length === 0 && fallbackUniqueCandidates.length > 0) {
+      allQuestions.push(...fallbackUniqueCandidates.slice(0, task.targetCount));
+    } else {
+      allQuestions.push(...taskQuestions);
+    }
   }
 
   if (allQuestions.length === 0) {
@@ -1519,7 +1662,7 @@ ${notesRuleBySubject}
   const candidateModels = Array.from(
     new Set(
       isQuestionsMode
-        ? [...CANDIDATE_MODELS, 'googleai/gemini-flash-lite-latest', 'googleai/gemini-flash-latest']
+        ? ['googleai/gemini-flash-latest', 'googleai/gemini-3-flash-preview', ...CANDIDATE_MODELS]
         : ['googleai/gemini-flash-latest', 'googleai/gemini-3-flash-preview', ...CANDIDATE_MODELS]
     )
   );
@@ -1536,7 +1679,8 @@ ${notesRuleBySubject}
             prompt: expandPromptParts,
             config: {
               maxOutputTokens: isQuestionsMode ? 12288 : 24576,
-              temperature: isQuestionsMode ? 0.15 : 0.25,
+              temperature: isQuestionsMode ? 0.78 : 0.25,
+              ...(isQuestionsMode ? { topP: 0.95 } : {}),
             },
           },
           isQuestionsMode ? 25000 : 45000
