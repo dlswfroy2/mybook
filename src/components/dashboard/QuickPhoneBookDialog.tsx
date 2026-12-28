@@ -40,6 +40,7 @@ import {
   ArrowLeft,
   Calendar,
   Download,
+  UserPlus,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
@@ -64,9 +65,23 @@ function toBengaliNumber(str: string | number | undefined | null): string {
   return String(str).replace(/[0-9]/g, (w) => bengaliDigits[parseInt(w, 10)]);
 }
 
+function toEnglishDigits(str: string): string {
+  const bengaliDigits = ['০', '১', '২', '৩', '৪', '৫', '৬', '৭', '৮', '৯'];
+  return str.replace(/[০-৯]/g, (d) => String(bengaliDigits.indexOf(d)));
+}
+
+function sanitizeDialPhone(phone?: string): string {
+  if (!phone) return '';
+  const ascii = toEnglishDigits(phone).trim();
+  const hasPlus = ascii.startsWith('+');
+  const digits = ascii.replace(/\D/g, '');
+  if (!digits) return '';
+  return hasPlus ? `+${digits}` : digits;
+}
+
 function cleanPhoneNumber(phone?: string): string {
   if (!phone) return '';
-  const digits = phone.replace(/\D/g, '');
+  const digits = toEnglishDigits(phone).replace(/\D/g, '');
   if (digits.startsWith('880')) return digits;
   if (digits.startsWith('01')) return '88' + digits;
   return digits;
@@ -74,10 +89,57 @@ function cleanPhoneNumber(phone?: string): string {
 
 function normalizeSearchDigits(phone?: string): string {
   if (!phone) return '';
-  const d = phone.replace(/\D/g, '');
+  const d = toEnglishDigits(phone).replace(/\D/g, '');
   if (d.startsWith('880') && d.length >= 13) return d.slice(2);
   if (d.startsWith('88') && d.length >= 13) return d.slice(2);
   return d;
+}
+
+function escapeVCardText(value: string): string {
+  return value
+    .replace(/\\/g, '\\\\')
+    .replace(/\r?\n/g, '\\n')
+    .replace(/;/g, '\\;')
+    .replace(/,/g, '\\,');
+}
+
+function buildStudentVCard(s: Student): string | null {
+  const gPhone = sanitizeDialPhone(s.guardianMobile);
+  const sPhone = sanitizeDialPhone(s.studentMobile);
+  if (!gPhone && !sPhone) return null;
+
+  const clsLabel = classNamesMap[s.className] || s.className;
+  const displayName = (s.studentNameBn || s.studentNameEn || 'শিক্ষার্থী').trim();
+  const fullName = `${displayName} (রোল ${toBengaliNumber(s.roll)}, ${clsLabel})`;
+  const safeUid = (s.id || `${s.className}-${s.roll}-${gPhone || sPhone}`).replace(/[^a-zA-Z0-9_-]/g, '');
+
+  const lines = [
+    'BEGIN:VCARD',
+    'VERSION:3.0',
+    `UID:mybook-${safeUid}`,
+    `FN;CHARSET=UTF-8:${fullName.replace(/\r?\n/g, ' ')}`,
+    `N;CHARSET=UTF-8:;${escapeVCardText(fullName)};;;`,
+  ];
+  if (gPhone) lines.push(`TEL;TYPE=CELL,VOICE:${gPhone}`);
+  if (sPhone && sPhone !== gPhone) lines.push(`TEL;TYPE=HOME:${sPhone}`);
+  if (s.fatherNameBn) {
+    lines.push(`NOTE;CHARSET=UTF-8:${escapeVCardText(`পিতা: ${s.fatherNameBn.trim()}`)}`);
+  }
+  lines.push('END:VCARD');
+  return lines.join('\r\n');
+}
+
+function downloadVcfFile(filename: string, vcards: string[]) {
+  // Trailing CRLF prevents strict vCard parsers from dropping the final contact.
+  const blob = new Blob([vcards.join('\r\n') + '\r\n'], { type: 'text/vcard;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
 }
 
 export function QuickPhoneBookDialog({
@@ -196,7 +258,7 @@ export function QuickPhoneBookDialog({
 
   const stats = useMemo(() => {
     const withPhone = filteredStudents.filter(
-      (s) => s.guardianMobile || s.studentMobile
+      (s) => Boolean(sanitizeDialPhone(s.guardianMobile) || sanitizeDialPhone(s.studentMobile))
     ).length;
     return {
       total: filteredStudents.length,
@@ -206,38 +268,39 @@ export function QuickPhoneBookDialog({
   }, [filteredStudents]);
 
   const handleExportVcf = () => {
-    const contacts = filteredStudents.filter((s) => s.guardianMobile || s.studentMobile);
-    if (contacts.length === 0) {
-      toast({ variant: 'destructive', title: 'নম্বর নেই', description: 'এক্সপোর্ট করার মতো কোনো ফোন নম্বর পাওয়া যায়নি।' });
+    const vcards = filteredStudents
+      .map(buildStudentVCard)
+      .filter((card): card is string => Boolean(card));
+    if (vcards.length === 0) {
+      toast({ variant: 'destructive', title: 'নম্বর নেই', description: 'এক্সপোর্ট করার মতো কোনো সঠিক ফোন নম্বর পাওয়া যায়নি।' });
       return;
     }
-    const vcards = contacts.map((s) => {
-      const clsLabel = classNamesMap[s.className] || s.className;
-      const fullName = `${s.studentNameBn} (রোল ${toBengaliNumber(s.roll)}, ${clsLabel})`;
-      const lines = [
-        'BEGIN:VCARD',
-        'VERSION:3.0',
-        `FN;CHARSET=UTF-8:${fullName}`,
-        `N;CHARSET=UTF-8:;${fullName};;;`,
-      ];
-      if (s.guardianMobile) lines.push(`TEL;TYPE=CELL,VOICE:${s.guardianMobile.trim()}`);
-      if (s.studentMobile) lines.push(`TEL;TYPE=HOME:${s.studentMobile.trim()}`);
-      if (s.fatherNameBn) lines.push(`NOTE;CHARSET=UTF-8:পিতা: ${s.fatherNameBn}`);
-      lines.push('END:VCARD');
-      return lines.join('\r\n');
-    }).join('\r\n');
 
-    const blob = new Blob([vcards], { type: 'text/vcard;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
     const clsTag = selectedClass === 'all' ? 'All' : `Class${selectedClass}`;
-    a.href = url;
-    a.download = `PhoneBook_${popupYear}_${clsTag}.vcf`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
-    toast({ title: 'vCard (.vcf) ডাউনলোড হয়েছে', description: `${toBengaliNumber(contacts.length)} জনের নম্বর ফাইল তৈরি হয়েছে।` });
+    downloadVcfFile(`PhoneBook_${popupYear}_${clsTag}.vcf`, vcards);
+
+    const isFiltered = selectedClass !== 'all' || Boolean(searchQuery.trim());
+    toast({
+      title: 'vCard (.vcf) ডাউনলোড হয়েছে',
+      description: isFiltered
+        ? `${toBengaliNumber(vcards.length)} জনের ফিল্টার করা নম্বর ফাইল তৈরি হয়েছে। সব নম্বর পেতে "সব শ্রেণি" সিলেক্ট করুন।`
+        : `${toBengaliNumber(vcards.length)} জনের নম্বর ফাইল তৈরি হয়েছে। ফাইলটি ওপেন করে Contacts-এ ইম্পোর্ট করুন।`,
+    });
+  };
+
+  const handleExportSingleVcf = (student: Student) => {
+    const vcard = buildStudentVCard(student);
+    if (!vcard) {
+      toast({ variant: 'destructive', title: 'নম্বর নেই', description: 'সেভ করার মতো সঠিক ফোন নম্বর পাওয়া যায়নি।' });
+      return;
+    }
+    const clsTag = String(student.className || 'Student').replace(/[^a-zA-Z0-9_-]/g, '');
+    const rollTag = String(student.roll || '').replace(/[^a-zA-Z0-9_-]/g, '') || '0';
+    downloadVcfFile(`Contact_Class${clsTag}_Roll${rollTag}.vcf`, [vcard]);
+    toast({
+      title: 'কন্টাক্ট ফাইল (.vcf) তৈরি হয়েছে',
+      description: `${student.studentNameBn || 'শিক্ষার্থী'}-এর ফাইলটি ওপেন করে ফোনের Contacts-এ সেভ করুন।`,
+    });
   };
 
   const handleAlaapCall = async (phone: string) => {
@@ -312,7 +375,7 @@ export function QuickPhoneBookDialog({
         });
         toast({
           title: 'নম্বর সংরক্ষিত হয়েছে',
-          description: `${editingStudent.studentNameBn}-এর ফোন নম্বর আপডেট করা হয়েছে।`,
+          description: `${editingStudent.studentNameBn}-এর নম্বর আপডেট হয়েছে। ডায়াল কলে নাম দেখতে কার্ডের "সেভ" বাটন দিয়ে Contacts-এ যোগ করুন।`,
         });
         setEditingStudent(null);
         setMode('list');
@@ -356,7 +419,7 @@ export function QuickPhoneBookDialog({
           });
           toast({
             title: 'নম্বর যুক্ত হয়েছে',
-            description: `${found?.studentNameBn || 'শিক্ষার্থী'}-এর ফোন নম্বর সংরক্ষণ করা হয়েছে।`,
+            description: `${found?.studentNameBn || 'শিক্ষার্থী'}-এর নম্বর সেভ হয়েছে। ডায়াল কলে নাম দেখতে কার্ডের "সেভ" বাটন দিয়ে Contacts-এ যোগ করুন।`,
           });
           setMode('list');
         } catch (err) {
@@ -398,7 +461,7 @@ export function QuickPhoneBookDialog({
           });
           toast({
             title: 'নতুন নম্বর যুক্ত হয়েছে',
-            description: `${newName.trim()} (${classNamesMap[targetClass] || targetClass}) ফোনবুকে যুক্ত হয়েছে।`,
+            description: `${newName.trim()} (${classNamesMap[targetClass] || targetClass}) যুক্ত হয়েছে। ডায়াল কলে নাম দেখতে কার্ডের "সেভ" বাটন দিয়ে Contacts-এ যোগ করুন।`,
           });
           setSelectedClass(targetClass);
           setMode('list');
@@ -580,8 +643,9 @@ export function QuickPhoneBookDialog({
               ) : (
                 filteredStudents.map((student) => {
                   const mainPhone = student.guardianMobile || student.studentMobile || '';
+                  const dialPhone = sanitizeDialPhone(mainPhone) || mainPhone.trim();
                   const cleanMain = cleanPhoneNumber(mainPhone);
-                  const hasPhone = Boolean(mainPhone);
+                  const hasPhone = Boolean(dialPhone);
 
                   return (
                     <div
@@ -643,17 +707,17 @@ export function QuickPhoneBookDialog({
                         {hasPhone ? (
                           <>
                             <a
-                              href={`tel:${mainPhone}`}
+                              href={`tel:${dialPhone}`}
                               className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs shadow-sm transition"
-                              title={`${mainPhone} নম্বরে কল করুন`}
+                              title={`${dialPhone} নম্বরে কল করুন`}
                             >
                               <PhoneCall className="h-3.5 w-3.5" />
                               <span>কল</span>
                             </a>
                             <a
-                              href={`sms:${mainPhone}`}
+                              href={`sms:${dialPhone}`}
                               className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-black text-xs shadow-sm transition"
-                              title={`${mainPhone} নম্বরে এসএমএস পাঠান`}
+                              title={`${dialPhone} নম্বরে এসএমএস পাঠান`}
                             >
                               <MessageSquare className="h-3.5 w-3.5" />
                               <span>মেসেজ</span>
@@ -663,18 +727,27 @@ export function QuickPhoneBookDialog({
                               target="_blank"
                               rel="noopener noreferrer"
                               className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-green-600 hover:bg-green-700 text-white font-black text-xs shadow-sm transition"
-                              title={`${mainPhone} নম্বরে হোয়াটসঅ্যাপ`}
+                              title={`${dialPhone} নম্বরে হোয়াটসঅ্যাপ`}
                             >
                               <span>WhatsApp</span>
                             </a>
                             <button
                               type="button"
-                              onClick={() => handleAlaapCall(mainPhone)}
+                              onClick={() => handleAlaapCall(dialPhone)}
                               className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white font-black text-xs shadow-sm transition cursor-pointer"
-                              title={`${mainPhone} কপি করে আলাপ (Alaap) অ্যাপ ওপেন করুন`}
+                              title={`${dialPhone} কপি করে আলাপ (Alaap) অ্যাপ ওপেন করুন`}
                             >
                               <Phone className="h-3.5 w-3.5" />
                               <span>আলাপ</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleExportSingleVcf(student)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white font-black text-xs shadow-sm transition cursor-pointer"
+                              title={`${student.studentNameBn || 'শিক্ষার্থী'}-এর নম্বর ফোনের Contacts-এ সেভ করতে .vcf ডাউনলোড করুন`}
+                            >
+                              <UserPlus className="h-3.5 w-3.5" />
+                              <span>সেভ</span>
                             </button>
                           </>
                         ) : null}
