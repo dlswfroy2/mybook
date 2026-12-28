@@ -2,6 +2,24 @@ export interface QuestionLike {
   id: string;
   content?: string;
   imageUrl?: string;
+  type?: 'creative' | 'short' | 'mcq' | string;
+}
+
+export interface DuplicateItemInfo {
+  label: string;
+  groupNumber: number;
+  set: 'A' | 'B';
+  type?: 'creative' | 'short' | 'mcq' | 'other';
+  domIndex?: number;
+  cardId?: string;
+  peerLabels: string[];
+}
+
+export interface DuplicateGroup {
+  groupNumber: number;
+  groupLabel: string;
+  preview: string;
+  items: DuplicateItemInfo[];
 }
 
 export interface DuplicateCheckResult {
@@ -10,6 +28,8 @@ export interface DuplicateCheckResult {
   duplicateGroupCount: number;
   extraDuplicateCount: number;
   duplicateLabels: string[];
+  duplicateGroups: DuplicateGroup[];
+  orderedItems: DuplicateItemInfo[];
   firstDuplicateElement: HTMLElement | null;
 }
 
@@ -20,7 +40,10 @@ export interface DuplicateListResult {
   extraDuplicateCount: number;
   duplicateIds: Set<string>;
   groupById: Map<string, number>;
+  peerLabelsById: Map<string, string[]>;
   duplicateIndices: number[];
+  duplicateGroups: DuplicateGroup[];
+  orderedItems: DuplicateItemInfo[];
 }
 
 const BENGALI_DIGITS = ['০', '১', '২', '৩', '৪', '৫', '৬', '৭', '৮', '৯'];
@@ -108,7 +131,28 @@ function getElementMediaSignature(el: Element): string {
   return parts.join('|');
 }
 
-function extractElementLabel(el: Element, fallbackIdx: number): string {
+function detectElementType(el: Element): 'creative' | 'short' | 'mcq' | 'other' {
+  if (el.classList.contains('cq-item')) return 'creative';
+  if (el.classList.contains('mcq-item')) return 'mcq';
+  if (el.classList.contains('short-item')) return 'short';
+  return 'other';
+}
+
+function normalizeQuestionType(type?: string): 'creative' | 'short' | 'mcq' | 'other' {
+  if (type === 'creative' || type === 'cq') return 'creative';
+  if (type === 'short') return 'short';
+  if (type === 'mcq') return 'mcq';
+  return 'other';
+}
+
+function getTypePrefix(type: 'creative' | 'short' | 'mcq' | 'other', isEnglish: boolean): string {
+  if (type === 'creative') return isEnglish ? 'CQ ' : 'সৃজনশীল ';
+  if (type === 'short') return isEnglish ? 'Short ' : 'সংক্ষিপ্ত ';
+  if (type === 'mcq') return 'MCQ ';
+  return '';
+}
+
+function extractElementLabel(el: Element, fallbackIdx: number, isEnglish: boolean): string {
   const qNumEl = el.querySelector('.q-num');
   if (qNumEl?.textContent?.trim()) {
     return qNumEl.textContent.trim();
@@ -116,7 +160,7 @@ function extractElementLabel(el: Element, fallbackIdx: number): string {
   const raw = (el.textContent || '').trim();
   const match = raw.match(/^\s*([০-৯\d]+\s*[।.)])/);
   if (match?.[1]) return match[1].trim();
-  return `${toBengaliNum(fallbackIdx + 1)}।`;
+  return isEnglish ? `${fallbackIdx + 1}.` : `${toBengaliNum(fallbackIdx + 1)}।`;
 }
 
 function extractQuestionTextFromElement(el: Element): string {
@@ -132,20 +176,61 @@ function extractQuestionTextFromElement(el: Element): string {
   return clone.textContent || '';
 }
 
+function extractQuestionPreview(rawText: string, maxLen = 65): string {
+  if (!rawText) return '';
+  let text = rawText
+    .replace(/\u00A0|&nbsp;/gi, ' ')
+    .replace(/[\u200B-\u200F\u202A-\u202E\u2060\uFEFF\u00AD]/g, '')
+    .replace(/📌\s*(?:টপিক|Topic)\s*[:：][^\n]*/gi, '')
+    .replace(/\[\s*(?:সঠিক\s*উত্তর|উত্তরঃ?|Answer)\s*[:：\-][^\]]*\]/gi, '')
+    .replace(/\(\s*(?:সঠিক\s*উত্তর|উত্তরঃ?|Answer)\s*[:：\-][^)]*\)/gi, '')
+    .replace(/(?:^|\n)\s*(?:সঠিক\s*উত্তর|উত্তরঃ?|উত্তর|সমাধান|Answer)\s*[:=：\-][\s\S]*$/i, '')
+    .replace(/^\s*\(?[০-৯\d]+\)?\s*[।.)\]]\s*(?:\(?[০-৯\d]+\)?\s*[।.)\]]\s*)?/, '')
+    .replace(/\[\s*[০-৯0-9\s.xX=+\-]+\s*\]\s*$/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (text.length > maxLen) {
+    text = `${text.slice(0, maxLen).trim()}…`;
+  }
+  return text;
+}
+
+function formatPeerBadgeSuffix(peerLabels: string[], isEnglish: boolean): string {
+  if (peerLabels.length === 0) return '';
+  const shown = peerLabels.slice(0, 3).join(', ');
+  const more =
+    peerLabels.length > 3
+      ? isEnglish
+        ? ` +${peerLabels.length - 3}`
+        : ` +${toBengaliNum(peerLabels.length - 3)}`
+      : '';
+  return isEnglish ? ` • Same as: ${shown}${more}` : ` • একই: ${shown}${more}`;
+}
+
 /**
  * Remove duplicate highlight classes and attributes from an HTML string
  * so highlights never leak into React state, Firestore, or Print View.
  */
 export function stripDuplicateHighlightsFromHtml(html: string): string {
-  if (!html || !html.includes('duplicate-question')) return html;
+  if (!html || (!html.includes('duplicate-question') && !html.includes('data-duplicate-'))) {
+    return html;
+  }
   return html
     .replace(/\s+data-duplicate-question="[^"]*"/gi, '')
     .replace(/\s+data-duplicate-group="[^"]*"/gi, '')
     .replace(/\s+data-duplicate-label="[^"]*"/gi, '')
+    .replace(/\s+data-duplicate-index="[^"]*"/gi, '')
     .replace(/\s*class="([^"]*)"/gi, (match, classes: string) => {
-      if (!classes.includes('duplicate-question-highlight')) return match;
+      if (
+        !classes.includes('duplicate-question-highlight') &&
+        !classes.includes('duplicate-question-pulse')
+      ) {
+        return match;
+      }
       const cleaned = classes
         .replace(/\bduplicate-question-highlight\b/g, '')
+        .replace(/\bduplicate-question-pulse\b/g, '')
         .trim()
         .replace(/\s+/g, ' ');
       return cleaned ? ` class="${cleaned}"` : '';
@@ -157,12 +242,15 @@ export function stripDuplicateHighlightsFromHtml(html: string): string {
  */
 export function clearDuplicateHighlightsFromDom(container: HTMLElement | null): void {
   if (!container) return;
-  container.querySelectorAll('.duplicate-question-highlight, [data-duplicate-question]').forEach((el) => {
-    el.classList.remove('duplicate-question-highlight');
-    el.removeAttribute('data-duplicate-question');
-    el.removeAttribute('data-duplicate-group');
-    el.removeAttribute('data-duplicate-label');
-  });
+  container
+    .querySelectorAll('.duplicate-question-highlight, .duplicate-question-pulse, [data-duplicate-question]')
+    .forEach((el) => {
+      el.classList.remove('duplicate-question-highlight', 'duplicate-question-pulse');
+      el.removeAttribute('data-duplicate-question');
+      el.removeAttribute('data-duplicate-group');
+      el.removeAttribute('data-duplicate-label');
+      el.removeAttribute('data-duplicate-index');
+    });
 }
 
 function collectQuestionElementsFromContainer(container: HTMLElement): HTMLElement[] {
@@ -204,7 +292,10 @@ function collectQuestionElementsFromContainer(container: HTMLElement): HTMLEleme
  * occurrences in red using non-destructive CSS classes & data attributes.
  * If `.set-b-header` is present, Set A and Set B are checked independently.
  */
-export function findAndHighlightDuplicatesInDom(container: HTMLElement | null): DuplicateCheckResult {
+export function findAndHighlightDuplicatesInDom(
+  container: HTMLElement | null,
+  isEnglish = false
+): DuplicateCheckResult {
   if (!container) {
     return {
       totalChecked: 0,
@@ -212,6 +303,8 @@ export function findAndHighlightDuplicatesInDom(container: HTMLElement | null): 
       duplicateGroupCount: 0,
       extraDuplicateCount: 0,
       duplicateLabels: [],
+      duplicateGroups: [],
+      orderedItems: [],
       firstDuplicateElement: null,
     };
   }
@@ -221,7 +314,19 @@ export function findAndHighlightDuplicatesInDom(container: HTMLElement | null): 
   const elements = collectQuestionElementsFromContainer(container);
   const setBHeader = container.querySelector('.set-b-header');
 
-  const keyToElements = new Map<string, Array<{ el: HTMLElement; label: string }>>();
+  interface RawDomEntry {
+    el: HTMLElement;
+    rawLabel: string;
+    label: string;
+    preview: string;
+    set: 'A' | 'B';
+    type: 'creative' | 'short' | 'mcq' | 'other';
+    docOrder: number;
+    scopedKey: string;
+  }
+
+  const parsedEntries: RawDomEntry[] = [];
+  const seenTypes = new Set<string>();
   let totalChecked = 0;
 
   elements.forEach((el, idx) => {
@@ -234,37 +339,95 @@ export function findAndHighlightDuplicatesInDom(container: HTMLElement | null): 
     const isSetB = setBHeader
       ? (el.compareDocumentPosition(setBHeader) & Node.DOCUMENT_POSITION_PRECEDING) !== 0
       : false;
-    const scopedKey = `${isSetB ? 'B' : 'A'}::${baseKey}`;
-    const label = `${isSetB ? 'সেট B ' : ''}${extractElementLabel(el, idx)}`;
+    const set: 'A' | 'B' = isSetB ? 'B' : 'A';
+    const type = detectElementType(el);
+    if (type !== 'other') seenTypes.add(type);
 
-    const list = keyToElements.get(scopedKey) || [];
-    list.push({ el, label });
-    keyToElements.set(scopedKey, list);
+    parsedEntries.push({
+      el,
+      rawLabel: extractElementLabel(el, idx, isEnglish),
+      label: '',
+      preview: extractQuestionPreview(rawText),
+      set,
+      type,
+      docOrder: idx,
+      scopedKey: `${set}::${baseKey}`,
+    });
+  });
+
+  const hasMultipleTypes = seenTypes.size > 1;
+  const keyToElements = new Map<string, RawDomEntry[]>();
+
+  parsedEntries.forEach((entry) => {
+    const setPrefix = entry.set === 'B' ? (isEnglish ? 'Set B ' : 'সেট B ') : '';
+    const typePrefix = hasMultipleTypes ? getTypePrefix(entry.type, isEnglish) : '';
+    entry.label = `${setPrefix}${typePrefix}${entry.rawLabel}`.trim();
+
+    const list = keyToElements.get(entry.scopedKey) || [];
+    list.push(entry);
+    keyToElements.set(entry.scopedKey, list);
   });
 
   let groupIdx = 0;
   let duplicateCount = 0;
   let extraDuplicateCount = 0;
   const duplicateLabels: string[] = [];
-  const duplicateElementsInOrder = new Set<HTMLElement>();
+  const duplicateGroups: DuplicateGroup[] = [];
+  const elementToInfo = new Map<HTMLElement, DuplicateItemInfo>();
 
   keyToElements.forEach((entries) => {
     if (entries.length < 2) return;
     groupIdx++;
     duplicateCount += entries.length;
     extraDuplicateCount += entries.length - 1;
-    const groupLabel = `ডুপ্লিকেট #${toBengaliNum(groupIdx)}`;
-    entries.forEach(({ el, label }) => {
-      el.classList.add('duplicate-question-highlight');
-      el.setAttribute('data-duplicate-question', 'true');
-      el.setAttribute('data-duplicate-group', String(groupIdx));
-      el.setAttribute('data-duplicate-label', groupLabel);
-      duplicateLabels.push(label);
-      duplicateElementsInOrder.add(el);
+    const groupLabel = isEnglish
+      ? `Duplicate #${groupIdx}`
+      : `ডুপ্লিকেট #${toBengaliNum(groupIdx)}`;
+    const items: DuplicateItemInfo[] = [];
+
+    entries.forEach((entry, entryIdx) => {
+      const peerLabels = entries
+        .filter((_, otherIdx) => otherIdx !== entryIdx)
+        .map((other) => other.label);
+      const badgeText = `${groupLabel}${formatPeerBadgeSuffix(peerLabels, isEnglish)}`;
+
+      entry.el.classList.add('duplicate-question-highlight');
+      entry.el.setAttribute('data-duplicate-question', 'true');
+      entry.el.setAttribute('data-duplicate-group', String(groupIdx));
+      entry.el.setAttribute('data-duplicate-label', badgeText);
+
+      const info: DuplicateItemInfo = {
+        label: entry.label,
+        groupNumber: groupIdx,
+        set: entry.set,
+        type: entry.type,
+        peerLabels,
+      };
+      items.push(info);
+      duplicateLabels.push(entry.label);
+      elementToInfo.set(entry.el, info);
+    });
+
+    duplicateGroups.push({
+      groupNumber: groupIdx,
+      groupLabel,
+      preview: entries[0]?.preview || '',
+      items,
     });
   });
 
-  const firstDuplicateElement = elements.find((el) => duplicateElementsInOrder.has(el)) || null;
+  // Assign stable DOM jump indices in document order so Prev/Next steps top-to-bottom
+  const orderedItems: DuplicateItemInfo[] = [];
+  let firstDuplicateElement: HTMLElement | null = null;
+  elements.forEach((el) => {
+    const info = elementToInfo.get(el);
+    if (!info) return;
+    const domIndex = orderedItems.length;
+    info.domIndex = domIndex;
+    el.setAttribute('data-duplicate-index', String(domIndex));
+    orderedItems.push(info);
+    if (!firstDuplicateElement) firstDuplicateElement = el;
+  });
 
   return {
     totalChecked,
@@ -272,6 +435,8 @@ export function findAndHighlightDuplicatesInDom(container: HTMLElement | null): 
     duplicateGroupCount: groupIdx,
     extraDuplicateCount,
     duplicateLabels,
+    duplicateGroups,
+    orderedItems,
     firstDuplicateElement,
   };
 }
@@ -279,8 +444,24 @@ export function findAndHighlightDuplicatesInDom(container: HTMLElement | null): 
 /**
  * Scan a structured list of questions (e.g., Card View Set A / Set B) for duplicates.
  */
-export function findDuplicateQuestionsInList<T extends QuestionLike>(items: T[]): DuplicateListResult {
-  const keyToEntries = new Map<string, Array<{ id: string; index: number }>>();
+export function findDuplicateQuestionsInList<T extends QuestionLike>(
+  items: T[],
+  options?: { isEnglish?: boolean; set?: 'A' | 'B' }
+): DuplicateListResult {
+  const isEnglish = options?.isEnglish ?? false;
+  const set: 'A' | 'B' = options?.set ?? 'A';
+
+  interface RawCardEntry {
+    id: string;
+    index: number;
+    label: string;
+    preview: string;
+    type: 'creative' | 'short' | 'mcq' | 'other';
+    key: string;
+  }
+
+  const seenTypes = new Set<string>();
+  const parsed: RawCardEntry[] = [];
   let totalChecked = 0;
 
   items.forEach((item, index) => {
@@ -289,14 +470,37 @@ export function findDuplicateQuestionsInList<T extends QuestionLike>(items: T[])
     const key = normalizeQuestionKey(plain, mediaSig);
     if (!key) return;
     totalChecked++;
-    const list = keyToEntries.get(key) || [];
-    list.push({ id: item.id, index });
-    keyToEntries.set(key, list);
+    const type = normalizeQuestionType(item.type);
+    if (type !== 'other') seenTypes.add(type);
+    parsed.push({
+      id: item.id,
+      index,
+      label: '',
+      preview: extractQuestionPreview(plain),
+      type,
+      key,
+    });
+  });
+
+  const hasMultipleTypes = seenTypes.size > 1;
+  const keyToEntries = new Map<string, RawCardEntry[]>();
+
+  parsed.forEach((entry) => {
+    const typePrefix = hasMultipleTypes ? getTypePrefix(entry.type, isEnglish) : '';
+    const numLabel = isEnglish ? `${entry.index + 1}.` : `${toBengaliNum(entry.index + 1)}।`;
+    entry.label = `${typePrefix}${numLabel}`.trim();
+
+    const list = keyToEntries.get(entry.key) || [];
+    list.push(entry);
+    keyToEntries.set(entry.key, list);
   });
 
   const duplicateIds = new Set<string>();
   const groupById = new Map<string, number>();
+  const peerLabelsById = new Map<string, string[]>();
   const duplicateIndexSet = new Set<number>();
+  const duplicateGroups: DuplicateGroup[] = [];
+  const infoById = new Map<string, DuplicateItemInfo>();
   let groupIdx = 0;
   let extraDuplicateCount = 0;
 
@@ -304,14 +508,45 @@ export function findDuplicateQuestionsInList<T extends QuestionLike>(items: T[])
     if (entries.length < 2) return;
     groupIdx++;
     extraDuplicateCount += entries.length - 1;
-    entries.forEach(({ id, index }) => {
-      duplicateIds.add(id);
-      groupById.set(id, groupIdx);
-      duplicateIndexSet.add(index);
+    const groupLabel = isEnglish
+      ? `Duplicate #${groupIdx}`
+      : `ডুপ্লিকেট #${toBengaliNum(groupIdx)}`;
+    const groupItems: DuplicateItemInfo[] = [];
+
+    entries.forEach((entry, entryIdx) => {
+      const peerLabels = entries
+        .filter((_, otherIdx) => otherIdx !== entryIdx)
+        .map((other) => other.label);
+      duplicateIds.add(entry.id);
+      groupById.set(entry.id, groupIdx);
+      peerLabelsById.set(entry.id, peerLabels);
+      duplicateIndexSet.add(entry.index);
+
+      const info: DuplicateItemInfo = {
+        label: entry.label,
+        groupNumber: groupIdx,
+        set,
+        type: entry.type,
+        cardId: entry.id,
+        peerLabels,
+      };
+      groupItems.push(info);
+      infoById.set(entry.id, info);
+    });
+
+    duplicateGroups.push({
+      groupNumber: groupIdx,
+      groupLabel,
+      preview: entries[0]?.preview || '',
+      items: groupItems,
     });
   });
 
   const duplicateIndices = Array.from(duplicateIndexSet).sort((a, b) => a - b);
+  const orderedItems = duplicateIndices
+    .map((idx) => items[idx])
+    .map((item) => (item ? infoById.get(item.id) : undefined))
+    .filter((info): info is DuplicateItemInfo => Boolean(info));
 
   return {
     totalChecked,
@@ -320,6 +555,9 @@ export function findDuplicateQuestionsInList<T extends QuestionLike>(items: T[])
     extraDuplicateCount,
     duplicateIds,
     groupById,
+    peerLabelsById,
     duplicateIndices,
+    duplicateGroups,
+    orderedItems,
   };
 }
