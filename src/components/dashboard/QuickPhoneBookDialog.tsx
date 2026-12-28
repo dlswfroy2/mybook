@@ -240,6 +240,25 @@ export function QuickPhoneBookDialog({
     toast({ title: 'vCard (.vcf) ডাউনলোড হয়েছে', description: `${toBengaliNumber(contacts.length)} জনের নম্বর ফাইল তৈরি হয়েছে।` });
   };
 
+  const handleAlaapCall = async (phone: string) => {
+    if (!phone) return;
+    try {
+      await navigator.clipboard?.writeText(phone);
+      toast({
+        title: 'নম্বর কপি হয়েছে — আলাপ (Alaap)',
+        description: `${phone} কপি করা হয়েছে। আলাপ অ্যাপে পেস্ট করে কল দিন।`,
+      });
+    } catch {
+      toast({ title: 'আলাপ ওপেন হচ্ছে...', description: phone });
+    }
+    const isAndroid = typeof navigator !== 'undefined' && /Android/i.test(navigator.userAgent);
+    if (isAndroid) {
+      window.location.href = 'intent:#Intent;package=com.btcl.alaap;S.browser_fallback_url=https%3A%2F%2Fplay.google.com%2Fstore%2Fapps%2Fdetails%3Fid%3Dcom.btcl.alaap;end';
+    } else {
+      window.open('https://play.google.com/store/apps/details?id=com.btcl.alaap', '_blank', 'noopener,noreferrer');
+    }
+  };
+
   const handleCopy = (number: string, id: string) => {
     if (!number) return;
     navigator.clipboard.writeText(number);
@@ -648,6 +667,15 @@ export function QuickPhoneBookDialog({
                             >
                               <span>WhatsApp</span>
                             </a>
+                            <button
+                              type="button"
+                              onClick={() => handleAlaapCall(mainPhone)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white font-black text-xs shadow-sm transition cursor-pointer"
+                              title={`${mainPhone} কপি করে আলাপ (Alaap) অ্যাপ ওপেন করুন`}
+                            >
+                              <Phone className="h-3.5 w-3.5" />
+                              <span>আলাপ</span>
+                            </button>
                           </>
                         ) : null}
                         <Button
