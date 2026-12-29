@@ -673,7 +673,7 @@ export function subscribeToBankQuestions(
         })
         .catch(() => {});
     }
-  }, 12000);
+  }, 2500);
 
   const unsubscribe = onSnapshot(
     qbQuery,

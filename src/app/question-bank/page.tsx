@@ -3095,18 +3095,6 @@ export default function QuestionBankPage() {
           </div>
 
           <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-1.5 sm:gap-2 w-full sm:w-auto">
-            <div
-              className={cn(
-                "inline-flex items-center justify-center gap-1.5 h-8 px-2.5 rounded-md border text-[10.5px] sm:text-xs font-black w-full sm:w-auto",
-                cloudSyncLive
-                  ? "bg-emerald-50 text-emerald-800 border-emerald-300"
-                  : "bg-slate-50 text-slate-600 border-slate-300"
-              )}
-              title="সব প্রশ্ন সরাসরি ক্লাউড সার্ভারে সেভ ও লাইভ আপডেট হয়"
-            >
-              <Cloud className={cn("w-3.5 h-3.5 shrink-0", cloudSyncLive ? "text-emerald-600" : "text-slate-400")} />
-              <span className="truncate">{cloudSyncLive ? 'লাইভ সার্ভার সংযুক্ত' : 'লাইভ সংযোগ...'}</span>
-            </div>
             {canUploadQuestionPdf && (
             <Button
               variant="outline"
