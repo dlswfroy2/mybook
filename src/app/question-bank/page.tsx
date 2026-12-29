@@ -1481,6 +1481,19 @@ export default function QuestionBankPage() {
     });
   }, [auditScopedQuestions, availableChapters, selectedChapter]);
 
+  const extraDuplicateIds = useMemo(() => {
+    const ids: string[] = [];
+    auditResult.duplicateGroups.forEach((group) => {
+      const sorted = [...group.questions].sort((a, b) => {
+        const aScore = (a.imageUrl ? 10 : 0) + (a.options?.length || 0);
+        const bScore = (b.imageUrl ? 10 : 0) + (b.options?.length || 0);
+        return bScore - aScore || a.serialNo - b.serialNo;
+      });
+      sorted.slice(1).forEach((q) => ids.push(q.id));
+    });
+    return ids;
+  }, [auditResult.duplicateGroups]);
+
   // Selected questions grouped by subject (first-selected subject first), preserving exact selection order
   const selectedSubjectGroups = useMemo(() => {
     const qMap = new Map(questions.map(q => [q.id, q]));
@@ -1592,6 +1605,16 @@ export default function QuestionBankPage() {
   };
 
   // Delete handler
+  const handleBulkDeleteSelected = useCallback(() => {
+    if (selectedIds.size === 0) return;
+    if (!confirm(`আপনি কি নির্বাচিত ${toBengaliNumber(selectedIds.size)}টি প্রশ্ন একসাথে প্রশ্নব্যাংক থেকে মুছে ফেলতে চান?`)) return;
+    Array.from(selectedIds).forEach((id) => deleteQuestionFromBank(id, db));
+    const count = selectedIds.size;
+    setSelectedIds(new Set());
+    reloadQuestions();
+    toast({ title: `নির্বাচিত ${toBengaliNumber(count)}টি প্রশ্ন একসাথে মুছে ফেলা হয়েছে` });
+  }, [selectedIds, db, reloadQuestions, toast]);
+
   const handleDeleteExtraDuplicates = useCallback((idsToDelete: string[]) => {
     if (idsToDelete.length === 0) return;
     if (!confirm(`আপনি কি অতিরিক্ত ${toBengaliNumber(idsToDelete.length)}টি ডুপ্লিকেট প্রশ্ন (প্রতি গ্রুপে ১টি রেখে) মুছে ফেলতে চান?`)) return;
@@ -3286,6 +3309,16 @@ export default function QuestionBankPage() {
             >
               নির্বাচন মুছুন
             </Button>
+            {canDeleteQuestionBank && selectedIds.size > 0 && (
+              <Button
+                size="sm"
+                variant="destructive"
+                onClick={handleBulkDeleteSelected}
+                className="text-[11px] sm:text-xs font-black h-8 px-2.5 gap-1 w-full sm:w-auto justify-center shadow"
+              >
+                <Trash2 className="w-3.5 h-3.5" /> একসাথে মুছুন ({toBengaliNumber(selectedIds.size)})
+              </Button>
+            )}
             <Button
               size="sm"
               onClick={handleOpenLectureSheetDialog}
@@ -3320,7 +3353,18 @@ export default function QuestionBankPage() {
                 যাচাই ফলাফল: ডুপ্লিকেট {toBengaliNumber(auditResult.summary.duplicateQuestionsCount)}টি • উদ্দীপক/অংশ নেই {toBengaliNumber(auditResult.summary.missingStimulusCount + auditResult.summary.missingSubquestionsCount)}টি • চিত্র নেই {toBengaliNumber(auditResult.summary.missingDiagramCount)}টি • অপশন নেই {toBengaliNumber(auditResult.summary.missingOptionsCount)}টি • একাধিক সংক্ষিপ্ত {toBengaliNumber(auditResult.summary.multipleShortCount)}টি • লেখার ভুল {toBengaliNumber(auditResult.summary.textErrorCount)}টি • অন্য অধ্যায় {toBengaliNumber(auditResult.summary.wrongChapterCount)}টি
               </span>
             </div>
-            <div className="flex items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {canDeleteQuestionBank && extraDuplicateIds.length > 0 && (
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => handleDeleteExtraDuplicates(extraDuplicateIds)}
+                  className="h-7 px-2.5 text-xs font-black bg-rose-700 hover:bg-rose-800 text-white gap-1"
+                >
+                  <Trash2 className="w-3 h-3" />
+                  ডুপ্লিকেট মুছুন ({toBengaliNumber(extraDuplicateIds.length)}টি)
+                </Button>
+              )}
               <Button
                 type="button"
                 size="sm"
