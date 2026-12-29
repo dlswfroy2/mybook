@@ -40,7 +40,12 @@ import {
 import { BoardPdfUploadDialog } from '@/components/question-bank/BoardPdfUploadDialog';
 import { AnswerSheetAiDialog } from '@/components/question-bank/AnswerSheetAiDialog';
 import { QuestionAuditDialog } from '@/components/question-bank/QuestionAuditDialog';
-import { auditBankQuestions, QuestionAuditIssue } from '@/lib/question-bank-audit';
+import {
+  auditBankQuestions,
+  getExtraDuplicateIds,
+  normalizeUnicodeBn,
+  QuestionAuditIssue,
+} from '@/lib/question-bank-audit';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -171,7 +176,7 @@ const CLASSES = [
  */
 function canonicalizeChapter(ch?: string): string {
   if (!ch) return '';
-  let s = ch.trim().toLowerCase();
+  let s = normalizeUnicodeBn(ch).trim().toLowerCase();
 
   // Standardize ordinal numbers and words into digits
   s = s
@@ -1548,26 +1553,33 @@ export default function QuestionBankPage() {
     return [...mcqQuestions, ...creativeQuestions, ...shortQuestions];
   }, [activeTab, mcqQuestions, creativeQuestions, shortQuestions]);
 
+  const canonicalChapters = useMemo(() => {
+    const classData = CHAPTERS_DATA[selectedClass] || {};
+    return classData[selectedSubject] || [];
+  }, [selectedClass, selectedSubject]);
+
+  const subjectQuestionsPool = useMemo(() => {
+    return questions.filter(
+      (q) =>
+        (!selectedClass || isSameCurriculumClass(q.classId, selectedClass)) &&
+        (!selectedSubject || normalizeText(q.subject) === normalizeText(selectedSubject))
+    );
+  }, [questions, selectedClass, selectedSubject]);
+
   const auditResult = useMemo(() => {
     return auditBankQuestions(auditScopedQuestions, {
       availableChapters,
+      canonicalChapters,
       selectedChapter,
       isSameChapterFn: isSameChapter,
+      crossChapterPool: subjectQuestionsPool,
     });
-  }, [auditScopedQuestions, availableChapters, selectedChapter]);
+  }, [auditScopedQuestions, availableChapters, canonicalChapters, selectedChapter, subjectQuestionsPool]);
 
   const extraDuplicateIds = useMemo(() => {
-    const ids: string[] = [];
-    auditResult.duplicateGroups.forEach((group) => {
-      const sorted = [...group.questions].sort((a, b) => {
-        const aScore = (a.imageUrl ? 10 : 0) + (a.options?.length || 0);
-        const bScore = (b.imageUrl ? 10 : 0) + (b.options?.length || 0);
-        return bScore - aScore || a.serialNo - b.serialNo;
-      });
-      sorted.slice(1).forEach((q) => ids.push(q.id));
-    });
-    return ids;
-  }, [auditResult.duplicateGroups]);
+    const allowedIds = new Set(auditScopedQuestions.map((q) => q.id));
+    return getExtraDuplicateIds(auditResult.duplicateGroups, auditResult.issuesByQuestionId, allowedIds);
+  }, [auditResult.duplicateGroups, auditResult.issuesByQuestionId, auditScopedQuestions]);
 
   const matchesAuditFilter = useCallback((qId: string) => {
     if (!auditHighlightActive || auditIssueFilter === 'all_questions') return true;
@@ -1798,6 +1810,7 @@ export default function QuestionBankPage() {
     const updateMap = new Map(updates.map((u) => [u.id, u.chapter]));
     setQuestions((prev) => prev.map((q) => (updateMap.has(q.id) ? { ...q, chapter: updateMap.get(q.id)! } : q)));
     const moved = await batchUpdateQuestionsChapterInBank(updates, db);
+    setQuestions(getBankQuestions());
     toast({ title: `${toBengaliNumber(moved)}টি প্রশ্ন সঠিক অধ্যায়ে পাঠানো হয়েছে ✓` });
   }, [db, toast]);
 
@@ -3586,7 +3599,7 @@ export default function QuestionBankPage() {
                 { id: 'all_questions', label: 'সব প্রশ্ন', count: auditResult.totalScanned },
                 { id: 'all_issues', label: 'সব সমস্যা', count: auditResult.summary.totalFlagged },
                 { id: 'duplicate', label: 'ডুপ্লিকেট', count: auditResult.summary.duplicateQuestionsCount },
-                { id: 'missing-stimulus', label: 'উদ্দীপক/অংশ নেই', count: auditResult.summary.missingStimulusCount + auditResult.summary.missingSubquestionsCount },
+                { id: 'missing-stimulus', label: 'উদ্দীপক/অংশ নেই', count: auditResult.summary.missingStimulusOrPartsCount },
                 { id: 'missing-diagram', label: 'চিত্র নেই', count: auditResult.summary.missingDiagramCount },
                 { id: 'missing-options', label: 'অপশন নেই', count: auditResult.summary.missingOptionsCount },
                 { id: 'multiple-short', label: 'একাধিক সংক্ষিপ্ত', count: auditResult.summary.multipleShortCount },
