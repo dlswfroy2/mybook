@@ -1168,6 +1168,7 @@ export default function QuestionBankPage() {
   const [answerSheetModalOpen, setAnswerSheetModalOpen] = useState(false);
   const [auditModalOpen, setAuditModalOpen] = useState(false);
   const [auditHighlightActive, setAuditHighlightActive] = useState(false);
+  const [auditIssueFilter, setAuditIssueFilter] = useState<'all_questions' | 'all_issues' | 'duplicate' | 'missing-stimulus' | 'missing-diagram' | 'missing-options' | 'multiple-short' | 'text-error' | 'wrong-chapter'>('all_questions');
   const [includeBoardTagInPrint, setIncludeBoardTagInPrint] = useState(false);
   const [lectureSheetModalOpen, setLectureSheetModalOpen] = useState(false);
   const [lectureSheetIncludeRules, setLectureSheetIncludeRules] = useState(false);
@@ -1494,6 +1495,25 @@ export default function QuestionBankPage() {
     return ids;
   }, [auditResult.duplicateGroups]);
 
+  const matchesAuditFilter = useCallback((qId: string) => {
+    if (!auditHighlightActive || auditIssueFilter === 'all_questions') return true;
+    const issues = auditResult.issuesByQuestionId[qId] || [];
+    if (issues.length === 0) return false;
+    if (auditIssueFilter === 'all_issues') return true;
+    if (auditIssueFilter === 'missing-stimulus') {
+      return issues.some((i) => i.kind === 'missing-stimulus' || i.kind === 'missing-subquestions');
+    }
+    return issues.some((i) => i.kind === auditIssueFilter);
+  }, [auditHighlightActive, auditIssueFilter, auditResult.issuesByQuestionId]);
+
+  const visibleMcqQuestions = useMemo(() => mcqQuestions.filter((q) => matchesAuditFilter(q.id)), [mcqQuestions, matchesAuditFilter]);
+  const visibleCreativeQuestions = useMemo(() => creativeQuestions.filter((q) => matchesAuditFilter(q.id)), [creativeQuestions, matchesAuditFilter]);
+  const visibleShortQuestions = useMemo(() => shortQuestions.filter((q) => matchesAuditFilter(q.id)), [shortQuestions, matchesAuditFilter]);
+  const activeAuditFilteredIds = useMemo(() => {
+    if (!auditHighlightActive || auditIssueFilter === 'all_questions') return [];
+    return [...visibleMcqQuestions, ...visibleCreativeQuestions, ...visibleShortQuestions].map((q) => q.id);
+  }, [auditHighlightActive, auditIssueFilter, visibleMcqQuestions, visibleCreativeQuestions, visibleShortQuestions]);
+
   // Selected questions grouped by subject (first-selected subject first), preserving exact selection order
   const selectedSubjectGroups = useMemo(() => {
     const qMap = new Map(questions.map(q => [q.id, q]));
@@ -1614,6 +1634,19 @@ export default function QuestionBankPage() {
     reloadQuestions();
     toast({ title: `নির্বাচিত ${toBengaliNumber(count)}টি প্রশ্ন একসাথে মুছে ফেলা হয়েছে` });
   }, [selectedIds, db, reloadQuestions, toast]);
+
+  const handleDeleteQuestionsBatch = useCallback((idsToDelete: string[], label: string) => {
+    if (idsToDelete.length === 0) return;
+    if (!confirm(`আপনি কি ${label} মোট ${toBengaliNumber(idsToDelete.length)}টি প্রশ্ন একসাথে প্রশ্নব্যাংক থেকে মুছে ফেলতে চান?`)) return;
+    idsToDelete.forEach((id) => deleteQuestionFromBank(id, db));
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      idsToDelete.forEach((id) => next.delete(id));
+      return next;
+    });
+    reloadQuestions();
+    toast({ title: `${toBengaliNumber(idsToDelete.length)}টি প্রশ্ন মুছে ফেলা হয়েছে` });
+  }, [db, reloadQuestions, toast]);
 
   const handleDeleteExtraDuplicates = useCallback((idsToDelete: string[]) => {
     if (idsToDelete.length === 0) return;
@@ -2812,6 +2845,7 @@ export default function QuestionBankPage() {
         canManage={canDeleteQuestionBank}
         onDeleteQuestion={handleDeleteQuestion}
         onDeleteExtraDuplicates={handleDeleteExtraDuplicates}
+        onDeleteQuestionsBatch={handleDeleteQuestionsBatch}
         onUpdateQuestion={handleUpdateQuestionFromAudit}
       />
 
@@ -3346,42 +3380,80 @@ export default function QuestionBankPage() {
         </div>
 
         {auditHighlightActive && (
-          <div className="p-3 sm:p-4 rounded-xl border-2 border-red-500 bg-rose-50 flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-2 text-xs sm:text-sm font-black text-red-700">
-              <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
-              <span>
-                যাচাই ফলাফল: ডুপ্লিকেট {toBengaliNumber(auditResult.summary.duplicateQuestionsCount)}টি • উদ্দীপক/অংশ নেই {toBengaliNumber(auditResult.summary.missingStimulusCount + auditResult.summary.missingSubquestionsCount)}টি • চিত্র নেই {toBengaliNumber(auditResult.summary.missingDiagramCount)}টি • অপশন নেই {toBengaliNumber(auditResult.summary.missingOptionsCount)}টি • একাধিক সংক্ষিপ্ত {toBengaliNumber(auditResult.summary.multipleShortCount)}টি • লেখার ভুল {toBengaliNumber(auditResult.summary.textErrorCount)}টি • অন্য অধ্যায় {toBengaliNumber(auditResult.summary.wrongChapterCount)}টি
-              </span>
-            </div>
-            <div className="flex flex-wrap items-center gap-1.5">
-              {canDeleteQuestionBank && extraDuplicateIds.length > 0 && (
+          <div className="p-3 sm:p-4 rounded-xl border-2 border-red-500 bg-rose-50 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs sm:text-sm font-black text-red-700">
+                <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
+                <span>যাচাই ফলাফল — প্রতিটি ক্যাটাগরিতে ক্লিক করে আলাদাভাবে দেখুন ও মুছুন:</span>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {canDeleteQuestionBank && extraDuplicateIds.length > 0 && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={() => handleDeleteExtraDuplicates(extraDuplicateIds)}
+                    className="h-7 px-2.5 text-xs font-black bg-rose-700 hover:bg-rose-800 text-white gap-1"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                    ডুপ্লিকেট মুছুন ({toBengaliNumber(extraDuplicateIds.length)}টি)
+                  </Button>
+                )}
+                {canDeleteQuestionBank && activeAuditFilteredIds.length > 0 && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={() => handleDeleteQuestionsBatch(activeAuditFilteredIds, 'এই ক্যাটাগরির')}
+                    className="h-7 px-2.5 text-xs font-black bg-red-800 hover:bg-red-900 text-white gap-1"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                    এই ক্যাটাগরির সব মুছুন ({toBengaliNumber(activeAuditFilteredIds.length)}টি)
+                  </Button>
+                )}
                 <Button
                   type="button"
                   size="sm"
-                  onClick={() => handleDeleteExtraDuplicates(extraDuplicateIds)}
-                  className="h-7 px-2.5 text-xs font-black bg-rose-700 hover:bg-rose-800 text-white gap-1"
+                  onClick={() => setAuditModalOpen(true)}
+                  className="h-7 px-2.5 text-xs font-black bg-red-600 hover:bg-red-700 text-white"
                 >
-                  <Trash2 className="w-3 h-3" />
-                  ডুপ্লিকেট মুছুন ({toBengaliNumber(extraDuplicateIds.length)}টি)
+                  বিস্তারিত পপআপ
                 </Button>
-              )}
-              <Button
-                type="button"
-                size="sm"
-                onClick={() => setAuditModalOpen(true)}
-                className="h-7 px-2.5 text-xs font-black bg-red-600 hover:bg-red-700 text-white"
-              >
-                বিস্তারিত দেখুন
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                onClick={() => setAuditHighlightActive(false)}
-                className="h-7 px-2 text-xs font-bold border-red-300 text-red-700 bg-white"
-              >
-                বন্ধ করুন
-              </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => { setAuditHighlightActive(false); setAuditIssueFilter('all_questions'); }}
+                  className="h-7 px-2 text-xs font-bold border-red-300 text-red-700 bg-white"
+                >
+                  বন্ধ করুন
+                </Button>
+              </div>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {[
+                { id: 'all_questions', label: 'সব প্রশ্ন', count: auditResult.totalScanned },
+                { id: 'all_issues', label: 'সব সমস্যা', count: auditResult.summary.totalFlagged },
+                { id: 'duplicate', label: 'ডুপ্লিকেট', count: auditResult.summary.duplicateQuestionsCount },
+                { id: 'missing-stimulus', label: 'উদ্দীপক/অংশ নেই', count: auditResult.summary.missingStimulusCount + auditResult.summary.missingSubquestionsCount },
+                { id: 'missing-diagram', label: 'চিত্র নেই', count: auditResult.summary.missingDiagramCount },
+                { id: 'missing-options', label: 'অপশন নেই', count: auditResult.summary.missingOptionsCount },
+                { id: 'multiple-short', label: 'একাধিক সংক্ষিপ্ত', count: auditResult.summary.multipleShortCount },
+                { id: 'text-error', label: 'লেখার ভুল', count: auditResult.summary.textErrorCount },
+                { id: 'wrong-chapter', label: 'অন্য অধ্যায়', count: auditResult.summary.wrongChapterCount },
+              ].map((cat) => (
+                <button
+                  key={cat.id}
+                  type="button"
+                  onClick={() => setAuditIssueFilter(cat.id as any)}
+                  className={cn(
+                    "px-2.5 py-1 rounded-lg border text-xs font-black transition cursor-pointer",
+                    auditIssueFilter === cat.id
+                      ? "bg-red-600 text-white border-red-700 shadow-xs"
+                      : "bg-white text-red-700 border-red-300 hover:bg-red-100/60"
+                  )}
+                >
+                  {cat.label} ({toBengaliNumber(cat.count)}টি)
+                </button>
+              ))}
             </div>
           </div>
         )}
@@ -3408,7 +3480,7 @@ export default function QuestionBankPage() {
         {/* ────────────────────────────────────────────────────────── */}
         {/* TABLE 1: বহুনির্বাচনী প্রশ্ন (MCQ TABLE)                     */}
         {/* ────────────────────────────────────────────────────────── */}
-        {(activeTab === 'all' || activeTab === 'mcq') && mcqQuestions.length > 0 && (
+        {(activeTab === 'all' || activeTab === 'mcq') && visibleMcqQuestions.length > 0 && (
           <div className="bg-white rounded-lg shadow-sm border-2 border-black overflow-hidden w-full">
             <table className="w-full table-fixed border-collapse text-black">
               <thead>
@@ -3417,12 +3489,12 @@ export default function QuestionBankPage() {
                     ক্রমিক নং
                   </th>
                   <th className="text-center font-black text-xs sm:text-sm py-2.5 px-2 sm:px-4 border-r-2 border-black">
-                    বহুনির্বাচনী প্রশ্ন ({toBengaliNumber(mcqQuestions.length)}টি)
+                    বহুনির্বাচনী প্রশ্ন ({toBengaliNumber(visibleMcqQuestions.length)}টি)
                   </th>
                   <th className="w-[68px] sm:w-28 md:w-36 text-center font-black text-[11px] sm:text-sm py-2.5 px-1 sm:px-2 leading-tight">
                     <button
                       type="button"
-                      onClick={() => handleSelectAllType(mcqQuestions)}
+                      onClick={() => handleSelectAllType(visibleMcqQuestions)}
                       className="hover:underline flex items-center justify-center gap-1 mx-auto"
                       title="সবগুলো নির্বাচন করুন"
                     >
@@ -3432,7 +3504,7 @@ export default function QuestionBankPage() {
                 </tr>
               </thead>
               <tbody>
-                {mcqQuestions.slice(0, visibleMcqCount).map((q, idx) => (
+                {visibleMcqQuestions.slice(0, visibleMcqCount).map((q, idx) => (
                   <McqBankTableRow
                     key={q.id}
                     q={q}
@@ -3444,7 +3516,7 @@ export default function QuestionBankPage() {
                     auditIssues={auditHighlightActive ? auditResult.issuesByQuestionId[q.id] : undefined}
                   />
                 ))}
-                {mcqQuestions.length > visibleMcqCount && (
+                {visibleMcqQuestions.length > visibleMcqCount && (
                   <ProgressiveTableSentinel onLoadMore={() => setVisibleMcqCount(c => c + 100)} />
                 )}
               </tbody>
@@ -3455,7 +3527,7 @@ export default function QuestionBankPage() {
         {/* ────────────────────────────────────────────────────────── */}
         {/* TABLE 2: সৃজনশীল প্রশ্ন (CREATIVE TABLE)                    */}
         {/* ────────────────────────────────────────────────────────── */}
-        {(activeTab === 'all' || activeTab === 'creative') && creativeQuestions.length > 0 && (
+        {(activeTab === 'all' || activeTab === 'creative') && visibleCreativeQuestions.length > 0 && (
           <div className="bg-white rounded-lg shadow-sm border-2 border-black overflow-hidden w-full">
             <table className="w-full table-fixed border-collapse text-black">
               <thead>
@@ -3464,12 +3536,12 @@ export default function QuestionBankPage() {
                     ক্রমিক নং
                   </th>
                   <th className="text-center font-black text-xs sm:text-sm py-2.5 px-2 sm:px-4 border-r-2 border-black">
-                    সৃজনশীল প্রশ্ন ({toBengaliNumber(creativeQuestions.length)}টি)
+                    সৃজনশীল প্রশ্ন ({toBengaliNumber(visibleCreativeQuestions.length)}টি)
                   </th>
                   <th className="w-[68px] sm:w-28 md:w-36 text-center font-black text-[11px] sm:text-sm py-2.5 px-1 sm:px-2 leading-tight">
                     <button
                       type="button"
-                      onClick={() => handleSelectAllType(creativeQuestions)}
+                      onClick={() => handleSelectAllType(visibleCreativeQuestions)}
                       className="hover:underline flex items-center justify-center gap-1 mx-auto"
                       title="সবগুলো নির্বাচন করুন"
                     >
@@ -3479,7 +3551,7 @@ export default function QuestionBankPage() {
                 </tr>
               </thead>
               <tbody>
-                {creativeQuestions.slice(0, visibleCreativeCount).map((q, idx) => (
+                {visibleCreativeQuestions.slice(0, visibleCreativeCount).map((q, idx) => (
                   <CreativeBankTableRow
                     key={q.id}
                     q={q}
@@ -3492,7 +3564,7 @@ export default function QuestionBankPage() {
                     auditIssues={auditHighlightActive ? auditResult.issuesByQuestionId[q.id] : undefined}
                   />
                 ))}
-                {creativeQuestions.length > visibleCreativeCount && (
+                {visibleCreativeQuestions.length > visibleCreativeCount && (
                   <ProgressiveTableSentinel onLoadMore={() => setVisibleCreativeCount(c => c + 100)} />
                 )}
               </tbody>
@@ -3503,7 +3575,7 @@ export default function QuestionBankPage() {
         {/* ────────────────────────────────────────────────────────── */}
         {/* TABLE 3: সংক্ষিপ্ত প্রশ্ন (SHORT QUESTIONS TABLE)             */}
         {/* ────────────────────────────────────────────────────────── */}
-        {(activeTab === 'all' || activeTab === 'short') && shortQuestions.length > 0 && (
+        {(activeTab === 'all' || activeTab === 'short') && visibleShortQuestions.length > 0 && (
           <div className="bg-white rounded-lg shadow-sm border-2 border-black overflow-hidden w-full">
             <table className="w-full table-fixed border-collapse text-black">
               <thead>
@@ -3512,12 +3584,12 @@ export default function QuestionBankPage() {
                     ক্রমিক নং
                   </th>
                   <th className="text-center font-black text-xs sm:text-sm py-2.5 px-2 sm:px-4 border-r-2 border-black">
-                    সংক্ষিপ্ত প্রশ্ন ({toBengaliNumber(shortQuestions.length)}টি)
+                    সংক্ষিপ্ত প্রশ্ন ({toBengaliNumber(visibleShortQuestions.length)}টি)
                   </th>
                   <th className="w-[68px] sm:w-28 md:w-36 text-center font-black text-[11px] sm:text-sm py-2.5 px-1 sm:px-2 leading-tight">
                     <button
                       type="button"
-                      onClick={() => handleSelectAllType(shortQuestions)}
+                      onClick={() => handleSelectAllType(visibleShortQuestions)}
                       className="hover:underline flex items-center justify-center gap-1 mx-auto"
                       title="সবগুলো নির্বাচন করুন"
                     >
@@ -3527,7 +3599,7 @@ export default function QuestionBankPage() {
                 </tr>
               </thead>
               <tbody>
-                {shortQuestions.slice(0, visibleShortCount).map((q, idx) => (
+                {visibleShortQuestions.slice(0, visibleShortCount).map((q, idx) => (
                   <ShortBankTableRow
                     key={q.id}
                     q={q}
@@ -3539,7 +3611,7 @@ export default function QuestionBankPage() {
                     auditIssues={auditHighlightActive ? auditResult.issuesByQuestionId[q.id] : undefined}
                   />
                 ))}
-                {shortQuestions.length > visibleShortCount && (
+                {visibleShortQuestions.length > visibleShortCount && (
                   <ProgressiveTableSentinel onLoadMore={() => setVisibleShortCount(c => c + 100)} />
                 )}
               </tbody>

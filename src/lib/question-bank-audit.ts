@@ -126,7 +126,7 @@ function detectTextErrors(q: BankQuestion): string[] {
   if (!content || content.length < 5) {
     reasons.push('প্রশ্নের লেখা খালি বা অতি ক্ষুদ্র');
   }
-  if (/[\uFFFD]|/.test(content)) {
+  if (/\uFFFD/.test(content)) {
     reasons.push('ভাঙা/অস্পষ্ট ক্যারেক্টার () রয়েছে');
   }
   if (/\b(undefined|null)\b|\[object Object\]/i.test(content)) {

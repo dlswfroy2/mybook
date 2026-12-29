@@ -43,6 +43,7 @@ interface QuestionAuditDialogProps {
   canManage: boolean;
   onDeleteQuestion: (id: string) => void;
   onDeleteExtraDuplicates: (idsToDelete: string[]) => void;
+  onDeleteQuestionsBatch: (idsToDelete: string[], label: string) => void;
   onUpdateQuestion: (
     id: string,
     patch: Partial<Pick<BankQuestion, 'content' | 'options' | 'chapter'>>
@@ -74,6 +75,7 @@ export function QuestionAuditDialog({
   canManage,
   onDeleteQuestion,
   onDeleteExtraDuplicates,
+  onDeleteQuestionsBatch,
   onUpdateQuestion,
 }: QuestionAuditDialogProps) {
   const [filterTab, setFilterTab] = useState<FilterTab>('all');
@@ -146,16 +148,31 @@ export function QuestionAuditDialog({
                 {scopeLabel} — মোট {toBengaliNumber(auditResult.totalScanned)}টি প্রশ্ন যাচাই করা হয়েছে
               </DialogDescription>
             </div>
-            {canManage && extraDuplicateIds.length > 0 && (
-              <Button
-                type="button"
-                size="sm"
-                onClick={() => onDeleteExtraDuplicates(extraDuplicateIds)}
-                className="bg-white text-red-700 hover:bg-rose-50 font-black text-xs h-9 px-3 rounded-xl shadow-md gap-1.5"
-              >
-                <Trash2 className="h-4 w-4" />
-                অতিরিক্ত {toBengaliNumber(extraDuplicateIds.length)}টি ডুপ্লিকেট মুছুন
-              </Button>
+            {canManage && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                {extraDuplicateIds.length > 0 && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={() => onDeleteExtraDuplicates(extraDuplicateIds)}
+                    className="bg-white text-red-700 hover:bg-rose-50 font-black text-xs h-9 px-3 rounded-xl shadow-md gap-1.5"
+                  >
+                    <Trash2 className="h-4 w-4" />
+                    অতিরিক্ত {toBengaliNumber(extraDuplicateIds.length)}টি ডুপ্লিকেট মুছুন
+                  </Button>
+                )}
+                {visibleItems.length > 0 && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={() => onDeleteQuestionsBatch(visibleItems.map((i) => i.question.id), filterTab === 'all' ? 'ফ্ল্যাগ করা' : 'এই ক্যাটাগরির')}
+                    className="bg-rose-900 text-white hover:bg-rose-950 font-black text-xs h-9 px-3 rounded-xl shadow-md gap-1.5"
+                  >
+                    <Trash2 className="h-4 w-4" />
+                    এই তালিকার সব মুছুন ({toBengaliNumber(visibleItems.length)}টি)
+                  </Button>
+                )}
+              </div>
             )}
           </div>
         </DialogHeader>
