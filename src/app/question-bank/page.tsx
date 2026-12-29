@@ -58,9 +58,13 @@ import {
   addQuestionsToBank, 
   addQuestionsToBankAsync,
   updateQuestionInBank,
+  updateQuestionInBankAsync,
   batchUpdateQuestionsChapterInBank,
   deleteQuestionFromBank,
-  batchDeleteQuestionsFromBank, 
+  deleteQuestionFromBankAsync,
+  batchDeleteQuestionsFromBank,
+  batchDeleteQuestionsFromBankDetailed,
+  syncPendingBankQuestionsInBackground,
   syncBankWithServerDetailed,
   subscribeToBankQuestions,
   normalizeText 
@@ -1276,14 +1280,15 @@ export default function QuestionBankPage() {
       setQuestions(quickLocal);
     }
 
-    // 1. Hydrate full cached dataset from IndexedDB in <50ms
+    // 1. Hydrate full cached dataset from IndexedDB in <50ms (already filtered by tombstones + pending deletes)
     loadBankFromIndexedDbCacheAsync().then((idbList) => {
       if (!active) return;
-      if (idbList.length > quickLocal.length) {
+      if (idbList.length > 0 || quickLocal.length > 0) {
         setQuestions(idbList);
       }
-      // 2. Simultaneously fetch local server JSON (/api/question-bank) so fresh browsers get all 11,000+ questions automatically!
-      if (idbList.length < 300) {
+      // 2. Only seed from local /api/question-bank when NOT logged in to Firebase
+      //    (when logged in, Firestore real-time onSnapshot is the single authoritative source).
+      if (!userLoading && !user?.uid && idbList.length < 300) {
         loadLocalApiBankSeedAsync().then((apiList) => {
           if (active && apiList.length > idbList.length) {
             setQuestions(apiList);
@@ -1291,31 +1296,49 @@ export default function QuestionBankPage() {
         }).catch(() => {});
       }
     }).catch(() => {
-      loadLocalApiBankSeedAsync().then((apiList) => {
-        if (active && apiList.length > 0) setQuestions(apiList);
-      }).catch(() => {});
+      if (!userLoading && !user?.uid) {
+        loadLocalApiBankSeedAsync().then((apiList) => {
+          if (active && apiList.length > 0) setQuestions(apiList);
+        }).catch(() => {});
+      }
     });
 
-    // When not logged in to Firebase, still ensure server sync completes
+    // When not logged in to Firebase, still ensure local/server state loads cleanly
     if (!userLoading && !user?.uid) {
       reloadQuestions();
     }
     return () => { active = false; };
   }, [userLoading, user?.uid, reloadQuestions]);
 
-  // Instant live update whenever any question is saved anywhere in the app (no manual sync needed)
+  // Instant live update whenever any question is saved, edited, or deleted in this tab or any sibling tab
   useEffect(() => {
     const handleQbUpdated = () => {
-      const latest = getBankQuestions();
-      if (latest.length > 0) {
-        setQuestions(latest);
-      }
+      setQuestions(getBankQuestions());
     };
     window.addEventListener('topgrade-qb-updated', handleQbUpdated);
     return () => window.removeEventListener('topgrade-qb-updated', handleQbUpdated);
   }, []);
 
-  // Single real-time cloud listener (with fast 4s getDocs fallback if initial stream lags)
+  // Automatically flush any pending offline uploads/deletes on reconnect or tab focus
+  useEffect(() => {
+    if (!db || userLoading || !user?.uid) return;
+    const flushPending = () => {
+      if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+      syncPendingBankQuestionsInBackground(db).catch(() => {});
+    };
+    flushPending();
+    window.addEventListener('online', flushPending);
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') flushPending();
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      window.removeEventListener('online', flushPending);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [db, userLoading, user?.uid]);
+
+  // Single real-time cloud listener (with 6s getDocs fallback if initial server snapshot lags)
   useEffect(() => {
     if (!db || userLoading || !user?.uid) return;
     const unsubscribe = subscribeToBankQuestions(
@@ -1683,9 +1706,17 @@ export default function QuestionBankPage() {
     const count = ids.length;
     setSelectedIds(new Set());
     setQuestions((prev) => prev.filter((q) => !ids.includes(q.id)));
-    await batchDeleteQuestionsFromBank(ids, db);
+    const res = await batchDeleteQuestionsFromBankDetailed(ids, db);
     setQuestions(getBankQuestions());
-    toast({ title: `নির্বাচিত ${toBengaliNumber(count)}টি প্রশ্ন সরাসরি সার্ভার থেকে মুছে ফেলা হয়েছে` });
+    if (res.cloudSynced) {
+      toast({ title: `নির্বাচিত ${toBengaliNumber(count)}টি প্রশ্ন সার্ভার ও সব ডিভাইস থেকে স্থায়ীভাবে মুছে ফেলা হয়েছে ✓` });
+    } else {
+      toast({
+        variant: 'destructive',
+        title: `লোকাল থেকে মুছে ফেলা হয়েছে, তবে সার্ভারে বাকি (${toBengaliNumber(res.failedCount)}টি)`,
+        description: res.error || 'ইন্টারনেট সংযোগ ঠিক হলে স্বয়ংক্রিয়ভাবে সার্ভার থেকে মুছে যাবে।',
+      });
+    }
   }, [selectedIds, db, toast]);
 
   const handleDeleteQuestionsBatch = useCallback(async (idsToDelete: string[], label: string) => {
@@ -1698,9 +1729,17 @@ export default function QuestionBankPage() {
       return next;
     });
     setQuestions((prev) => prev.filter((q) => !idSet.has(q.id)));
-    await batchDeleteQuestionsFromBank(idsToDelete, db);
+    const res = await batchDeleteQuestionsFromBankDetailed(idsToDelete, db);
     setQuestions(getBankQuestions());
-    toast({ title: `${toBengaliNumber(idsToDelete.length)}টি প্রশ্ন সরাসরি সার্ভার থেকে মুছে ফেলা হয়েছে` });
+    if (res.cloudSynced) {
+      toast({ title: `${toBengaliNumber(idsToDelete.length)}টি প্রশ্ন সার্ভার ও সব ডিভাইস থেকে স্থায়ীভাবে মুছে ফেলা হয়েছে ✓` });
+    } else {
+      toast({
+        variant: 'destructive',
+        title: `লোকাল থেকে মুছে ফেলা হয়েছে, তবে সার্ভারে বাকি (${toBengaliNumber(res.failedCount)}টি)`,
+        description: res.error || 'ইন্টারনেট সংযোগ ঠিক হলে স্বয়ংক্রিয়ভাবে সার্ভার থেকে মুছে যাবে।',
+      });
+    }
   }, [db, toast]);
 
   const handleDeleteExtraDuplicates = useCallback(async (idsToDelete: string[]) => {
@@ -1713,9 +1752,17 @@ export default function QuestionBankPage() {
       return next;
     });
     setQuestions((prev) => prev.filter((q) => !idSet.has(q.id)));
-    await batchDeleteQuestionsFromBank(idsToDelete, db);
+    const res = await batchDeleteQuestionsFromBankDetailed(idsToDelete, db);
     setQuestions(getBankQuestions());
-    toast({ title: `${toBengaliNumber(idsToDelete.length)}টি ডুপ্লিকেট প্রশ্ন সরাসরি সার্ভার থেকে মুছে ফেলা হয়েছে` });
+    if (res.cloudSynced) {
+      toast({ title: `${toBengaliNumber(idsToDelete.length)}টি ডুপ্লিকেট প্রশ্ন সার্ভার ও সব ডিভাইস থেকে স্থায়ীভাবে মুছে ফেলা হয়েছে ✓` });
+    } else {
+      toast({
+        variant: 'destructive',
+        title: `লোকাল থেকে ডুপ্লিকেট মুছেছে, তবে সার্ভারে বাকি (${toBengaliNumber(res.failedCount)}টি)`,
+        description: res.error || 'ইন্টারনেট সংযোগ ঠিক হলে স্বয়ংক্রিয়ভাবে সার্ভার থেকে মুছে যাবে।',
+      });
+    }
   }, [db, toast]);
 
   const suggestedChapterUpdates = useMemo(() => {
@@ -1729,11 +1776,19 @@ export default function QuestionBankPage() {
     return list;
   }, [auditResult.flaggedQuestions]);
 
-  const handleMoveSingleQuestionChapter = useCallback((id: string, chapter: string) => {
-    const updated = updateQuestionInBank(id, { chapter }, db);
-    if (updated) {
+  const handleMoveSingleQuestionChapter = useCallback(async (id: string, chapter: string) => {
+    const res = await updateQuestionInBankAsync(id, { chapter }, db);
+    if (res.item) {
       setQuestions(getBankQuestions());
-      toast({ title: `প্রশ্নটি "${chapter}" অধ্যায়ে পাঠানো হয়েছে ✓` });
+      if (res.cloudSynced) {
+        toast({ title: `প্রশ্নটি "${chapter}" অধ্যায়ে সার্ভারসহ আপডেট হয়েছে ✓` });
+      } else {
+        toast({
+          variant: 'destructive',
+          title: 'লোকালে আপডেট হয়েছে, তবে সার্ভারে সিঙ্ক হয়নি',
+          description: res.error || 'নেটওয়ার্ক ঠিক হলে স্বয়ংক্রিয়ভাবে আপডেট হবে।',
+        });
+      }
     }
   }, [db, toast]);
 
@@ -1746,24 +1801,40 @@ export default function QuestionBankPage() {
     toast({ title: `${toBengaliNumber(moved)}টি প্রশ্ন সঠিক অধ্যায়ে পাঠানো হয়েছে ✓` });
   }, [db, toast]);
 
-  const handleUpdateQuestionFromAudit = useCallback((id: string, patch: Partial<Pick<BankQuestion, 'content' | 'options' | 'chapter'>>) => {
-    const updated = updateQuestionInBank(id, patch, db);
-    if (updated) {
+  const handleUpdateQuestionFromAudit = useCallback(async (id: string, patch: Partial<Pick<BankQuestion, 'content' | 'options' | 'chapter'>>) => {
+    const res = await updateQuestionInBankAsync(id, patch, db);
+    if (res.item) {
       setQuestions(getBankQuestions());
-      toast({ title: 'প্রশ্নটি সফলভাবে আপডেট করা হয়েছে ✓' });
+      if (res.cloudSynced) {
+        toast({ title: 'প্রশ্নটি সার্ভার ও সব ডিভাইসে সফলভাবে আপডেট হয়েছে ✓' });
+      } else {
+        toast({
+          variant: 'destructive',
+          title: 'লোকালে আপডেট হয়েছে, তবে সার্ভারে সিঙ্ক হয়নি',
+          description: res.error || 'নেটওয়ার্ক ঠিক হলে স্বয়ংক্রিয়ভাবে আপডেট হবে।',
+        });
+      }
     }
   }, [db, toast]);
 
-  const handleDeleteQuestion = useCallback((id: string) => {
-    if (confirm('আপনি কি এই প্রশ্নটি প্রশ্নব্যাংক থেকে মুছে ফেলতে চান?')) {
-      deleteQuestionFromBank(id, db);
-      setSelectedIds(prev => {
-        const next = new Set(prev);
-        next.delete(id);
-        return next;
+  const handleDeleteQuestion = useCallback(async (id: string) => {
+    if (!confirm('আপনি কি এই প্রশ্নটি প্রশ্নব্যাংক থেকে মুছে ফেলতে চান?')) return;
+    setSelectedIds(prev => {
+      const next = new Set(prev);
+      next.delete(id);
+      return next;
+    });
+    setQuestions((prev) => prev.filter((q) => q.id !== id));
+    const res = await deleteQuestionFromBankAsync(id, db);
+    setQuestions(getBankQuestions());
+    if (res.cloudSynced) {
+      toast({ title: 'প্রশ্নটি সার্ভার ও সব ডিভাইস থেকে স্থায়ীভাবে মুছে ফেলা হয়েছে ✓' });
+    } else {
+      toast({
+        variant: 'destructive',
+        title: 'লোকাল থেকে মুছে ফেলা হয়েছে, তবে সার্ভারে বাকি',
+        description: res.error || 'ইন্টারনেট সংযোগ ঠিক হলে স্বয়ংক্রিয়ভাবে সার্ভার থেকে মুছে যাবে।',
       });
-      setQuestions(getBankQuestions());
-      toast({ title: 'প্রশ্ন মুছে ফেলা হয়েছে' });
     }
   }, [db, toast]);
 
