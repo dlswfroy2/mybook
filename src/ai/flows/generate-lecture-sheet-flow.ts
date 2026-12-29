@@ -76,6 +76,8 @@ import {
   svgToDataUri,
   extractInlineSvgFromText,
   resolveReferenceMediaParts,
+  isBiologySubject,
+  sanitizeBiologySvg,
 } from '@/ai/question-standards';
 
 /**
@@ -1023,7 +1025,10 @@ async function generateCategoryBatch(
     const rawInlineSvg = shouldIncludeDiagrams
       ? (typeof q.diagramSvg === 'string' ? q.diagramSvg : (rawContent.match(/<svg[\s\S]*?<\/svg>/i)?.[0] || ''))
       : '';
-    const validInlineUri = shouldIncludeDiagrams && isDetailedDiagramSvg(rawInlineSvg) ? svgToDataUri(rawInlineSvg) : '';
+    const cleanedInlineSvg = shouldIncludeDiagrams && rawInlineSvg && isBiologySubject(input.subject || '')
+      ? sanitizeBiologySvg(rawInlineSvg)
+      : rawInlineSvg;
+    const validInlineUri = shouldIncludeDiagrams && isDetailedDiagramSvg(cleanedInlineSvg) ? svgToDataUri(cleanedInlineSvg) : '';
 
     const rawAns = input.includeAnswers && typeof q.answer === 'string'
       ? cleanMarkdownSymbols(repairCorruptedLatex(q.answer.trim())).replace(/^\s*(?:উত্তর|সমাধান|Answer)\s*[:：\-]?\s*/i, '').trim()
