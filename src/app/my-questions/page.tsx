@@ -148,6 +148,25 @@ const normalize = (name: string) => {
 
 type ViewMode = 'classes' | 'subjects' | 'chapters' | 'content';
 type Category = 'all' | 'sheet' | 'creative' | 'mcq' | 'model' | 'answer';
+
+const EXAM_KEYWORD_REGEX = /(?:মডেল|model|সাপ্তাহিক|weekly|মাসিক|monthly|শ্রেণি\s*পরীক্ষা|ক্লাস\s*টেস্ট|class\s*test|সাময়িক|অর্ধ[\s-]*বার্ষিক|half[\s-]*yearly|বার্ষিক|annual|প্রাক[\s-]*নির্বাচনী|নির্বাচনী|টেস্ট|test|পরীক্ষা|exam|মূল্যায়ন|কুইজ|quiz)/i;
+
+const isModelOrExamQuestionSet = (q: any): boolean => {
+  const et = String(q?.examType || '').trim().toLowerCase();
+  if (['model_test', 'weekly_test', 'monthly_test', 'class_test', 'half_yearly', 'annual', 'mixed', 'exam'].includes(et)) return true;
+  const combined = `${q?.exam || ''} ${q?.examType || ''} ${q?.title || ''} ${q?.questionPaperTitle || ''}`;
+  return EXAM_KEYWORD_REGEX.test(combined);
+};
+
+const isModelOrExamPdfSheet = (p: any): boolean => {
+  const cat = String(p?.category || '').trim().toLowerCase();
+  if (['model_test', 'weekly_test', 'monthly_test', 'class_test', 'exam'].includes(cat)) return true;
+  if (cat === 'creative' || cat === 'mcq') {
+    const combined = `${p?.fileName || ''} ${p?.exam || ''} ${p?.title || ''}`;
+    return EXAM_KEYWORD_REGEX.test(combined);
+  }
+  return false;
+};
 type FileTypeFilter = 'all' | 'pdf' | 'word' | 'editor';
 
 function MyLibraryContent() {
@@ -399,9 +418,9 @@ function MyLibraryContent() {
       ss = ss.filter(s => s.type === 'mcq');
       ps = ps.filter(p => p.category === 'mcq');
     } else if (activeCategory === 'model') {
-      qs = qs.filter(q => q.examType === 'model_test');
+      qs = qs.filter(q => isModelOrExamQuestionSet(q));
       ss = [];
-      ps = ps.filter(p => p.category === 'model_test');
+      ps = ps.filter(p => isModelOrExamPdfSheet(p));
     } else if (activeCategory === 'answer') {
       qs = [];
       ss = [];
@@ -563,10 +582,14 @@ function MyLibraryContent() {
             'answer_key': 'answerKey'
         };
         const cat = mapping[p.category] || p.category;
+        const type = getFileType(p);
         if (stats[cat]) {
-            const type = getFileType(p);
             stats[cat].total++;
             stats[cat][type]++;
+        }
+        if (cat !== 'modelTest' && isModelOrExamPdfSheet(p)) {
+            stats.modelTest.total++;
+            stats.modelTest[type]++;
         }
     });
 
@@ -575,6 +598,10 @@ function MyLibraryContent() {
         if (stats[cat]) {
             stats[cat].total++;
             stats[cat].editor++;
+        }
+        if (cat !== 'modelTest' && isModelOrExamQuestionSet(set)) {
+            stats.modelTest.total++;
+            stats.modelTest.editor++;
         }
     });
 
@@ -724,7 +751,7 @@ function MyLibraryContent() {
               <TableHead className="text-center font-black border-r-2 border-black text-black w-32">লেকচার শিট</TableHead>
               <TableHead className="text-center font-black border-r-2 border-black text-black w-32">সৃজনশীল প্রশ্ন</TableHead>
               <TableHead className="text-center font-black border-r-2 border-black text-black w-32">বহুনির্বাচনী প্রশ্ন</TableHead>
-              <TableHead className="text-center font-black border-r-2 border-black text-black w-32">মডেল টেস্ট প্রশ্ন</TableHead>
+              <TableHead className="text-center font-black border-r-2 border-black text-black w-36">মডেল টেস্ট ও পরীক্ষা প্রশ্ন</TableHead>
               <TableHead className="text-center font-black text-black w-32">উত্তরমালা</TableHead>
             </TableRow>
           </TableHeader>
@@ -854,7 +881,7 @@ function MyLibraryContent() {
                     { id: 'sheet', label: 'লেকচার শিট', icon: BookOpen },
                     { id: 'creative', label: 'সৃজনশীল প্রশ্ন', icon: FileText },
                     { id: 'mcq', label: 'বহুনির্বাচনী প্রশ্ন', icon: BrainCircuit },
-                    { id: 'model', label: 'মডেল টেস্ট', icon: BrainCircuit },
+                    { id: 'model', label: 'মডেল টেস্ট ও পরীক্ষা', icon: BrainCircuit },
                     { id: 'answer', label: 'উত্তরমালা', icon: CheckCircle2 }
                 ].map((cat) => (
                     <button 
