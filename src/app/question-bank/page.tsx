@@ -1528,6 +1528,7 @@ export default function QuestionBankPage() {
     return auditBankQuestions(auditScopedQuestions, {
       availableChapters,
       selectedChapter,
+      isSameChapterFn: isSameChapter,
     });
   }, [auditScopedQuestions, availableChapters, selectedChapter]);
 
@@ -1680,9 +1681,9 @@ export default function QuestionBankPage() {
     Array.from(selectedIds).forEach((id) => deleteQuestionFromBank(id, db));
     const count = selectedIds.size;
     setSelectedIds(new Set());
-    reloadQuestions();
+    setQuestions(getBankQuestions());
     toast({ title: `নির্বাচিত ${toBengaliNumber(count)}টি প্রশ্ন একসাথে মুছে ফেলা হয়েছে` });
-  }, [selectedIds, db, reloadQuestions, toast]);
+  }, [selectedIds, db, toast]);
 
   const handleDeleteQuestionsBatch = useCallback((idsToDelete: string[], label: string) => {
     if (idsToDelete.length === 0) return;
@@ -1693,9 +1694,9 @@ export default function QuestionBankPage() {
       idsToDelete.forEach((id) => next.delete(id));
       return next;
     });
-    reloadQuestions();
+    setQuestions(getBankQuestions());
     toast({ title: `${toBengaliNumber(idsToDelete.length)}টি প্রশ্ন মুছে ফেলা হয়েছে` });
-  }, [db, reloadQuestions, toast]);
+  }, [db, toast]);
 
   const handleDeleteExtraDuplicates = useCallback((idsToDelete: string[]) => {
     if (idsToDelete.length === 0) return;
@@ -1706,9 +1707,9 @@ export default function QuestionBankPage() {
       idsToDelete.forEach((id) => next.delete(id));
       return next;
     });
-    reloadQuestions();
+    setQuestions(getBankQuestions());
     toast({ title: `${toBengaliNumber(idsToDelete.length)}টি ডুপ্লিকেট প্রশ্ন মুছে ফেলা হয়েছে` });
-  }, [db, reloadQuestions, toast]);
+  }, [db, toast]);
 
   const suggestedChapterUpdates = useMemo(() => {
     const list: Array<{ id: string; chapter: string }> = [];
@@ -1724,26 +1725,27 @@ export default function QuestionBankPage() {
   const handleMoveSingleQuestionChapter = useCallback((id: string, chapter: string) => {
     const updated = updateQuestionInBank(id, { chapter }, db);
     if (updated) {
-      reloadQuestions();
+      setQuestions(getBankQuestions());
       toast({ title: `প্রশ্নটি "${chapter}" অধ্যায়ে পাঠানো হয়েছে ✓` });
     }
-  }, [db, reloadQuestions, toast]);
+  }, [db, toast]);
 
   const handleFixAllSuggestedChapters = useCallback(async (updates: Array<{ id: string; chapter: string }>) => {
     if (updates.length === 0) return;
     if (!confirm(`আপনি কি ${toBengaliNumber(updates.length)}টি প্রশ্নকে স্বয়ংক্রিয়ভাবে শনাক্ত করা সঠিক অধ্যায়ে পাঠাতে চান?`)) return;
+    const updateMap = new Map(updates.map((u) => [u.id, u.chapter]));
+    setQuestions((prev) => prev.map((q) => (updateMap.has(q.id) ? { ...q, chapter: updateMap.get(q.id)! } : q)));
     const moved = await batchUpdateQuestionsChapterInBank(updates, db);
-    reloadQuestions();
     toast({ title: `${toBengaliNumber(moved)}টি প্রশ্ন সঠিক অধ্যায়ে পাঠানো হয়েছে ✓` });
-  }, [db, reloadQuestions, toast]);
+  }, [db, toast]);
 
   const handleUpdateQuestionFromAudit = useCallback((id: string, patch: Partial<Pick<BankQuestion, 'content' | 'options' | 'chapter'>>) => {
     const updated = updateQuestionInBank(id, patch, db);
     if (updated) {
-      reloadQuestions();
+      setQuestions(getBankQuestions());
       toast({ title: 'প্রশ্নটি সফলভাবে আপডেট করা হয়েছে ✓' });
     }
-  }, [db, reloadQuestions, toast]);
+  }, [db, toast]);
 
   const handleDeleteQuestion = useCallback((id: string) => {
     if (confirm('আপনি কি এই প্রশ্নটি প্রশ্নব্যাংক থেকে মুছে ফেলতে চান?')) {
@@ -1753,10 +1755,10 @@ export default function QuestionBankPage() {
         next.delete(id);
         return next;
       });
-      reloadQuestions();
+      setQuestions(getBankQuestions());
       toast({ title: 'প্রশ্ন মুছে ফেলা হয়েছে' });
     }
-  }, [db, reloadQuestions, toast]);
+  }, [db, toast]);
 
   const formatBoardTag = (q: BankQuestion) => {
     if (!q.board && !q.year) return '';

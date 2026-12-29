@@ -189,11 +189,23 @@ function detectMultipleShortQuestions(q: BankQuestion): boolean {
   return false;
 }
 
+const EXTRA_CHAPTER_TOPIC_HINTS: Array<{ chapterIncludes: string; keywords: string[] }> = [
+  { chapterIncludes: 'রসায়নের ধারণা', keywords: ['ফাইটোক্যামিস্ট্রি', 'আলকেমি', 'জাবির', 'ল্যাভয়সিয়ে', 'রসায়নের ধারণা', 'ল্যাবরেটরি', 'নিরাপত্তা প্রতীক', 'রসায়ন'] },
+  { chapterIncludes: 'পদার্থের অবস্থা', keywords: ['ব্যাপন', 'নিঃসরণ', 'গলন', 'স্ফুটন', 'উর্ধ্বপাতন', 'কণার গতিতত্ত্ব', 'পদার্থের অবস্থা'] },
+  { chapterIncludes: 'পদার্থের গঠন', keywords: ['পরমাণু', 'প্রোটন', 'নিউট্রন', 'ইলেকট্রন', 'আইসোটোপ', 'বোর', 'রাদারফোর্ড', 'পারমাণবিক সংখ্যা'] },
+  { chapterIncludes: 'পর্যায় সারণি', keywords: ['পর্যায় সারণি', 'মেন্ডেলিফ', 'গ্রুপ', 'পর্যায়', 'ক্ষার ধাতু', 'হ্যালোজেন', 'নিষ্ক্রিয় গ্যাস'] },
+  { chapterIncludes: 'রাসায়নিক বন্ধন', keywords: ['আয়নিক বন্ধন', 'সমযোজী বন্ধন', 'ধাতব বন্ধন', 'যোজনী', 'যোজ্যতা', 'অষ্টক', 'দুইয়ের নিয়ম'] },
+  { chapterIncludes: 'মোলের ধারণা', keywords: ['মোল', 'অ্যাভোগাড্রো', 'মোলার', 'স্থূল সংকেত', 'আণবিক সংকেত', 'লিমিটিং বিক্রিয়ক', 'শতকরা সংযুতি'] },
+  { chapterIncludes: 'সেট ও ফাংশন', keywords: ['সেট', 'ফাংশন', 'ভেনচিত্র', 'ডোমেন', 'রেঞ্জ', 'অন্বয়'] },
+  { chapterIncludes: 'রেখা, কোণ ও ত্রিভুজ', keywords: ['ত্রিভুজ', 'সর্বসম', 'বহিঃস্থ কোণ', 'সমকোণী', 'সূক্ষ্মকোণ', 'স্থূলকোণ', 'সমান্তরাল রেখা'] },
+];
+
 export function auditBankQuestions(
   scopedQuestions: BankQuestion[],
   options: {
     availableChapters: string[];
     selectedChapter: string;
+    isSameChapterFn?: (a?: string, b?: string) => boolean;
   }
 ): QuestionAuditResult {
   const issuesByQuestionId: Record<string, QuestionAuditIssue[]> = {};
@@ -237,12 +249,23 @@ export function auditBankQuestions(
     }
   });
 
+  const sameChapter = options.isSameChapterFn || ((a?: string, b?: string) => normalizeText(a || '') === normalizeText(b || ''));
+
   // Precompute chapter keywords
-  const chapterKeywordEntries = options.availableChapters.map((ch) => ({
-    chapter: ch,
-    normChapter: normalizeText(ch),
-    keywords: extractChapterKeywords(ch),
-  }));
+  const chapterKeywordEntries = options.availableChapters.map((ch) => {
+    const kws = extractChapterKeywords(ch);
+    const normCh = normalizeText(ch);
+    for (const hint of EXTRA_CHAPTER_TOPIC_HINTS) {
+      if (normCh.includes(normalizeText(hint.chapterIncludes))) {
+        hint.keywords.forEach((hk) => { if (!kws.includes(hk)) kws.push(hk); });
+      }
+    }
+    return {
+      chapter: ch,
+      normChapter: normCh,
+      keywords: kws,
+    };
+  });
 
   // 2. Per-question structural & quality checks
   for (const q of scopedQuestions) {
@@ -335,11 +358,11 @@ export function auditBankQuestions(
 
     // Chapter mismatch check
     const qChapterNorm = normalizeText(q.chapter || '');
+    const ownEntry = chapterKeywordEntries.find((c) => sameChapter(q.chapter, c.chapter));
     if (
       !qChapterNorm ||
       qChapterNorm === normalizeText('সাধারণ অধ্যায়') ||
-      (chapterKeywordEntries.length > 0 &&
-        !chapterKeywordEntries.some((c) => c.normChapter === qChapterNorm))
+      (chapterKeywordEntries.length > 0 && !ownEntry)
     ) {
       // Try to guess which valid chapter it belongs to
       let bestMatch: { chapter: string; score: number } | null = null;
@@ -363,21 +386,18 @@ export function auditBankQuestions(
           : `বর্তমান অধ্যায় "${q.chapter || 'নেই'}" এই বিষয়ের তালিকায় নেই`,
         suggestedChapter: bestMatch?.chapter,
       });
-    } else if (chapterKeywordEntries.length > 1) {
+    } else if (chapterKeywordEntries.length > 1 && ownEntry) {
       // Check if content strongly matches a DIFFERENT chapter while having 0 match with its own chapter
-      const ownEntry = chapterKeywordEntries.find((c) => c.normChapter === qChapterNorm);
       const lowerContent = content.toLowerCase();
-      const ownScore = ownEntry
-        ? ownEntry.keywords.reduce(
-            (acc, kw) => acc + (kw.length >= 4 && lowerContent.includes(kw.toLowerCase()) ? 1 : 0),
-            0
-          )
-        : 0;
+      const ownScore = ownEntry.keywords.reduce(
+        (acc, kw) => acc + (kw.length >= 4 && lowerContent.includes(kw.toLowerCase()) ? 1 : 0),
+        0
+      );
 
       if (ownScore === 0) {
         let bestOther: { chapter: string; score: number; matchedKw: string } | null = null;
         for (const entry of chapterKeywordEntries) {
-          if (entry.normChapter === qChapterNorm) continue;
+          if (sameChapter(q.chapter, entry.chapter)) continue;
           let score = 0;
           let matchedKw = '';
           for (const kw of entry.keywords) {

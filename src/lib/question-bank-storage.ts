@@ -941,16 +941,20 @@ export async function batchUpdateQuestionsChapterInBank(
 
   const db = getQuestionBankDb(providedDb);
   if (db && isFirebaseUserSignedIn()) {
+    const commits: Promise<void>[] = [];
     for (let i = 0; i < updatedItems.length; i += 400) {
       const chunk = updatedItems.slice(i, i + 400);
       const batch = writeBatch(db);
       chunk.forEach((item) => {
         batch.set(doc(db, CLOUD_COLLECTION, toCloudDocId(item.id)), toCloudDocPayload(item), { merge: true });
       });
-      batch.commit().catch((err) => {
-        console.warn('[QuestionBank] Cloud batch chapter update failed:', err);
-      });
+      commits.push(
+        batch.commit().catch((err) => {
+          console.warn('[QuestionBank] Cloud batch chapter update failed:', err);
+        })
+      );
     }
+    await Promise.all(commits);
   }
 
   return updatedItems.length;
