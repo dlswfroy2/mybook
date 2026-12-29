@@ -4082,7 +4082,7 @@ function CreateLectureSheetContent() {
                                 <SelectItem value="easy" className="font-bold text-xs">🟢 সহজ মান (Easy - প্রাথমিক ধারণা ও মূল বই)</SelectItem>
                                 <SelectItem value="medium" className="font-bold text-xs">🟡 মধ্যম মান (Medium - বোর্ড পরীক্ষার আদর্শ মান)</SelectItem>
                                 <SelectItem value="hard" className="font-bold text-xs">🔴 কঠিন মান (Hard - উচ্চতর চিন্তন ও বিশ্লেষণ)</SelectItem>
-                                <SelectItem value="mixed" className="font-bold text-xs">🟣 বোর্ড স্ট্যান্ডার্ড মিশ্র (সহজ ২০%, মধ্যম ৩০%, কঠিন ৫০% + ৪০% চিত্রভিত্তিক)</SelectItem>
+                                <SelectItem value="mixed" className="font-bold text-xs">🟣 বোর্ড স্ট্যান্ডার্ড মিশ্র (সহজ ২০%, মধ্যম ৩০%, কঠিন ৫০%)</SelectItem>
                               </SelectContent>
                             </Select>
                           )}

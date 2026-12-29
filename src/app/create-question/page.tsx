@@ -257,7 +257,12 @@ function CreateQuestionContent() {
   const [aiDifficulty, setAiDifficulty] = useState<'easy' | 'medium' | 'hard' | 'mixed'>('medium');
   const [aiIncludeDiagrams, setAiIncludeDiagrams] = useState<boolean>(false);
   const [aiIncludeAnswers, setAiIncludeAnswers] = useState<boolean>(false);
-  const [aiDiagramTypes, setAiDiagramTypes] = useState<Array<'creative' | 'short' | 'mcq'>>(['creative', 'mcq', 'short']);
+  const [aiDiagramTypes, setAiDiagramTypes] = useState<Array<'creative' | 'short' | 'mcq'>>(['creative']);
+  const [aiDiagramCounts, setAiDiagramCounts] = useState<{ creative: number; mcq: number; short: number }>({
+    creative: 3,
+    mcq: 2,
+    short: 2,
+  });
   const [aiBoardSelection, setAiBoardSelection] = useState<Record<string, number>>({});
 
   // 2. AI Assistant (Multi-Question & Difficulty Dialog) State
@@ -273,7 +278,12 @@ function CreateQuestionContent() {
   const [aiAssistantCqSubParts, setAiAssistantCqSubParts] = useState<'all' | 'g_only' | 'gh_only' | 'g_gh'>('all');
   const [aiAssistantImportantOnly, setAiAssistantImportantOnly] = useState<boolean>(true);
   const [aiAssistantIncludeTopicHeaders, setAiAssistantIncludeTopicHeaders] = useState<boolean>(true);
-  const [aiAssistantDiagramTypes, setAiAssistantDiagramTypes] = useState<Array<'creative' | 'short' | 'mcq'>>(['creative', 'mcq', 'short']);
+  const [aiAssistantDiagramTypes, setAiAssistantDiagramTypes] = useState<Array<'creative' | 'short' | 'mcq'>>(['creative']);
+  const [aiAssistantDiagramCounts, setAiAssistantDiagramCounts] = useState<{ creative: number; mcq: number; short: number }>({
+    creative: 3,
+    mcq: 2,
+    short: 2,
+  });
   const [aiAssistantBoardSelection, setAiAssistantBoardSelection] = useState<Record<string, number>>({});
   const [isAiExpanding, setIsAiExpanding] = useState(false);
   const [clearConfirmOpen, setClearConfirmOpen] = useState(false);
@@ -308,6 +318,12 @@ function CreateQuestionContent() {
 
   const assistantBoardSpecs = useMemo(() => getBoardItemsForSubject(aiAssistantSubject || ''), [aiAssistantSubject]);
   const mainModalBoardSpecs = useMemo(() => getBoardItemsForSubject(meta.subject || ''), [meta.subject]);
+  const isAssistantLanguageSubject = ['bangla_1st', 'bangla_2nd', 'english_1st', 'english_2nd'].includes(
+    getSubjectCategory(aiAssistantSubject || '')
+  );
+  const isPaperLanguageSubject = ['bangla_1st', 'bangla_2nd', 'english_1st', 'english_2nd'].includes(
+    getSubjectCategory(meta.subject || '')
+  );
 
   useEffect(() => {
     setAiAssistantBoardSelection({});
@@ -320,7 +336,7 @@ function CreateQuestionContent() {
     setAiBoardSelection({});
   }, [meta.subject]);
 
-  const totalAiQuestionsCount = useMemo(() => {
+  const totalAiBaseQuestionsCount = useMemo(() => {
     if (assistantBoardSpecs && Object.keys(aiAssistantBoardSelection).length > 0) {
       return assistantBoardSpecs.reduce((sum, spec) => {
         const cnt = aiAssistantBoardSelection[spec.id];
@@ -336,6 +352,26 @@ function CreateQuestionContent() {
     if (aiQuestionTypes.fillInBlanks) count += aiQuestionTypes.fillInBlanksCount;
     return count;
   }, [aiQuestionTypes, aiAssistantSubject, assistantBoardSpecs, aiAssistantBoardSelection]);
+
+  const totalAiDiagramQuestionsCount = useMemo(() => {
+    if (!aiAssistantIncludeDiagrams || isAssistantLanguageSubject || assistantBoardSpecs) return 0;
+    let total = 0;
+    if (aiAssistantDiagramTypes.includes('creative')) total += Math.max(1, Number(aiAssistantDiagramCounts.creative) || 1);
+    if (aiAssistantDiagramTypes.includes('mcq')) total += Math.max(1, Number(aiAssistantDiagramCounts.mcq) || 1);
+    if (aiAssistantDiagramTypes.includes('short')) total += Math.max(1, Number(aiAssistantDiagramCounts.short) || 1);
+    return total;
+  }, [aiAssistantIncludeDiagrams, isAssistantLanguageSubject, assistantBoardSpecs, aiAssistantDiagramTypes, aiAssistantDiagramCounts]);
+
+  const totalAiQuestionsCount = totalAiBaseQuestionsCount + totalAiDiagramQuestionsCount;
+
+  const totalPaperDiagramQuestionsCount = useMemo(() => {
+    if (!aiIncludeDiagrams || isPaperLanguageSubject) return 0;
+    let total = 0;
+    if (aiDiagramTypes.includes('creative')) total += Math.max(1, Number(aiDiagramCounts.creative) || 1);
+    if (aiDiagramTypes.includes('mcq')) total += Math.max(1, Number(aiDiagramCounts.mcq) || 1);
+    if (aiDiagramTypes.includes('short')) total += Math.max(1, Number(aiDiagramCounts.short) || 1);
+    return total;
+  }, [aiIncludeDiagrams, isPaperLanguageSubject, aiDiagramTypes, aiDiagramCounts]);
 
   const handleOpenAiAssistant = useCallback(() => {
     setAiAssistantClassId(meta.classId || '9');
@@ -430,6 +466,15 @@ function CreateQuestionContent() {
 
       const avoidQuestions = Array.from(new Set([...currentEditorQuestions, ...bankAvoidQuestions])).slice(-35);
 
+      const diagramCountsPayload =
+        totalAiDiagramQuestionsCount > 0
+          ? {
+              creative: aiAssistantDiagramTypes.includes('creative') ? Math.max(1, Number(aiAssistantDiagramCounts.creative) || 1) : 0,
+              mcq: aiAssistantDiagramTypes.includes('mcq') ? Math.max(1, Number(aiAssistantDiagramCounts.mcq) || 1) : 0,
+              short: aiAssistantDiagramTypes.includes('short') ? Math.max(1, Number(aiAssistantDiagramCounts.short) || 1) : 0,
+            }
+          : undefined;
+
       const result = await generateAssistantQuestionsStructured({
         referencePdfUrls: refs.referencePdfUrls,
         referenceTitles: refs.referenceTitles,
@@ -439,14 +484,15 @@ function CreateQuestionContent() {
         subject: aiAssistantSubject,
         chapter: aiAssistantChapter,
         difficulty: aiAssistantDifficulty,
-        includeDiagrams: aiAssistantIncludeDiagrams,
+        includeDiagrams: totalAiDiagramQuestionsCount > 0,
         includeAnswers: aiAssistantIncludeAnswers,
-        cqSubParts: aiQuestionTypes.creative ? aiAssistantCqSubParts : 'all',
+        cqSubParts: (aiQuestionTypes.creative || (diagramCountsPayload?.creative || 0) > 0) ? aiAssistantCqSubParts : 'all',
         importantOnly: aiAssistantImportantOnly,
         includeTopicHeaders: aiAssistantIncludeTopicHeaders,
         boardReferenceSamples,
         avoidQuestions,
-        diagramQuestionTypes: aiAssistantIncludeDiagrams ? aiAssistantDiagramTypes : undefined,
+        diagramQuestionTypes: totalAiDiagramQuestionsCount > 0 ? aiAssistantDiagramTypes : undefined,
+        diagramQuestionCounts: diagramCountsPayload,
         mode: 'questions',
         questionCounts: {
           creative: aiQuestionTypes.creative ? Number(aiQuestionTypes.creativeCount) || 0 : 0,
@@ -525,6 +571,8 @@ function CreateQuestionContent() {
     aiAssistantImportantOnly,
     aiAssistantIncludeTopicHeaders,
     aiAssistantDiagramTypes,
+    aiAssistantDiagramCounts,
+    totalAiDiagramQuestionsCount,
     assistantBoardSpecs,
     aiAssistantBoardSelection,
     aiQuestionTypes,
@@ -811,6 +859,15 @@ function CreateQuestionContent() {
         }
       } catch {}
 
+      const paperDiagramCountsPayload =
+        totalPaperDiagramQuestionsCount > 0
+          ? {
+              creative: aiDiagramTypes.includes('creative') ? Math.max(1, Number(aiDiagramCounts.creative) || 1) : 0,
+              mcq: aiDiagramTypes.includes('mcq') ? Math.max(1, Number(aiDiagramCounts.mcq) || 1) : 0,
+              short: aiDiagramTypes.includes('short') ? Math.max(1, Number(aiDiagramCounts.short) || 1) : 0,
+            }
+          : undefined;
+
       const result = await generatePracticeQuestions({
         referencePdfUrls: refs.referencePdfUrls,
         referenceTitles: refs.referenceTitles,
@@ -823,12 +880,13 @@ function CreateQuestionContent() {
           : aiCount,
         institutionName: meta.institution,
         difficulty: aiDifficulty,
-        includeDiagrams: aiIncludeDiagrams,
+        includeDiagrams: totalPaperDiagramQuestionsCount > 0,
         includeAnswers: aiIncludeAnswers,
         importantOnly: true,
         boardReferenceSamples: boardSamples,
         avoidQuestions: Array.from(new Set([...currentBoardAvoid, ...bankAvoid])).slice(-35),
-        diagramQuestionTypes: aiIncludeDiagrams ? aiDiagramTypes : undefined,
+        diagramQuestionTypes: totalPaperDiagramQuestionsCount > 0 ? aiDiagramTypes : undefined,
+        diagramQuestionCounts: paperDiagramCountsPayload,
         focusInstruction: aiTopic.trim(),
         selectedBoardItems: chosenMainItems && chosenMainItems.length > 0 ? chosenMainItems : undefined,
       });
@@ -2525,39 +2583,97 @@ function CreateQuestionContent() {
                   })}
                 </div>
               )}
-              {!['bangla_1st', 'bangla_2nd', 'english_1st', 'english_2nd'].includes(getSubjectCategory(meta.subject || '')) && (
+              {!isPaperLanguageSubject && (
                 <div className="p-2.5 rounded-lg border border-indigo-200 bg-indigo-50/40 space-y-2">
-                  <label className="flex items-center gap-2 cursor-pointer select-none">
-                    <Checkbox checked={aiIncludeDiagrams} onCheckedChange={(c) => setAiIncludeDiagrams(!!c)} />
-                    <span className="text-xs font-black text-indigo-950">
-                      🖼️ চিত্রসহ প্রশ্ন তৈরি করুন (সিলেক্ট করলে ৪০% চিত্রভিত্তিক প্রশ্ন হবে)
+                  <label className="flex items-start gap-2 cursor-pointer select-none">
+                    <Checkbox
+                      checked={aiIncludeDiagrams}
+                      onCheckedChange={(c) => {
+                        const checked = !!c;
+                        setAiIncludeDiagrams(checked);
+                        if (checked && aiDiagramTypes.length === 0) {
+                          setAiDiagramTypes(['creative']);
+                        }
+                      }}
+                      className="mt-0.5"
+                    />
+                    <span className="text-xs font-black text-indigo-950 leading-snug">
+                      🖼️ চিত্রসহ প্রশ্ন যোগ করুন (উপরের সংখ্যার সাথে অতিরিক্ত যোগ হবে)
                     </span>
                   </label>
                   {aiIncludeDiagrams && (
-                    <div className="flex flex-wrap items-center gap-3 pl-6 pt-1 border-t border-indigo-200/70">
-                      <span className="text-[11px] font-bold text-slate-700">কোন প্রশ্নে চিত্র হবে:</span>
+                    <div className="space-y-1.5 pl-1 pt-2 border-t border-indigo-200/70">
+                      <span className="text-[11px] font-bold text-slate-700 block">কোন ধরনের প্রশ্নে কয়টি চিত্রসহ প্রশ্ন যোগ হবে:</span>
                       {([
                         { key: 'creative', label: 'সৃজনশীল (CQ)' },
                         { key: 'mcq', label: 'বহুনির্বাচনী (MCQ)' },
                         { key: 'short', label: 'সংক্ষিপ্ত প্রশ্ন' },
                       ] as const).map(opt => {
                         const active = aiDiagramTypes.includes(opt.key);
+                        const cnt = aiDiagramCounts[opt.key];
                         return (
-                          <label key={opt.key} className="flex items-center gap-1 text-[11px] font-black text-indigo-900 cursor-pointer select-none">
-                            <Checkbox
-                              checked={active}
-                              onCheckedChange={(c) => {
-                                setAiDiagramTypes(prev =>
-                                  c
-                                    ? Array.from(new Set([...prev, opt.key]))
-                                    : prev.filter(x => x !== opt.key)
-                                );
-                              }}
-                            />
-                            <span>{opt.label}</span>
-                          </label>
+                          <div
+                            key={opt.key}
+                            className={cn(
+                              "flex items-center justify-between gap-2 px-2 py-1.5 rounded-md border",
+                              active ? "bg-white border-indigo-300" : "bg-white/50 border-slate-200"
+                            )}
+                          >
+                            <label className="flex items-center gap-1.5 text-[11px] font-black text-indigo-900 cursor-pointer select-none">
+                              <Checkbox
+                                checked={active}
+                                onCheckedChange={(c) => {
+                                  setAiDiagramTypes(prev =>
+                                    c
+                                      ? Array.from(new Set([...prev, opt.key]))
+                                      : prev.filter(x => x !== opt.key)
+                                  );
+                                }}
+                              />
+                              <span>{opt.label}</span>
+                            </label>
+                            {active && (
+                              <div className="flex items-center gap-1">
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  size="icon"
+                                  className="h-6 w-6 border-indigo-200"
+                                  onClick={() => setAiDiagramCounts(prev => ({ ...prev, [opt.key]: Math.max(1, prev[opt.key] - 1) }))}
+                                >
+                                  <Minus className="w-3 h-3 text-indigo-700" />
+                                </Button>
+                                <Input
+                                  type="number"
+                                  min={1}
+                                  max={20}
+                                  value={cnt}
+                                  onChange={(e) => {
+                                    const val = Math.max(1, Math.min(20, parseInt(e.target.value, 10) || 1));
+                                    setAiDiagramCounts(prev => ({ ...prev, [opt.key]: val }));
+                                  }}
+                                  className="h-6 w-10 text-center font-bold text-xs p-0 border-indigo-200 bg-white"
+                                />
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  size="icon"
+                                  className="h-6 w-6 border-indigo-200"
+                                  onClick={() => setAiDiagramCounts(prev => ({ ...prev, [opt.key]: Math.min(20, prev[opt.key] + 1) }))}
+                                >
+                                  <Plus className="w-3 h-3 text-indigo-700" />
+                                </Button>
+                                <span className="text-[11px] font-bold text-slate-500 ml-0.5">টি</span>
+                              </div>
+                            )}
+                          </div>
                         );
                       })}
+                      {totalPaperDiagramQuestionsCount > 0 && (
+                        <p className="text-[11px] font-black text-indigo-800 bg-indigo-100/80 rounded-md px-2 py-1 text-center">
+                          সাধারণ: {toBengaliNumber(aiCount)}টি + চিত্রসহ: {toBengaliNumber(totalPaperDiagramQuestionsCount)}টি = মোট {toBengaliNumber(aiCount + totalPaperDiagramQuestionsCount)}টি প্রশ্ন তৈরি হবে
+                        </p>
+                      )}
                     </div>
                   )}
                 </div>
@@ -2589,6 +2705,8 @@ function CreateQuestionContent() {
                   <>
                     <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" /> তৈরি হচ্ছে...
                   </>
+                ) : totalPaperDiagramQuestionsCount > 0 ? (
+                  `মোট ${toBengaliNumber(aiCount + totalPaperDiagramQuestionsCount)}টি প্রশ্ন তৈরি করুন (${toBengaliNumber(aiCount)}+${toBengaliNumber(totalPaperDiagramQuestionsCount)})`
                 ) : (
                   'প্রশ্ন তৈরি করুন'
                 )}
@@ -2730,7 +2848,7 @@ function CreateQuestionContent() {
                       <SelectItem value="easy" className="font-bold text-xs">🟢 সহজ মান (Easy - মূল বই ও সংজ্ঞা)</SelectItem>
                       <SelectItem value="medium" className="font-bold text-xs">🟡 মধ্যম মান (Medium - বোর্ড পরীক্ষার আদর্শ মান)</SelectItem>
                       <SelectItem value="hard" className="font-bold text-xs">🔴 কঠিন মান (Hard - উচ্চতর চিন্তন ও বিশ্লেষণ)</SelectItem>
-                      <SelectItem value="mixed" className="font-bold text-xs">🟣 বোর্ড স্ট্যান্ডার্ড মিশ্র (সহজ ২০%, মধ্যম ৩০%, কঠিন ৫০% + ৪০% চিত্রভিত্তিক)</SelectItem>
+                      <SelectItem value="mixed" className="font-bold text-xs">🟣 বোর্ড স্ট্যান্ডার্ড মিশ্র (সহজ ২০%, মধ্যম ৩০%, কঠিন ৫০%)</SelectItem>
                     </SelectContent>
                   </Select>
                   {aiQuestionTypes.short && (
@@ -2773,6 +2891,7 @@ function CreateQuestionContent() {
                     )}
                     <Badge className="bg-purple-600 text-white font-black text-xs px-2.5 py-0.5">
                       মোট আইটেম/প্রশ্ন: {toBengaliNumber(totalAiQuestionsCount)}টি
+                      {totalAiDiagramQuestionsCount > 0 ? ` (${toBengaliNumber(totalAiBaseQuestionsCount)}+${toBengaliNumber(totalAiDiagramQuestionsCount)})` : ''}
                     </Badge>
                   </div>
                 </div>
@@ -3026,43 +3145,104 @@ function CreateQuestionContent() {
                 </div>
                 )}
 
-                {/* Diagram Toggle Option (only generates 40% diagrams when checked, and user picks WHICH types!) */}
-                {!['bangla_1st', 'bangla_2nd', 'english_1st', 'english_2nd'].includes(getSubjectCategory(aiAssistantSubject || '')) && (
+                {/* Diagram Toggle Option (additive exact count per selected type — e.g. 10 + 3 = 13) */}
+                {!isAssistantLanguageSubject && !assistantBoardSpecs && (
                   <div className="p-2.5 rounded-lg border border-indigo-200 bg-indigo-50/70 space-y-2">
-                    <label className="flex items-center gap-2.5 cursor-pointer select-none">
+                    <label className="flex items-start gap-2.5 cursor-pointer select-none">
                       <Checkbox
                         checked={aiAssistantIncludeDiagrams}
-                        onCheckedChange={(c) => setAiAssistantIncludeDiagrams(!!c)}
+                        onCheckedChange={(c) => {
+                          const checked = !!c;
+                          setAiAssistantIncludeDiagrams(checked);
+                          if (checked && aiAssistantDiagramTypes.length === 0) {
+                            setAiAssistantDiagramTypes(['creative']);
+                          }
+                        }}
+                        className="mt-0.5"
                       />
-                      <span className="text-xs font-black text-indigo-950">
-                        🖼️ চিত্রসহ প্রশ্ন তৈরি করুন (টিক দেওয়া থাকলে ৪০% চিত্রভিত্তিক প্রশ্ন তৈরি হবে; অন্যথায় চিত্র থাকবে না)
+                      <span className="text-xs font-black text-indigo-950 leading-snug">
+                        🖼️ চিত্রসহ প্রশ্ন তৈরি করুন (টিক দিয়ে সংখ্যা লিখলে উপরের সংখ্যার সাথে যোগ হয়ে তৈরি হবে)
                       </span>
                     </label>
                     {aiAssistantIncludeDiagrams && (
-                      <div className="flex flex-wrap items-center gap-3 pl-6 pt-1 border-t border-indigo-200/70">
-                        <span className="text-[11px] font-bold text-slate-700">কোন ধরনের প্রশ্নে চিত্র হবে:</span>
+                      <div className="space-y-1.5 pt-2 border-t border-indigo-200/70">
+                        <span className="text-[11px] font-bold text-slate-700 block">কোন ধরনের প্রশ্নে কয়টি চিত্রসহ প্রশ্ন যোগ হবে:</span>
                         {([
                           { key: 'creative', label: 'সৃজনশীল (CQ)' },
                           { key: 'mcq', label: 'বহুনির্বাচনী (MCQ)' },
                           { key: 'short', label: 'সংক্ষিপ্ত প্রশ্ন' },
                         ] as const).map(opt => {
                           const active = aiAssistantDiagramTypes.includes(opt.key);
+                          const cnt = aiAssistantDiagramCounts[opt.key];
                           return (
-                            <label key={opt.key} className="flex items-center gap-1.5 text-[11px] font-black text-indigo-900 cursor-pointer select-none">
-                              <Checkbox
-                                checked={active}
-                                onCheckedChange={(c) => {
-                                  setAiAssistantDiagramTypes(prev =>
-                                    c
-                                      ? Array.from(new Set([...prev, opt.key]))
-                                      : prev.filter(x => x !== opt.key)
-                                  );
-                                }}
-                              />
-                              <span>{opt.label}</span>
-                            </label>
+                            <div
+                              key={opt.key}
+                              className={cn(
+                                "flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-md border",
+                                active ? "bg-white border-indigo-300 shadow-xs" : "bg-white/60 border-slate-200"
+                              )}
+                            >
+                              <label className="flex items-center gap-2 text-[11px] font-black text-indigo-900 cursor-pointer select-none">
+                                <Checkbox
+                                  checked={active}
+                                  onCheckedChange={(c) => {
+                                    setAiAssistantDiagramTypes(prev =>
+                                      c
+                                        ? Array.from(new Set([...prev, opt.key]))
+                                        : prev.filter(x => x !== opt.key)
+                                    );
+                                  }}
+                                />
+                                <span>{opt.label}</span>
+                              </label>
+                              {active && (
+                                <div className="flex items-center gap-1">
+                                  <Button
+                                    type="button"
+                                    variant="outline"
+                                    size="icon"
+                                    className="h-6 w-6 border-indigo-200"
+                                    onClick={() => setAiAssistantDiagramCounts(prev => ({ ...prev, [opt.key]: Math.max(1, prev[opt.key] - 1) }))}
+                                  >
+                                    <Minus className="w-3 h-3 text-indigo-700" />
+                                  </Button>
+                                  <Input
+                                    type="number"
+                                    min={1}
+                                    max={20}
+                                    value={cnt}
+                                    onChange={(e) => {
+                                      const val = Math.max(1, Math.min(20, parseInt(e.target.value, 10) || 1));
+                                      setAiAssistantDiagramCounts(prev => ({ ...prev, [opt.key]: val }));
+                                    }}
+                                    className="h-6 w-10 text-center font-bold text-xs p-0 border-indigo-200 bg-white"
+                                  />
+                                  <Button
+                                    type="button"
+                                    variant="outline"
+                                    size="icon"
+                                    className="h-6 w-6 border-indigo-200"
+                                    onClick={() => setAiAssistantDiagramCounts(prev => ({ ...prev, [opt.key]: Math.min(20, prev[opt.key] + 1) }))}
+                                  >
+                                    <Plus className="w-3 h-3 text-indigo-700" />
+                                  </Button>
+                                  <span className="text-[11px] font-bold text-slate-500 ml-0.5">টি</span>
+                                </div>
+                              )}
+                            </div>
                           );
                         })}
+                        {totalAiDiagramQuestionsCount > 0 ? (
+                          <p className="text-[11px] font-black text-indigo-800 bg-indigo-100/90 rounded-md px-2 py-1 text-center">
+                            {totalAiBaseQuestionsCount > 0
+                              ? `চিত্রবিহীন: ${toBengaliNumber(totalAiBaseQuestionsCount)}টি + চিত্রসহ: ${toBengaliNumber(totalAiDiagramQuestionsCount)}টি = মোট ${toBengaliNumber(totalAiQuestionsCount)}টি প্রশ্ন তৈরি হবে`
+                              : `চিত্রসহ: ${toBengaliNumber(totalAiDiagramQuestionsCount)}টি প্রশ্ন তৈরি হবে`}
+                          </p>
+                        ) : (
+                          <p className="text-[11px] font-bold text-amber-700 px-1">
+                            অন্তত একটি প্রশ্নের ধরন টিক দিন।
+                          </p>
+                        )}
                       </div>
                     )}
                   </div>
@@ -3150,7 +3330,9 @@ function CreateQuestionContent() {
                     <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" /> তৈরি হচ্ছে...
                   </>
                 ) : (
-                  `✨ ${toBengaliNumber(totalAiQuestionsCount)}টি প্রশ্ন তৈরি ও যুক্ত করুন`
+                  totalAiDiagramQuestionsCount > 0
+                    ? `✨ ${toBengaliNumber(totalAiQuestionsCount)}টি প্রশ্ন তৈরি ও যুক্ত করুন (${toBengaliNumber(totalAiBaseQuestionsCount)}+${toBengaliNumber(totalAiDiagramQuestionsCount)})`
+                    : `✨ ${toBengaliNumber(totalAiQuestionsCount)}টি প্রশ্ন তৈরি ও যুক্ত করুন`
                 )}
               </Button>
             </DialogFooter>

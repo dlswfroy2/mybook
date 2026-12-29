@@ -6,7 +6,7 @@ export { isDetailedDiagramSvg, svgToDataUri, extractInlineSvgFromText };
 
 /**
  * Shared NCTB / NTRCA / Board Exam Question & Lecture Sheet Quality Standards
- * Enforces authentic diagrams (A, B, C, D labeling only), 40% diagram ratio,
+ * Enforces authentic diagrams (A, B, C, D labeling only), exact user-requested diagram counts,
  * difficulty split (20% easy, 30% medium, 50% hard), exact requested counts,
  * and strict factual accuracy.
  */
@@ -25,6 +25,8 @@ export interface QuestionStandardsOptions {
   difficulty?: 'easy' | 'medium' | 'hard' | 'mixed';
   includeDiagramSvgSchema?: boolean;
   includeDiagrams?: boolean;
+  exactDiagramCount?: number;
+  allQuestionsWithDiagrams?: boolean;
   diagramQuestionTypes?: Array<'creative' | 'short' | 'mcq'>;
   isEnglish?: boolean;
   requestedTypes?: RequestedQuestionBreakdown;
@@ -112,6 +114,8 @@ export function getQuestionStandardsPrompt(opts: QuestionStandardsOptions = {}):
     count,
     difficulty = 'mixed',
     includeDiagrams = true,
+    exactDiagramCount,
+    allQuestionsWithDiagrams = false,
     diagramQuestionTypes,
     isEnglish = false,
     subject = '',
@@ -126,19 +130,27 @@ export function getQuestionStandardsPrompt(opts: QuestionStandardsOptions = {}):
     category === 'english_1st' ||
     category === 'english_2nd';
 
-  const enableDiagrams = includeDiagrams && !isLanguageSubject;
+  const enableDiagrams = (includeDiagrams || allQuestionsWithDiagrams || (exactDiagramCount ?? 0) > 0) && !isLanguageSubject;
   const diagramTypeLabels: Record<string, string> = {
     creative: 'সৃজনশীল (CQ)',
     mcq: 'বহুনির্বাচনি (MCQ)',
     short: 'সংক্ষিপ্ত প্রশ্ন',
   };
   const specificDiagramTypesHint =
-    enableDiagrams && Array.isArray(diagramQuestionTypes) && diagramQuestionTypes.length > 0 && diagramQuestionTypes.length < 3
-      ? `\n   - **নির্ধারিত ধরন নিয়ম**: শুধুমাত্র ${diagramQuestionTypes.map(t => diagramTypeLabels[t] || t).join(' এবং ')} প্রশ্নগুলোতে চিত্র (প্রায় ৪০%) দিবে; বাকি ধরনের প্রশ্নে কোনো চিত্র বা diagramDescription দিবে না ("diagramDescription": "" রাখবে)।`
+    enableDiagrams && !allQuestionsWithDiagrams && Array.isArray(diagramQuestionTypes) && diagramQuestionTypes.length > 0 && diagramQuestionTypes.length < 3
+      ? `\n   - **নির্ধারিত ধরন নিয়ম**: শুধুমাত্র ${diagramQuestionTypes.map(t => diagramTypeLabels[t] || t).join(' এবং ')} প্রশ্নগুলোতে চিত্র দিবে; বাকি ধরনের প্রশ্নে কোনো চিত্র বা diagramDescription দিবে না ("diagramDescription": "" রাখবে)।`
       : '';
-  const diagramTarget = enableDiagrams && count && count >= 1 ? Math.max(1, Math.round(count * 0.4)) : undefined;
-  const diagramCountHint = diagramTarget
-    ? ` (মোট ${count}টি প্রশ্নের মধ্যে প্রায় ${diagramTarget}টি চিত্রভিত্তিক — ৪০% চিত্রভিত্তিক এবং বাকি ৬০% তত্ত্ব, সূত্র ও ধারণাভিত্তিক)`
+  const diagramTarget = enableDiagrams
+    ? allQuestionsWithDiagrams
+      ? count
+      : typeof exactDiagramCount === 'number' && exactDiagramCount > 0
+      ? (count ? Math.min(count, exactDiagramCount) : exactDiagramCount)
+      : undefined
+    : undefined;
+  const diagramCountHint = allQuestionsWithDiagrams && count
+    ? ` (এই ব্যাচের সবকয়টি — ঠিক ${count}টি প্রশ্নই চিত্রভিত্তিক হতে হবে)`
+    : diagramTarget
+    ? ` (মোট ${count ? `${count}টি প্রশ্নের মধ্যে ` : ''}ঠিক ${diagramTarget}টি চিত্রভিত্তিক)`
     : '';
   const strictCountRule = buildStrictCountDirective(opts);
 
@@ -236,14 +248,22 @@ ${strictCountRule ? `০. ${strictCountRule}\n` : ''}${focusBlock}১. চিত
      বাংলাদেশের এসএসসি (SSC) বোর্ড পরীক্ষার প্রশ্নপত্রের আদলে, সম্পূর্ণ সাদা পটভূমিতে একটি পরিচ্ছন্ন, উচ্চ-রেজোলিউশন বিশিষ্ট, সাদা-কালো জীববিজ্ঞান পরীক্ষার চিত্রের বর্ণনা দেবে। এতে থাকবে স্পষ্ট কালো রেখার কাজ—রেখাগুলো হবে সরু ও নিখুঁত। চিত্রটিতে নির্দেশক তীরচিহ্ন এবং সংক্ষিপ্ত লেবেল (যেমন: A, B, C অথবা X, Y, Z) থাকবে। এটি হবে উচ্চ বৈপরীত্য (high contrast) সম্পন্ন, সম্পূর্ণ সমতল দ্বিমাত্রিক (2D) অর্থোগ্রাফিক দৃশ্য; এতে কোনো ত্রিমাত্রিক (3D) শেডিং, ধূসর রঙের গ্রেডিয়েন্ট (grayscale gradient) কিংবা কোনো আলংকারিক ফ্রেম বা বর্ডার থাকবে না। এটি দেখতে অনেকটা কোনো আনুষ্ঠানিক মুদ্রিত প্রশ্নপত্রের চিত্রের মতো হবে। পটভূমি হবে ধবধবে সাদা (#FFFFFF)।`
     : '';
 
+  const diagramSectionRule = allQuestionsWithDiagrams
+    ? `১. শতভাগ চিত্রভিত্তিক প্রশ্ন (বাধ্যতামূলক):
+   - ব্যবহারকারী আলাদাভাবে চিত্রসহ প্রশ্ন চেয়েছেন। এই ব্যাচের **সবকয়টি প্রশ্নই চিত্রভিত্তিক** হতে হবে${diagramCountHint} (সংশ্লিষ্ট অধ্যায়ের পাঠ্যবই ও বোর্ডমানের আসল ও প্রাসঙ্গিক চিত্রসহ)। কোনো প্রশ্নই চিত্রবিহীন রাখা যাবে না!`
+    : `১. নির্ধারিত সংখ্যক চিত্রভিত্তিক প্রশ্ন:
+   - ব্যবহারকারী চিত্রসহ প্রশ্ন নির্বাচন করেছেন। ${diagramCountHint ? `অনুরোধকৃত **${diagramCountHint.trim()}** রাখবে` : 'প্রয়োজনীয় ও প্রাসঙ্গিক প্রশ্নগুলোতে চিত্র রাখবে'} (সংশ্লিষ্ট অধ্যায়ের পাঠ্যবই ও বোর্ডমানের প্রাসঙ্গিক চিত্রসহ); বাকি প্রশ্নগুলোতে চিত্র দিবে না।${specificDiagramTypesHint}`;
+
+  const diagramDescRule = allQuestionsWithDiagrams
+    ? `   - প্রতিটি প্রশ্নের \`"diagramDescription"\` ফিল্ডে স্পষ্ট লিখবে আসল চিত্রটি কী এবং ঠিক কোন কোন অংশে ${isBio ? 'A, B, C অথবা X, Y, Z' : 'A, B, C, D'} তীরচিহ্ন বসবে (একটিও খালি রাখবে না)।`
+    : `   - চিত্রভিত্তিক প্রশ্নগুলোতে \`"diagramDescription"\` ফিল্ডে স্পষ্ট লিখবে আসল চিত্রটি কী এবং ঠিক কোন কোন অংশে ${isBio ? 'A, B, C অথবা X, Y, Z' : 'A, B, C, D'} তীরচিহ্ন বসবে। বাকি প্রশ্নগুলোতে \`"diagramDescription": ""\` রাখবে।`;
+
   return `
 বাধ্যতামূলক বোর্ড/NTRCA প্রশ্ন ও চিত্র মানদণ্ড (সর্বোচ্চ অগ্রাধিকার — প্রতিটি নির্দেশনা অক্ষরে অক্ষরে পালন করবে):
-${strictCountRule ? `০. ${strictCountRule}\n` : ''}${focusBlock}১. ৪০% চিত্রভিত্তিক ও ৬০% ধারণা/প্রয়োগভিত্তিক বণ্টন:
-   - ব্যবহারকারী চিত্রসহ প্রশ্ন নির্বাচন করেছেন। অনুরোধকৃত প্রশ্নের মোট সংখ্যার **ঠিক ৪০% প্রশ্ন চিত্রভিত্তিক** রাখতে হবে${diagramCountHint} (সংশ্লিষ্ট অধ্যায়ের পাঠ্যবই ও বোর্ডমানের প্রাসঙ্গিক চিত্রসহ)।
-   - বাকি ৬০% প্রশ্ন গুরুত্বপূর্ণ তথ্য, সংজ্ঞা, মূল ধারণা ও বাস্তব প্রয়োগের ভিত্তিতে তৈরি করতে হবে (সবগুলোতে চিত্র দিবে না)।${specificDiagramTypesHint}
+${strictCountRule ? `০. ${strictCountRule}\n` : ''}${focusBlock}${diagramSectionRule}
 ২. আসল ও বাস্তব চিত্র (শুধুমাত্র কয়েকটি রেখা, ফাঁকা বক্স [A B] বা ফাঁকা বৃত্ত (A) সম্পূর্ণ নিষিদ্ধ):
    - শুধুমাত্র NTRCA, শিক্ষা বোর্ড পরীক্ষা, NCTB মূল পাঠ্যবই বা নির্ভরযোগ্য মূল উৎসের আসল ও বিস্তারিত চিত্র ব্যবহার করতে হবে।
-   - চিত্রভিত্তিক ৪০% প্রশ্নে \`"diagramDescription"\` ফিল্ডে স্পষ্ট লিখবে আসল চিত্রটি কী এবং ঠিক কোন কোন অংশে ${isBio ? 'A, B, C অথবা X, Y, Z' : 'A, B, C, D'} তীরচিহ্ন বসবে। বাকি ৬০% প্রশ্নে \`"diagramDescription": ""\` রাখবে।
+${diagramDescRule}
    - চিত্রের ভেতরে কোনো নাম বা উত্তর লেখা যাবে না — শুধু ${isBio ? 'A, B, C অথবা X, Y, Z' : 'A, B, C, D'} দিয়ে অংশ চিহ্নিত থাকবে।${biologyDiagramRule}
 ৩. ${getDiffDirective(false)}
 ৪. সংক্ষিপ্ত, বহুনির্বাচনী ও সৃজনশীল স্বতন্ত্র কাঠামো (গণিতসহ):
@@ -334,7 +354,7 @@ export function getSheetStandardsPrompt(subject = ''): string {
   return `
 বাধ্যতামূলক লেকচার শিট ও প্রশ্ন মানদণ্ড (সর্বোচ্চ অগ্রাধিকার):
 ১. নির্ভরযোগ্য মূল উৎস (NCTB মূল পাঠ্যবই, NTRCA ও শিক্ষা বোর্ড) থেকে যাচাইকৃত ১০০% নির্ভুল তথ্য, সংজ্ঞা, সূত্র ও ব্যাখ্যা ব্যবহার করবে। কোনো অনুমান, মনগড়া বা যাচাইবিহীন তথ্য দেওয়া সম্পূর্ণ নিষিদ্ধ।
-২. শিটের অনুশীলন/নমুনা প্রশ্নের মোট সংখ্যার ৪০% চিত্রভিত্তিক রাখতে হবে এবং বাকি ৬০–৭০% গুরুত্বপূর্ণ তথ্য, ধারণা ও প্রয়োগের ভিত্তিতে তৈরি করতে হবে।
+২. শিটের অনুশীলন/নমুনা প্রশ্নগুলোতে প্রাসঙ্গিক ও গুরুত্বপূর্ণ চিত্রভিত্তিক প্রশ্ন রাখতে হবে এবং বাকি অংশ গুরুত্বপূর্ণ তথ্য, ধারণা ও প্রয়োগের ভিত্তিতে তৈরি করতে হবে।
 ৩. চিত্রে NTRCA, বোর্ড বা NCTB পাঠ্যবইয়ের আসল প্রামাণিক ও বিস্তারিত চিত্র (\`<svg viewBox="0 0 380 230" xmlns="http://www.w3.org/2000/svg">...</svg>\` আকারে) ব্যবহার করবে; কখনোই ফাঁকা বক্স বা বৃত্তে A, B বসিয়ে দায়সারা চিত্র দেবে না। চিত্রের ভেতরে কোনো নাম বা উত্তর না লিখে শুধু ${isBiologySubject(subject) ? 'A, B, C অথবা X, Y, Z' : 'A, B, C, D'} দিয়ে অংশ চিহ্নিত করবে এবং চিহ্নিত অংশের ওপর ভিত্তি করে প্রশ্ন তৈরি করবে।${biologySheetNote}
 ৪. প্রশ্নের কাঠিন্য মান সহজ ২০%, মধ্যম ৩০% এবং কঠিন ৫০% বজায় রাখবে এবং বোর্ড পরীক্ষায় আসার সর্বোচ্চ উপযোগিতা (১০০%) নিশ্চিত করবে।
 ৫. অপ্রাসঙ্গিক কিছু যোগ, বাদ বা পরিবর্তন না করে নির্ধারিত কাঠামো ও মান বজায় রেখে সম্পূর্ণ ও সুন্দরভাবে তৈরি করবে।`;
@@ -430,7 +450,7 @@ CRITICAL ILLUSTRATION RULES (MUST OBEY 100%):
             },
           }),
           new Promise((_, reject) => {
-            timer = setTimeout(() => reject(new Error('Diagram timeout')), 12000);
+            timer = setTimeout(() => reject(new Error('Diagram timeout')), 10000);
           }),
         ]);
         const text = (resp?.text || '').replace(/```(?:svg|xml)?|```/gi, '').trim();
