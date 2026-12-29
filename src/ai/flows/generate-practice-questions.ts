@@ -95,14 +95,81 @@ export async function generatePracticeQuestions(
 
   let prompt = '';
 
+  const allowedBoardTypes = boardItems
+    ? Array.from(new Set(boardItems.map(it => it.itemType)))
+    : [];
+  const requestedBoardCounts = boardItems
+    ? {
+        creative: boardItems.filter(it => it.itemType === 'creative').reduce((s, it) => s + Math.max(1, Number(it.count) || 1), 0),
+        short: boardItems.filter(it => it.itemType === 'short').reduce((s, it) => s + Math.max(1, Number(it.count) || 1), 0),
+        mcq: boardItems.filter(it => it.itemType === 'mcq').reduce((s, it) => s + Math.max(1, Number(it.count) || 1), 0),
+      }
+    : undefined;
+  const hasDescriptiveBoardItem = Boolean(boardItems?.some(it => it.id === 'b1_descriptive'));
+  const allBoardCreativeAreDescriptive = Boolean(
+    boardItems &&
+      hasDescriptiveBoardItem &&
+      boardItems.filter(it => it.itemType === 'creative').every(it => it.id === 'b1_descriptive')
+  );
+
   if (boardItems) {
     const isEngSubj = category === 'english_1st' || category === 'english_2nd';
+    const hasCreative = allowedBoardTypes.includes('creative');
+    const hasMcq = allowedBoardTypes.includes('mcq');
+    const hasShort = allowedBoardTypes.includes('short');
+    const forbiddenTypeLabels = [
+      !hasCreative ? 'সৃজনশীল (CQ)' : '',
+      !hasMcq ? 'বহুনির্বাচনি (MCQ)' : '',
+      !hasShort ? 'সংক্ষিপ্ত প্রশ্ন' : '',
+    ].filter(Boolean);
+
     const itemsSpecText = boardItems
       .map(
         (it, idx) =>
           `${idx + 1}. [${it.serial || it.label}] — Count: ${it.count} item(s), JSON "type": "${it.itemType}" -> ${it.promptDirective}`
       )
       .join('\n');
+
+    const dynamicRules: string[] = [];
+    if (hasCreative) {
+      if (allBoardCreativeAreDescriptive) {
+        dynamicRules.push('বর্ণনামূলক প্রশ্ন (type: "creative") হলে উদ্দীপক/মূল প্রসঙ্গ + ঠিক ২টি উপ-প্রশ্ন ক. [২] ও খ. [৮] রাখবে (কোনো গ., ঘ. বা ৪-অংশের সৃজনশীল লিখবে না!)।');
+      } else if (hasDescriptiveBoardItem) {
+        dynamicRules.push('সৃজনশীল প্রশ্ন হলে উদ্দীপক + আলাদা লাইনে ক, খ, গ, ঘ (গণিতে ক, খ, গ) রাখবে; এবং বর্ণনামূলক প্রশ্ন হলে ঠিক ২টি উপ-প্রশ্ন ক. [২] ও খ. [৮] রাখবে (গ, ঘ নয়)।');
+      } else {
+        dynamicRules.push('সৃজনশীল (type: "creative") হলে উদ্দীপক + আলাদা লাইনে ক, খ, গ, ঘ (গণিতে ক, খ, গ) রাখবে।');
+      }
+    }
+    if (hasMcq) {
+      dynamicRules.push('বহুনির্বাচনি (type: "mcq") হলে স্পষ্ট প্রশ্ন + ৪টি অপশন (ক), (খ), (গ), (ঘ) রাখবে।');
+    }
+    if (hasShort) {
+      dynamicRules.push('নির্মিতি / সংক্ষিপ্ত (type: "short") হলে বোর্ডমানের নির্মিতি নির্দেশনা বা পাঠ্যবইভিত্তিক সংজ্ঞা ও সংক্ষিপ্ত প্রশ্ন রাখবে।');
+    }
+    if (forbiddenTypeLabels.length > 0) {
+      dynamicRules.push(`কঠোরতম নিষেধাজ্ঞা: ${forbiddenTypeLabels.join(' এবং ')} ধরনের কোনো প্রশ্ন ভুলেও ১টিও তৈরি করবে না! শুধুমাত্র নির্বাচিত ধরনের প্রশ্নই (মোট ঠিক ${totalExpectedCount}টি) দেবে।`);
+    }
+    const descriptiveAnswerRule = hasDescriptiveBoardItem && shouldIncludeAnswers
+      ? 'বর্ণনামূলক প্রশ্নের উত্তর (ক=২, খ=৮): ক (২ নম্বর) ৩–৪ সহজ ও সুনির্দিষ্ট বাক্যে; খ (৮ নম্বর) কখনোই ছোট করবে না — ভূমিকা + ৪–৬টি সুগঠিত অনুচ্ছেদে মূল বিশ্লেষণ (পাঠ্যবইয়ের তথ্য, যুক্তি ও উদাহরণসহ) + উপসংহার দিয়ে পূর্ণাঙ্গ ৮-এ ৮ মানের হ্যান্ডনোট আকারে লিখবে! '
+      : '';
+    const effectiveBnAnswerRule = shouldIncludeAnswers
+      ? `${answerRuleBnPrompt}${descriptiveAnswerRule ? `\n   - ${descriptiveAnswerRule}` : ''}`
+      : answerRuleBnPrompt;
+    dynamicRules.push(effectiveBnAnswerRule.replace(/^৪\.\s*/, ''));
+
+    const schemaTypeUnion = allowedBoardTypes.join(' | ');
+    const schemaFields: string[] = [`"type": "${schemaTypeUnion}"`];
+    if (hasCreative) {
+      schemaFields.push('"stimulus": "..."');
+      schemaFields.push(allBoardCreativeAreDescriptive ? '"qA": "... [২]", "qB": "... [৮]"' : '"qA": "...", "qB": "...", "qC": "...", "qD": "..."');
+    }
+    if (hasMcq) {
+      schemaFields.push('"mcqQuestion": "...", "optA": "...", "optB": "...", "optC": "...", "optD": "..."');
+    }
+    if (hasShort) {
+      schemaFields.push('"shortText": "..."');
+    }
+    schemaFields.push(`"formattedText": "পূর্ণাঙ্গ সাজানো প্রশ্ন এখানে..."${answerJsonField}`);
 
     prompt = isEngSubj
       ? `You are a Chief Examiner and official Question Setter for Bangladesh NCTB Board Exams for ${input.subject} (Class ${input.classId}).
@@ -116,13 +183,13 @@ ${itemsSpecText}
 STRICT RULES:
 1. 100% authentic NCTB English Board format & flawless English. Include question numbers/headers (like "1. ...", "4. ...") clearly at the top of each item's "formattedText"/"shortText".
 2. ${shouldIncludeAnswers ? 'For every item, include a simple, concise, full-mark `"answer"` field strictly answering that question only.' : 'NEVER write any answers, hints, or solutions!'}
-3. Produce the EXACT requested count for each item above.
+3. Produce the EXACT requested count and ONLY these JSON types: ${allowedBoardTypes.map(t => `"${t}"`).join(', ')}.
 
 Output strictly in JSON format:
 {
   "questions": [
     {
-      "type": "short",
+      "type": "${allowedBoardTypes[0] || 'short'}",
       "shortText": "Item text in exact board format...",
       "formattedText": "Item text in exact board format..."${shouldIncludeAnswers ? ',\n      "answer": "Concise simple full-mark answer..."' : ''}
     }
@@ -137,21 +204,13 @@ ${focusText}
 ${itemsSpecText}
 
 কঠোর নিয়মাবলি:
-১. সৃজনশীল (type: "creative") হলে উদ্দীপক + আলাদা লাইনে ক, খ, গ, ঘ (গণিতে ক, খ, গ) রাখবে।
-২. বহুনির্বাচনি (type: "mcq") হলে স্পষ্ট প্রশ্ন + ৪টি অপশন (ক), (খ), (গ), (ঘ) রাখবে।
-৩. নির্মিতি / সংক্ষিপ্ত (type: "short") হলে বোর্ডমানের নির্মিতি নির্দেশনা বা পাঠ্যবইভিত্তিক সংজ্ঞা ও সংক্ষিপ্ত প্রশ্ন রাখবে।
-${answerRuleBnPrompt}
+${dynamicRules.map((r, i) => `${i + 1}. ${r}`).join('\n')}
 
 Output strictly in valid JSON format:
 {
   "questions": [
     {
-      "type": "creative | mcq | short",
-      "stimulus": "...",
-      "qA": "...", "qB": "...", "qC": "...", "qD": "...",
-      "mcqQuestion": "...", "optA": "...", "optB": "...", "optC": "...", "optD": "...",
-      "shortText": "...",
-      "formattedText": "পূর্ণাঙ্গ সাজানো প্রশ্ন এখানে..."${answerJsonField}
+      ${schemaFields.join(',\n      ')}
     }
   ]
 }`;
@@ -336,38 +395,86 @@ Output strictly in JSON format (no markdown backticks):
   ]
 }`;
   } else if (category === 'bangla_1st') {
-    prompt = `তুমি বাংলাদেশের জাতীয় শিক্ষাক্রম ও পাঠ্যপুস্তক বোর্ড (NCTB)-এর বাংলা ১ম পত্র (সাহিত্য) বিষয়ের একজন প্রধান পরীক্ষক ও সিনিয়র প্রশ্নপ্রণেতা।
-প্রতিষ্ঠান: "${input.institutionName || 'টপ গ্রেড টিউটোরিয়ালস'}"
-শ্রেণি: ${input.classId} শ্রেণি
-বিষয়: ${input.subject} (বাংলা প্রথম পত্র)
-${chapterText}
-প্রশ্নের ধরণ: ${input.type === 'creative' ? 'সৃজনশীল প্রশ্ন (CQ - গদ্য/পদ্য/উপন্যাস/নাটক)' : input.type === 'mcq' ? 'বহুনির্বাচনি প্রশ্ন (MCQ)' : input.type === 'short' ? 'জ্ঞান ও অনুধাবনমূলক সংক্ষিপ্ত প্রশ্ন' : 'মিশ্রিত প্রশ্ন (সৃজনশীল ও MCQ)'}
-মোট প্রশ্নের সংখ্যা: ${input.count} টি
-
-কঠোর ও অলঙ্ঘনীয় NCTB বাংলা ১ম পত্র নিয়মাবলী:
-১. সৃজনশীল প্রশ্ন (CQ) কাঠামো (সাহিত্য মান):
+    const isOnlyCreative = input.type === 'creative';
+    const isOnlyMcq = input.type === 'mcq';
+    const isOnlyShort = input.type === 'short';
+    const modeLabel = isOnlyCreative
+      ? 'সৃজনশীল প্রশ্ন (CQ - গদ্য/পদ্য/উপন্যাস/নাটক)'
+      : isOnlyMcq
+      ? 'বহুনির্বাচনি প্রশ্ন (MCQ)'
+      : isOnlyShort
+      ? 'জ্ঞান ও অনুধাবনমূলক সংক্ষিপ্ত প্রশ্ন'
+      : 'মিশ্রিত প্রশ্ন (সৃজনশীল ও MCQ)';
+    const typeRules: string[] = [];
+    if (isOnlyCreative || input.type === 'mixed') {
+      typeRules.push(`সৃজনশীল প্রশ্ন (CQ) কাঠামো (সাহিত্য মান):
    - উদ্দীপক: নির্বাচিত গদ্য, পদ্য (কবিতা), উপন্যাস বা নাটকের মূলভাব ও চরিত্রের সাথে সাদৃশ্য/বৈসাদৃশ্যপূর্ণ একটি জীবনঘনিষ্ঠ, সাহিত্যিক ও অর্থবহ দৃশ্যকল্প বা ঘটনা হবে (কোনো বৈজ্ঞানিক যন্ত্র বা গাণিতিক সমস্যা নয়!)।
    - ঠিক ৪টি উপ-প্রশ্ন আলাদা লাইনে:
      * ক. [১]: সরাসরি পাঠ্য গদ্য/পদ্য/সহপাঠ থেকে ১ নম্বরের জ্ঞানমূলক প্রশ্ন (কবি/লেখক পরিচিতি, শব্দার্থ, চরিত্র বা তথ্য)।
      * খ. [২]: পাঠ্যরচনার কোনো তাৎপর্যপূর্ণ চরণ/উক্তি উদ্ধৃত করে অনুধাবনমূলক ব্যাখ্যা (যেমন: "‘...’ — কথাটি কেন বলা হয়েছে? ব্যাখ্যা করো।")।
      * গ. [৩]: উদ্দীপকের ঘটনা/চরিত্রের সাথে পাঠ্য রচনার সাদৃশ্য বা বৈসাদৃশ্য ব্যাখ্যাকারী প্রয়োগমূলক প্রশ্ন।
-     * ঘ. [৪]: উদ্দীপক ও পাঠ্য রচনার মূল চেতনার তুলনামূলক বিশ্লেষণ ও যথার্থতা মূল্যায়নমূলক প্রশ্ন।
-২. বহুনির্বাচনি (MCQ) কাঠামো:
-   - পাঠ্যবইয়ের গদ্য, পদ্য, লেখক/কবি পরিচিতি, শব্দার্থ-টীকা ও পাঠ-পরিচিতি থেকে সাধারণ MCQ, বহুপদী সমাপ্তিসূচক (i, ii, iii) ও অভিন্ন তথ্যভিত্তিক প্রশ্ন তৈরি করবে। ৪টি অপশন (ক), (খ), (গ), (ঘ) সহ।
-৩. কোনো বিজ্ঞান/গণিতের চিত্র বা SVG তৈরি করবে না। ${shouldIncludeAnswers ? 'উত্তরসহ তৈরি: প্রতিটি প্রশ্নের সহজ, প্রাঞ্জল ও পূর্ণ-নম্বর হ্যান্ডনোট উত্তর `"answer"` ফিল্ডে দেবে — ক: ১-২ বাক্য, খ: ৩-৪ বাক্য, গ (৩ নম্বর): ৩টি স্পষ্ট অনুচ্ছেদে উদ্দীপক ও পাঠ্যবই মিলিয়ে পূর্ণাঙ্গ প্রয়োগ (৮-১২ বাক্য), ঘ (৪ নম্বর): ৪টি স্পষ্ট অনুচ্ছেদে তুলনামূলক মূল্যায়ন, যুক্তি ও সিদ্ধান্তসহ পূর্ণাঙ্গ বিশ্লেষণ (১২-১৬ বাক্য — শর্টকাট নয়)।' : 'কোনো প্রশ্নের উত্তর বা উত্তরমালা লিখবে না।'}
+     * ঘ. [৪]: উদ্দীপক ও পাঠ্য রচনার মূল চেতনার তুলনামূলক বিশ্লেষণ ও যথার্থতা মূল্যায়নমূলক প্রশ্ন।`);
+    }
+    if (isOnlyMcq || input.type === 'mixed') {
+      typeRules.push(`বহুনির্বাচনি (MCQ) কাঠামো:
+   - পাঠ্যবইয়ের গদ্য, পদ্য, লেখক/কবি পরিচিতি, শব্দার্থ-টীকা ও পাঠ-পরিচিতি থেকে সাধারণ MCQ, বহুপদী সমাপ্তিসূচক (i, ii, iii) ও অভিন্ন তথ্যভিত্তিক প্রশ্ন তৈরি করবে। ৪টি অপশন (ক), (খ), (গ), (ঘ) সহ।`);
+    }
+    if (isOnlyShort) {
+      typeRules.push(`সংক্ষিপ্ত প্রশ্ন কাঠামো:
+   - পাঠ্যবইয়ের গদ্য, পদ্য, সহপাঠ, লেখক/কবি পরিচিতি ও শব্দার্থ থেকে ১–২ নম্বরের জ্ঞান ও অনুধাবনমূলক সংক্ষিপ্ত প্রশ্ন তৈরি করবে। কোনো উদ্দীপক (ক–ঘ) বা MCQ দেবে না।`);
+    }
+    if (isOnlyCreative) {
+      typeRules.push('কঠোর নিষেধাজ্ঞা: শুধুমাত্র সৃজনশীল (CQ) প্রশ্ন তৈরি করবে — কোনো সংক্ষিপ্ত প্রশ্ন বা বহুনির্বাচনি (MCQ) ভুলেও দেবে না!');
+    } else if (isOnlyMcq) {
+      typeRules.push('কঠোর নিষেধাজ্ঞা: শুধুমাত্র বহুনির্বাচনি (MCQ) প্রশ্ন তৈরি করবে — কোনো সৃজনশীল (CQ) বা সংক্ষিপ্ত প্রশ্ন ভুলেও দেবে না!');
+    } else if (isOnlyShort) {
+      typeRules.push('কঠোর নিষেধাজ্ঞা: শুধুমাত্র সংক্ষিপ্ত প্রশ্ন তৈরি করবে — কোনো সৃজনশীল (CQ) বা বহুনির্বাচনি (MCQ) ভুলেও দেবে না!');
+    }
+    typeRules.push(
+      `কোনো বিজ্ঞান/গণিতের চিত্র বা SVG তৈরি করবে না। ${shouldIncludeAnswers ? 'উত্তরসহ তৈরি: প্রতিটি প্রশ্নের সহজ, প্রাঞ্জল ও পূর্ণ-নম্বর হ্যান্ডনোট উত্তর `"answer"` ফিল্ডে দেবে — ক: ১-২ বাক্য, খ: ৩-৪ বাক্য, গ (৩ নম্বর): ৩টি স্পষ্ট অনুচ্ছেদে উদ্দীপক ও পাঠ্যবই মিলিয়ে পূর্ণাঙ্গ প্রয়োগ (৮-১২ বাক্য), ঘ (৪ নম্বর): ৪টি স্পষ্ট অনুচ্ছেদে তুলনামূলক মূল্যায়ন, যুক্তি ও সিদ্ধান্তসহ পূর্ণাঙ্গ বিশ্লেষণ (১২-১৬ বাক্য — শর্টকাট নয়)।' : 'কোনো প্রশ্নের উত্তর বা উত্তরমালা লিখবে না।'}`
+    );
 
-Output strictly in JSON format (no markdown backticks):
-{
-  "questions": [
-    {
-      "type": "${input.type === 'mcq' ? 'mcq' : input.type === 'short' ? 'short' : 'creative'}",
+    const exampleItem = isOnlyMcq
+      ? `{
+      "type": "mcq",
+      "mcqQuestion": "পাঠ্যবই ভিত্তিক প্রশ্ন?",
+      "optA": "অপশন ক",
+      "optB": "অপশন খ",
+      "optC": "অপশন গ",
+      "optD": "অপশন ঘ",
+      "formattedText": "পাঠ্যবই ভিত্তিক প্রশ্ন?\\n(ক) অপশন ক  (খ) অপশন খ\\n(গ) অপশন গ  (ঘ) অপশন ঘ"${answerJsonField}
+    }`
+      : isOnlyShort
+      ? `{
+      "type": "short",
+      "shortText": "জ্ঞান বা অনুধাবনমূলক সংক্ষিপ্ত প্রশ্ন? [২]",
+      "formattedText": "জ্ঞান বা অনুধাবনমূলক সংক্ষিপ্ত প্রশ্ন? [২]"${answerJsonField}
+    }`
+      : `{
+      "type": "creative",
       "stimulus": "সাহিত্যিক দৃশ্যকল্প বা উদ্দীপক...",
       "qA": "জ্ঞানমূলক প্রশ্ন?",
       "qB": "‘উদ্ধৃত চরণ/উক্তি’ — ব্যাখ্যা করো।",
       "qC": "উদ্দীপকের সাথে পাঠ্য রচনার সাদৃশ্য ব্যাখ্যা করো।",
       "qD": "উদ্দীপক ও পাঠ্য রচনার আলোকে মন্তব্যটি বিশ্লেষণ করো।",
       "formattedText": "উদ্দীপকের দৃশ্যকল্প...\\nক. জ্ঞানমূলক প্রশ্ন? [১]\\nখ. ‘উদ্ধৃত চরণ’ — ব্যাখ্যা করো। [২]\\nগ. সাদৃশ্য ব্যাখ্যা করো। [৩]\\nঘ. বিশ্লেষণ করো। [৪]"${answerJsonField}
-    }
+    }`;
+
+    prompt = `তুমি বাংলাদেশের জাতীয় শিক্ষাক্রম ও পাঠ্যপুস্তক বোর্ড (NCTB)-এর বাংলা ১ম পত্র (সাহিত্য) বিষয়ের একজন প্রধান পরীক্ষক ও সিনিয়র প্রশ্নপ্রণেতা।
+প্রতিষ্ঠান: "${input.institutionName || 'টপ গ্রেড টিউটোরিয়ালস'}"
+শ্রেণি: ${input.classId} শ্রেণি
+বিষয়: ${input.subject} (বাংলা প্রথম পত্র)
+${chapterText}
+প্রশ্নের ধরণ: ${modeLabel}
+মোট প্রশ্নের সংখ্যা: ${input.count} টি
+
+কঠোর ও অলঙ্ঘনীয় NCTB বাংলা ১ম পত্র নিয়মাবলী:
+${typeRules.map((r, i) => `${i + 1}. ${r}`).join('\n')}
+
+Output strictly in JSON format (no markdown backticks):
+{
+  "questions": [
+    ${exampleItem}
   ]
 }`;
   } else {
@@ -414,7 +521,10 @@ Output strictly in JSON format (no markdown backticks):
     includeDiagrams: shouldIncludeDiagrams,
     diagramQuestionTypes: input.diagramQuestionTypes,
     isEnglish: isEng,
-    singleTypeOnly: boardItems ? 'mixed' : input.type,
+    requestedTypes: requestedBoardCounts,
+    singleTypeOnly: boardItems
+      ? (allowedBoardTypes.length === 1 ? allowedBoardTypes[0] : 'mixed')
+      : input.type,
     focusInstruction: input.focusInstruction || '',
     includeAnswers: shouldIncludeAnswers,
   });
@@ -518,9 +628,18 @@ Output strictly in JSON format (no markdown backticks):
     const parsed = JSON.parse(clean);
     const rawItems: any[] = Array.isArray(parsed?.questions) ? parsed.questions : [];
 
-    // Filter strictly to requested type (when single type and not multi-item board selection) and exact requested count
+    // Filter strictly to requested type(s) and exact requested counts (including boardItems!)
+    const allowedBoardTypeSet = boardItems ? new Set(allowedBoardTypes) : null;
     const typeFiltered = (!boardItems && input.type !== 'mixed'
       ? rawItems.filter(q => q && (q.type === input.type || !q.type)).map(q => ({ ...q, type: input.type }))
+      : boardItems && allowedBoardTypeSet
+      ? rawItems
+          .filter(Boolean)
+          .filter(q => !q.type || allowedBoardTypeSet.has(q.type))
+          .map(q => ({
+            ...q,
+            type: q.type || (allowedBoardTypes.length === 1 ? allowedBoardTypes[0] : 'creative'),
+          }))
       : rawItems.filter(Boolean)
     );
 
@@ -549,11 +668,34 @@ Output strictly in JSON format (no markdown backticks):
         })
       : typeFiltered;
 
-    const filteredItems = (dedupedItems.length > 0 ? dedupedItems : typeFiltered).slice(0, totalExpectedCount);
+    const candidateItems = dedupedItems.length > 0 ? dedupedItems : typeFiltered;
+    const filteredItems = boardItems && requestedBoardCounts
+      ? (() => {
+          const remaining = { ...requestedBoardCounts };
+          const out: any[] = [];
+          for (const item of candidateItems) {
+            const t: 'creative' | 'short' | 'mcq' =
+              allowedBoardTypes.length === 1
+                ? allowedBoardTypes[0]
+                : item.type === 'mcq'
+                ? 'mcq'
+                : item.type === 'short'
+                ? 'short'
+                : 'creative';
+            if ((remaining[t] || 0) <= 0) continue;
+            remaining[t] = (remaining[t] || 0) - 1;
+            out.push({ ...item, type: t });
+            if (out.length >= totalExpectedCount) break;
+          }
+          return out.length > 0 ? out : candidateItems.slice(0, totalExpectedCount);
+        })()
+      : candidateItems.slice(0, totalExpectedCount);
 
     const mappedItems: GeneratedQuestionItem[] = filteredItems.map((q: any) => {
       const normalizedType: 'creative' | 'short' | 'mcq' =
-        !boardItems && category === 'bangla_2nd'
+        boardItems && allowedBoardTypes.length === 1
+          ? allowedBoardTypes[0]
+          : !boardItems && category === 'bangla_2nd'
           ? (q.type === 'mcq' || input.type === 'mcq' ? 'mcq' : 'short')
           : !boardItems && input.type !== 'mixed'
           ? input.type
@@ -566,11 +708,13 @@ Output strictly in JSON format (no markdown backticks):
       let fText = q.formattedText || '';
       if (!fText) {
         if (normalizedType === 'creative') {
-          const qA = q.qA?.includes('[') ? q.qA : `${q.qA || ''} [১]`;
-          const qB = q.qB?.includes('[') ? q.qB : `${q.qB || ''} [২]`;
-          const qC = q.qC?.includes('[') ? q.qC : `${q.qC || ''} [৩]`;
-          const qD = q.qD?.includes('[') ? q.qD : `${q.qD || ''} [৪]`;
-          fText = `${q.stimulus || ''}\nক. ${qA}\nখ. ${qB}\nগ. ${qC}\nঘ. ${qD}`.trim();
+          const isDescriptiveOnly = allBoardCreativeAreDescriptive || (hasDescriptiveBoardItem && !q.qC && !q.qD);
+          const subLines: string[] = [];
+          if (q.qA) subLines.push(`ক. ${q.qA.includes('[') ? q.qA : `${q.qA} [${isDescriptiveOnly ? '২' : '১'}]`}`);
+          if (q.qB) subLines.push(`খ. ${q.qB.includes('[') ? q.qB : `${q.qB} [${isDescriptiveOnly ? '৮' : '২'}]`}`);
+          if (!isDescriptiveOnly && q.qC) subLines.push(`গ. ${q.qC.includes('[') ? q.qC : `${q.qC} [৩]`}`);
+          if (!isDescriptiveOnly && q.qD) subLines.push(`ঘ. ${q.qD.includes('[') ? q.qD : `${q.qD} [৪]`}`);
+          fText = [q.stimulus || '', ...subLines].filter(Boolean).join('\n').trim();
         } else if (normalizedType === 'mcq') {
           fText = `${q.mcqQuestion || ''}\n(ক) ${q.optA || ''}  (খ) ${q.optB || ''}\n(গ) ${q.optC || ''}  (ঘ) ${q.optD || ''}`.trim();
         } else {

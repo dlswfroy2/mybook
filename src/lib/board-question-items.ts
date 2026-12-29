@@ -43,6 +43,14 @@ export const BOARD_ITEMS_BY_CATEGORY: Partial<Record<SubjectCategory, BoardQuest
       itemType: 'short',
       defaultCount: 5,
     },
+    {
+      id: 'b1_descriptive',
+      serial: '৫',
+      label: 'বর্ণনামূলক প্রশ্ন (ক - ২, খ - ৮ = ১০)',
+      promptDirective: 'বাংলা ১ম পত্রের বর্ণনামূলক প্রশ্ন (ঠিক ২টি উপ-প্রশ্ন: ক. [২] সংক্ষিপ্ত জ্ঞান/অনুধাবন প্রশ্ন এবং খ. [৮] গভীর বিশ্লেষণধর্মী ও বিস্তারিত বর্ণনামূলক প্রশ্ন — মোট ১০ নম্বর)। কোনো গ., ঘ., ৪-অংশের সৃজনশীল (CQ) বা বহুনির্বাচনী (MCQ) প্রশ্ন তৈরি করবে না!',
+      itemType: 'creative',
+      defaultCount: 1,
+    },
   ],
   bangla_2nd: [
     {
