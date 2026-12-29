@@ -34,7 +34,8 @@ import {
   Eye,
   Save,
   ShieldAlert,
-  AlertTriangle
+  AlertTriangle,
+  ArrowRightLeft
 } from 'lucide-react';
 import { BoardPdfUploadDialog } from '@/components/question-bank/BoardPdfUploadDialog';
 import { AnswerSheetAiDialog } from '@/components/question-bank/AnswerSheetAiDialog';
@@ -57,6 +58,7 @@ import {
   addQuestionsToBank, 
   addQuestionsToBankAsync,
   updateQuestionInBank,
+  batchUpdateQuestionsChapterInBank,
   deleteQuestionFromBank, 
   syncBankWithServerDetailed,
   subscribeToBankQuestions,
@@ -637,6 +639,65 @@ function inferQuestionDifficulty(q: BankQuestion): 'easy' | 'medium' | 'hard' {
   return 'medium';
 }
 
+const AuditRowIssuesBar = React.memo(function AuditRowIssuesBar({
+  questionId,
+  currentChapter,
+  auditIssues,
+  canManage,
+  availableChapters,
+  onMoveToChapter,
+}: {
+  questionId: string;
+  currentChapter: string;
+  auditIssues?: QuestionAuditIssue[];
+  canManage: boolean;
+  availableChapters?: string[];
+  onMoveToChapter?: (id: string, chapter: string) => void;
+}) {
+  if (!auditIssues || auditIssues.length === 0) return null;
+  const wrongChapterIssue = auditIssues.find((i) => i.kind === 'wrong-chapter');
+  return (
+    <div className="mb-1.5 space-y-1" onClick={(e) => e.stopPropagation()}>
+      <div className="flex flex-wrap gap-1">
+        {auditIssues.map((iss, iIdx) => (
+          <span key={iIdx} className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-red-100 text-red-700 border border-red-400 text-[10px] font-black" title={iss.detail}>
+            ⚠️ {iss.label}{iss.suggestedChapter ? ` (সম্ভাব্য: ${iss.suggestedChapter})` : ''}
+          </span>
+        ))}
+      </div>
+      {canManage && wrongChapterIssue && onMoveToChapter && (
+        <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+          {wrongChapterIssue.suggestedChapter && (
+            <button
+              type="button"
+              onClick={() => onMoveToChapter(questionId, wrongChapterIssue.suggestedChapter!)}
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-100 hover:bg-amber-200 text-amber-950 border border-amber-400 text-[10px] font-black cursor-pointer"
+            >
+              <ArrowRightLeft className="w-3 h-3" />
+              সঠিক অধ্যায়ে পাঠান ({wrongChapterIssue.suggestedChapter})
+            </button>
+          )}
+          {availableChapters && availableChapters.length > 0 && (
+            <select
+              value=""
+              onChange={(e) => {
+                if (e.target.value) onMoveToChapter(questionId, e.target.value);
+              }}
+              className="h-6 rounded border border-red-300 bg-white px-1.5 text-[10px] font-bold text-slate-800"
+              title="অন্য যেকোনো অধ্যায়ে পাঠান"
+            >
+              <option value="">অন্য অধ্যায়ে পাঠান...</option>
+              {availableChapters.filter((ch) => ch !== currentChapter).map((ch) => (
+                <option key={ch} value={ch}>{ch}</option>
+              ))}
+            </select>
+          )}
+        </div>
+      )}
+    </div>
+  );
+});
+
 const McqBankTableRow = React.memo(function McqBankTableRow({
   q,
   displaySerial,
@@ -645,6 +706,8 @@ const McqBankTableRow = React.memo(function McqBankTableRow({
   onToggle,
   onDelete,
   auditIssues,
+  availableChapters,
+  onMoveToChapter,
 }: {
   q: BankQuestion;
   displaySerial?: number;
@@ -653,6 +716,8 @@ const McqBankTableRow = React.memo(function McqBankTableRow({
   onToggle: (id: string) => void;
   onDelete: (id: string) => void;
   auditIssues?: QuestionAuditIssue[];
+  availableChapters?: string[];
+  onMoveToChapter?: (id: string, chapter: string) => void;
 }) {
   const formattedMcq = React.useMemo(
     () => renderMcqFormatted(q.content, q.options, q.imageUrl, { isPreviewTable: true }),
@@ -673,15 +738,7 @@ const McqBankTableRow = React.memo(function McqBankTableRow({
         {toBengaliNumber(displaySerial ?? q.serialNo)}।
       </td>
       <td className="py-3 px-2 sm:px-4 border-r-2 border-black align-top text-xs sm:text-sm leading-relaxed min-w-0 bank-table-cell">
-        {auditIssues && auditIssues.length > 0 && (
-          <div className="mb-1.5 flex flex-wrap gap-1">
-            {auditIssues.map((iss, iIdx) => (
-              <span key={iIdx} className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-red-100 text-red-700 border border-red-400 text-[10px] font-black" title={iss.detail}>
-                ⚠️ {iss.label}{iss.suggestedChapter ? ` (সম্ভাব্য: ${iss.suggestedChapter})` : ''}
-              </span>
-            ))}
-          </div>
-        )}
+        <AuditRowIssuesBar questionId={q.id} currentChapter={q.chapter} auditIssues={auditIssues} canManage={canManage} availableChapters={availableChapters} onMoveToChapter={onMoveToChapter} />
         <div className={cn("font-medium math-rendered min-w-0", auditIssues && auditIssues.length > 0 ? "text-red-900" : "text-slate-900")}>
           {formattedMcq}
         </div>
@@ -711,6 +768,8 @@ const CreativeBankTableRow = React.memo(function CreativeBankTableRow({
   onToggle,
   onDelete,
   auditIssues,
+  availableChapters,
+  onMoveToChapter,
 }: {
   q: BankQuestion;
   displaySerial?: number;
@@ -720,6 +779,8 @@ const CreativeBankTableRow = React.memo(function CreativeBankTableRow({
   onToggle: (id: string) => void;
   onDelete: (id: string) => void;
   auditIssues?: QuestionAuditIssue[];
+  availableChapters?: string[];
+  onMoveToChapter?: (id: string, chapter: string) => void;
 }) {
   const formattedCq = React.useMemo(
     () => renderCreativeWithDiagram(q.content, subject, q.imageUrl),
@@ -740,15 +801,7 @@ const CreativeBankTableRow = React.memo(function CreativeBankTableRow({
         {toBengaliNumber(displaySerial ?? q.serialNo)}।
       </td>
       <td className="py-2.5 px-2 sm:px-4 border-r-2 border-black align-top text-xs sm:text-sm leading-relaxed min-w-0 bank-table-cell">
-        {auditIssues && auditIssues.length > 0 && (
-          <div className="mb-1.5 flex flex-wrap gap-1">
-            {auditIssues.map((iss, iIdx) => (
-              <span key={iIdx} className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-red-100 text-red-700 border border-red-400 text-[10px] font-black" title={iss.detail}>
-                ⚠️ {iss.label}{iss.suggestedChapter ? ` (সম্ভাব্য: ${iss.suggestedChapter})` : ''}
-              </span>
-            ))}
-          </div>
-        )}
+        <AuditRowIssuesBar questionId={q.id} currentChapter={q.chapter} auditIssues={auditIssues} canManage={canManage} availableChapters={availableChapters} onMoveToChapter={onMoveToChapter} />
         <div className={cn("font-medium min-w-0", auditIssues && auditIssues.length > 0 ? "text-red-900" : "text-slate-900")}>
           {formattedCq}
         </div>
@@ -777,6 +830,8 @@ const ShortBankTableRow = React.memo(function ShortBankTableRow({
   onToggle,
   onDelete,
   auditIssues,
+  availableChapters,
+  onMoveToChapter,
 }: {
   q: BankQuestion;
   displaySerial?: number;
@@ -785,6 +840,8 @@ const ShortBankTableRow = React.memo(function ShortBankTableRow({
   onToggle: (id: string) => void;
   onDelete: (id: string) => void;
   auditIssues?: QuestionAuditIssue[];
+  availableChapters?: string[];
+  onMoveToChapter?: (id: string, chapter: string) => void;
 }) {
   const formattedShortHtml = React.useMemo(
     () => formatContentWithBoardMarks(q.content, { isShortQuestion: true }),
@@ -805,15 +862,7 @@ const ShortBankTableRow = React.memo(function ShortBankTableRow({
         {toBengaliNumber(displaySerial ?? q.serialNo)}।
       </td>
       <td className="py-2.5 px-2 sm:px-4 border-r-2 border-black align-top text-xs sm:text-sm leading-relaxed min-w-0 bank-table-cell">
-        {auditIssues && auditIssues.length > 0 && (
-          <div className="mb-1.5 flex flex-wrap gap-1">
-            {auditIssues.map((iss, iIdx) => (
-              <span key={iIdx} className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-red-100 text-red-700 border border-red-400 text-[10px] font-black" title={iss.detail}>
-                ⚠️ {iss.label}{iss.suggestedChapter ? ` (সম্ভাব্য: ${iss.suggestedChapter})` : ''}
-              </span>
-            ))}
-          </div>
-        )}
+        <AuditRowIssuesBar questionId={q.id} currentChapter={q.chapter} auditIssues={auditIssues} canManage={canManage} availableChapters={availableChapters} onMoveToChapter={onMoveToChapter} />
         <div
           className={cn("font-medium math-rendered space-y-0.5 min-w-0", auditIssues && auditIssues.length > 0 ? "text-red-900" : "text-slate-900")}
           dangerouslySetInnerHTML={{ __html: formattedShortHtml }}
@@ -1659,6 +1708,33 @@ export default function QuestionBankPage() {
     });
     reloadQuestions();
     toast({ title: `${toBengaliNumber(idsToDelete.length)}টি ডুপ্লিকেট প্রশ্ন মুছে ফেলা হয়েছে` });
+  }, [db, reloadQuestions, toast]);
+
+  const suggestedChapterUpdates = useMemo(() => {
+    const list: Array<{ id: string; chapter: string }> = [];
+    auditResult.flaggedQuestions.forEach((item) => {
+      const wc = item.issues.find((i) => i.kind === 'wrong-chapter' && i.suggestedChapter);
+      if (wc?.suggestedChapter) {
+        list.push({ id: item.question.id, chapter: wc.suggestedChapter });
+      }
+    });
+    return list;
+  }, [auditResult.flaggedQuestions]);
+
+  const handleMoveSingleQuestionChapter = useCallback((id: string, chapter: string) => {
+    const updated = updateQuestionInBank(id, { chapter }, db);
+    if (updated) {
+      reloadQuestions();
+      toast({ title: `প্রশ্নটি "${chapter}" অধ্যায়ে পাঠানো হয়েছে ✓` });
+    }
+  }, [db, reloadQuestions, toast]);
+
+  const handleFixAllSuggestedChapters = useCallback(async (updates: Array<{ id: string; chapter: string }>) => {
+    if (updates.length === 0) return;
+    if (!confirm(`আপনি কি ${toBengaliNumber(updates.length)}টি প্রশ্নকে স্বয়ংক্রিয়ভাবে শনাক্ত করা সঠিক অধ্যায়ে পাঠাতে চান?`)) return;
+    const moved = await batchUpdateQuestionsChapterInBank(updates, db);
+    reloadQuestions();
+    toast({ title: `${toBengaliNumber(moved)}টি প্রশ্ন সঠিক অধ্যায়ে পাঠানো হয়েছে ✓` });
   }, [db, reloadQuestions, toast]);
 
   const handleUpdateQuestionFromAudit = useCallback((id: string, patch: Partial<Pick<BankQuestion, 'content' | 'options' | 'chapter'>>) => {
@@ -2846,6 +2922,7 @@ export default function QuestionBankPage() {
         onDeleteQuestion={handleDeleteQuestion}
         onDeleteExtraDuplicates={handleDeleteExtraDuplicates}
         onDeleteQuestionsBatch={handleDeleteQuestionsBatch}
+        onFixAllSuggestedChapters={handleFixAllSuggestedChapters}
         onUpdateQuestion={handleUpdateQuestionFromAudit}
       />
 
@@ -3387,6 +3464,17 @@ export default function QuestionBankPage() {
                 <span>যাচাই ফলাফল — প্রতিটি ক্যাটাগরিতে ক্লিক করে আলাদাভাবে দেখুন ও মুছুন:</span>
               </div>
               <div className="flex flex-wrap items-center gap-1.5">
+                {canDeleteQuestionBank && suggestedChapterUpdates.length > 0 && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={() => handleFixAllSuggestedChapters(suggestedChapterUpdates)}
+                    className="h-7 px-2.5 text-xs font-black bg-amber-500 hover:bg-amber-600 text-amber-950 gap-1"
+                  >
+                    <ArrowRightLeft className="w-3 h-3" />
+                    সঠিক অধ্যায়ে পাঠান ({toBengaliNumber(suggestedChapterUpdates.length)}টি)
+                  </Button>
+                )}
                 {canDeleteQuestionBank && extraDuplicateIds.length > 0 && (
                   <Button
                     type="button"
@@ -3514,6 +3602,8 @@ export default function QuestionBankPage() {
                     onToggle={toggleSelect}
                     onDelete={handleDeleteQuestion}
                     auditIssues={auditHighlightActive ? auditResult.issuesByQuestionId[q.id] : undefined}
+                    availableChapters={availableChapters}
+                    onMoveToChapter={handleMoveSingleQuestionChapter}
                   />
                 ))}
                 {visibleMcqQuestions.length > visibleMcqCount && (
@@ -3562,6 +3652,8 @@ export default function QuestionBankPage() {
                     onToggle={toggleSelect}
                     onDelete={handleDeleteQuestion}
                     auditIssues={auditHighlightActive ? auditResult.issuesByQuestionId[q.id] : undefined}
+                    availableChapters={availableChapters}
+                    onMoveToChapter={handleMoveSingleQuestionChapter}
                   />
                 ))}
                 {visibleCreativeQuestions.length > visibleCreativeCount && (
@@ -3609,6 +3701,8 @@ export default function QuestionBankPage() {
                     onToggle={toggleSelect}
                     onDelete={handleDeleteQuestion}
                     auditIssues={auditHighlightActive ? auditResult.issuesByQuestionId[q.id] : undefined}
+                    availableChapters={availableChapters}
+                    onMoveToChapter={handleMoveSingleQuestionChapter}
                   />
                 ))}
                 {visibleShortQuestions.length > visibleShortCount && (

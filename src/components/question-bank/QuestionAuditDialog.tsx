@@ -44,6 +44,7 @@ interface QuestionAuditDialogProps {
   onDeleteQuestion: (id: string) => void;
   onDeleteExtraDuplicates: (idsToDelete: string[]) => void;
   onDeleteQuestionsBatch: (idsToDelete: string[], label: string) => void;
+  onFixAllSuggestedChapters: (updates: Array<{ id: string; chapter: string }>) => void;
   onUpdateQuestion: (
     id: string,
     patch: Partial<Pick<BankQuestion, 'content' | 'options' | 'chapter'>>
@@ -76,6 +77,7 @@ export function QuestionAuditDialog({
   onDeleteQuestion,
   onDeleteExtraDuplicates,
   onDeleteQuestionsBatch,
+  onFixAllSuggestedChapters,
   onUpdateQuestion,
 }: QuestionAuditDialogProps) {
   const [filterTab, setFilterTab] = useState<FilterTab>('all');
@@ -85,6 +87,17 @@ export function QuestionAuditDialog({
   const [editChapter, setEditChapter] = useState('');
 
   const { summary, flaggedQuestions, duplicateGroups } = auditResult;
+
+  const suggestedChapterUpdates = useMemo(() => {
+    const list: Array<{ id: string; chapter: string }> = [];
+    flaggedQuestions.forEach((item) => {
+      const wc = item.issues.find((i) => i.kind === 'wrong-chapter' && i.suggestedChapter);
+      if (wc?.suggestedChapter) {
+        list.push({ id: item.question.id, chapter: wc.suggestedChapter });
+      }
+    });
+    return list;
+  }, [flaggedQuestions]);
 
   const extraDuplicateIds = useMemo(() => {
     const ids: string[] = [];
@@ -150,6 +163,17 @@ export function QuestionAuditDialog({
             </div>
             {canManage && (
               <div className="flex flex-wrap items-center gap-1.5">
+                {suggestedChapterUpdates.length > 0 && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={() => onFixAllSuggestedChapters(suggestedChapterUpdates)}
+                    className="bg-amber-400 text-amber-950 hover:bg-amber-300 font-black text-xs h-9 px-3 rounded-xl shadow-md gap-1.5"
+                  >
+                    <ArrowRightLeft className="h-4 w-4" />
+                    সঠিক অধ্যায়ে পাঠান ({toBengaliNumber(suggestedChapterUpdates.length)}টি)
+                  </Button>
+                )}
                 {extraDuplicateIds.length > 0 && (
                   <Button
                     type="button"

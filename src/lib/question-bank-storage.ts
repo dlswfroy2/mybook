@@ -912,6 +912,50 @@ export function updateQuestionInBank(
   return updatedItem;
 }
 
+export async function batchUpdateQuestionsChapterInBank(
+  updates: Array<{ id: string; chapter: string }>,
+  providedDb?: Firestore | null
+): Promise<number> {
+  if (typeof window === 'undefined' || updates.length === 0) return 0;
+  const updateMap = new Map(updates.map((u) => [u.id, u.chapter]));
+  const existing = getBankQuestions();
+  const nowIso = new Date().toISOString();
+  const updatedItems: BankQuestion[] = [];
+
+  const nextList = existing.map((q) => {
+    const newChapter = updateMap.get(q.id);
+    if (!newChapter || q.chapter === newChapter) return q;
+    const updated = { ...q, chapter: newChapter, updatedAt: nowIso };
+    updatedItems.push(updated);
+    return updated;
+  });
+
+  if (updatedItems.length === 0) return 0;
+  saveLocalBankQuestions(nextList);
+
+  fetch('/api/question-bank', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ questions: updatedItems }),
+  }).catch(() => {});
+
+  const db = getQuestionBankDb(providedDb);
+  if (db && isFirebaseUserSignedIn()) {
+    for (let i = 0; i < updatedItems.length; i += 400) {
+      const chunk = updatedItems.slice(i, i + 400);
+      const batch = writeBatch(db);
+      chunk.forEach((item) => {
+        batch.set(doc(db, CLOUD_COLLECTION, toCloudDocId(item.id)), toCloudDocPayload(item), { merge: true });
+      });
+      batch.commit().catch((err) => {
+        console.warn('[QuestionBank] Cloud batch chapter update failed:', err);
+      });
+    }
+  }
+
+  return updatedItems.length;
+}
+
 export function deleteQuestionFromBank(
   id: string,
   providedDb?: Firestore | null
