@@ -32,10 +32,14 @@ import {
   Pencil,
   X,
   Eye,
-  Save
+  Save,
+  ShieldAlert,
+  AlertTriangle
 } from 'lucide-react';
 import { BoardPdfUploadDialog } from '@/components/question-bank/BoardPdfUploadDialog';
 import { AnswerSheetAiDialog } from '@/components/question-bank/AnswerSheetAiDialog';
+import { QuestionAuditDialog } from '@/components/question-bank/QuestionAuditDialog';
+import { auditBankQuestions, QuestionAuditIssue } from '@/lib/question-bank-audit';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -640,6 +644,7 @@ const McqBankTableRow = React.memo(function McqBankTableRow({
   canManage,
   onToggle,
   onDelete,
+  auditIssues,
 }: {
   q: BankQuestion;
   displaySerial?: number;
@@ -647,6 +652,7 @@ const McqBankTableRow = React.memo(function McqBankTableRow({
   canManage: boolean;
   onToggle: (id: string) => void;
   onDelete: (id: string) => void;
+  auditIssues?: QuestionAuditIssue[];
 }) {
   const formattedMcq = React.useMemo(
     () => renderMcqFormatted(q.content, q.options, q.imageUrl, { isPreviewTable: true }),
@@ -659,14 +665,24 @@ const McqBankTableRow = React.memo(function McqBankTableRow({
       style={{ contentVisibility: 'auto', containIntrinsicSize: 'auto 120px' }}
       className={cn(
         "border-b border-black hover:bg-indigo-50/40 cursor-pointer select-none",
-        isChecked && "bg-indigo-50/70"
+        isChecked && "bg-indigo-50/70",
+        auditIssues && auditIssues.length > 0 && "bg-rose-50/90 hover:bg-rose-100/70"
       )}
     >
-      <td className="text-center font-bold text-xs sm:text-base py-3 px-1 sm:px-2 border-r-2 border-black align-top">
+      <td className={cn("text-center font-bold text-xs sm:text-base py-3 px-1 sm:px-2 border-r-2 border-black align-top", auditIssues && auditIssues.length > 0 && "text-red-700 bg-rose-100/70")}>
         {toBengaliNumber(displaySerial ?? q.serialNo)}।
       </td>
       <td className="py-3 px-2 sm:px-4 border-r-2 border-black align-top text-xs sm:text-sm leading-relaxed min-w-0 bank-table-cell">
-        <div className="font-medium text-slate-900 math-rendered min-w-0">
+        {auditIssues && auditIssues.length > 0 && (
+          <div className="mb-1.5 flex flex-wrap gap-1">
+            {auditIssues.map((iss, iIdx) => (
+              <span key={iIdx} className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-red-100 text-red-700 border border-red-400 text-[10px] font-black" title={iss.detail}>
+                ⚠️ {iss.label}{iss.suggestedChapter ? ` (সম্ভাব্য: ${iss.suggestedChapter})` : ''}
+              </span>
+            ))}
+          </div>
+        )}
+        <div className={cn("font-medium math-rendered min-w-0", auditIssues && auditIssues.length > 0 ? "text-red-900" : "text-slate-900")}>
           {formattedMcq}
         </div>
         <QuestionRowMeta q={q} canManage={canManage} onDelete={onDelete} />
@@ -694,6 +710,7 @@ const CreativeBankTableRow = React.memo(function CreativeBankTableRow({
   canManage,
   onToggle,
   onDelete,
+  auditIssues,
 }: {
   q: BankQuestion;
   displaySerial?: number;
@@ -702,6 +719,7 @@ const CreativeBankTableRow = React.memo(function CreativeBankTableRow({
   canManage: boolean;
   onToggle: (id: string) => void;
   onDelete: (id: string) => void;
+  auditIssues?: QuestionAuditIssue[];
 }) {
   const formattedCq = React.useMemo(
     () => renderCreativeWithDiagram(q.content, subject, q.imageUrl),
@@ -714,14 +732,24 @@ const CreativeBankTableRow = React.memo(function CreativeBankTableRow({
       style={{ contentVisibility: 'auto', containIntrinsicSize: 'auto 140px' }}
       className={cn(
         "border-b border-black hover:bg-indigo-50/40 cursor-pointer select-none",
-        isChecked && "bg-indigo-50/70"
+        isChecked && "bg-indigo-50/70",
+        auditIssues && auditIssues.length > 0 && "bg-rose-50/90 hover:bg-rose-100/70"
       )}
     >
-      <td className="text-center font-bold text-xs sm:text-base py-3 px-1 sm:px-2 border-r-2 border-black align-top">
+      <td className={cn("text-center font-bold text-xs sm:text-base py-3 px-1 sm:px-2 border-r-2 border-black align-top", auditIssues && auditIssues.length > 0 && "text-red-700 bg-rose-100/70")}>
         {toBengaliNumber(displaySerial ?? q.serialNo)}।
       </td>
       <td className="py-2.5 px-2 sm:px-4 border-r-2 border-black align-top text-xs sm:text-sm leading-relaxed min-w-0 bank-table-cell">
-        <div className="font-medium text-slate-900 min-w-0">
+        {auditIssues && auditIssues.length > 0 && (
+          <div className="mb-1.5 flex flex-wrap gap-1">
+            {auditIssues.map((iss, iIdx) => (
+              <span key={iIdx} className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-red-100 text-red-700 border border-red-400 text-[10px] font-black" title={iss.detail}>
+                ⚠️ {iss.label}{iss.suggestedChapter ? ` (সম্ভাব্য: ${iss.suggestedChapter})` : ''}
+              </span>
+            ))}
+          </div>
+        )}
+        <div className={cn("font-medium min-w-0", auditIssues && auditIssues.length > 0 ? "text-red-900" : "text-slate-900")}>
           {formattedCq}
         </div>
         <QuestionRowMeta q={q} canManage={canManage} onDelete={onDelete} />
@@ -748,6 +776,7 @@ const ShortBankTableRow = React.memo(function ShortBankTableRow({
   canManage,
   onToggle,
   onDelete,
+  auditIssues,
 }: {
   q: BankQuestion;
   displaySerial?: number;
@@ -755,6 +784,7 @@ const ShortBankTableRow = React.memo(function ShortBankTableRow({
   canManage: boolean;
   onToggle: (id: string) => void;
   onDelete: (id: string) => void;
+  auditIssues?: QuestionAuditIssue[];
 }) {
   const formattedShortHtml = React.useMemo(
     () => formatContentWithBoardMarks(q.content, { isShortQuestion: true }),
@@ -767,15 +797,25 @@ const ShortBankTableRow = React.memo(function ShortBankTableRow({
       style={{ contentVisibility: 'auto', containIntrinsicSize: 'auto 100px' }}
       className={cn(
         "border-b border-black hover:bg-indigo-50/40 cursor-pointer select-none",
-        isChecked && "bg-indigo-50/70"
+        isChecked && "bg-indigo-50/70",
+        auditIssues && auditIssues.length > 0 && "bg-rose-50/90 hover:bg-rose-100/70"
       )}
     >
-      <td className="text-center font-bold text-xs sm:text-base py-3 px-1 sm:px-2 border-r-2 border-black align-top">
+      <td className={cn("text-center font-bold text-xs sm:text-base py-3 px-1 sm:px-2 border-r-2 border-black align-top", auditIssues && auditIssues.length > 0 && "text-red-700 bg-rose-100/70")}>
         {toBengaliNumber(displaySerial ?? q.serialNo)}।
       </td>
       <td className="py-2.5 px-2 sm:px-4 border-r-2 border-black align-top text-xs sm:text-sm leading-relaxed min-w-0 bank-table-cell">
+        {auditIssues && auditIssues.length > 0 && (
+          <div className="mb-1.5 flex flex-wrap gap-1">
+            {auditIssues.map((iss, iIdx) => (
+              <span key={iIdx} className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-red-100 text-red-700 border border-red-400 text-[10px] font-black" title={iss.detail}>
+                ⚠️ {iss.label}{iss.suggestedChapter ? ` (সম্ভাব্য: ${iss.suggestedChapter})` : ''}
+              </span>
+            ))}
+          </div>
+        )}
         <div
-          className="font-medium text-slate-900 math-rendered space-y-0.5 min-w-0"
+          className={cn("font-medium math-rendered space-y-0.5 min-w-0", auditIssues && auditIssues.length > 0 ? "text-red-900" : "text-slate-900")}
           dangerouslySetInnerHTML={{ __html: formattedShortHtml }}
         />
         {q.imageUrl && (
@@ -1126,6 +1166,8 @@ export default function QuestionBankPage() {
   const [cloudSyncLive, setCloudSyncLive] = useState<boolean | null>(null);
   const [boardPdfModalOpen, setBoardPdfModalOpen] = useState(false);
   const [answerSheetModalOpen, setAnswerSheetModalOpen] = useState(false);
+  const [auditModalOpen, setAuditModalOpen] = useState(false);
+  const [auditHighlightActive, setAuditHighlightActive] = useState(false);
   const [includeBoardTagInPrint, setIncludeBoardTagInPrint] = useState(false);
   const [lectureSheetModalOpen, setLectureSheetModalOpen] = useState(false);
   const [lectureSheetIncludeRules, setLectureSheetIncludeRules] = useState(false);
@@ -1425,6 +1467,20 @@ export default function QuestionBankPage() {
       .sort((a, b) => a.serialNo - b.serialNo);
   }, [filteredQuestions]);
 
+  const auditScopedQuestions = useMemo(() => {
+    if (activeTab === 'mcq') return mcqQuestions;
+    if (activeTab === 'creative') return creativeQuestions;
+    if (activeTab === 'short') return shortQuestions;
+    return [...mcqQuestions, ...creativeQuestions, ...shortQuestions];
+  }, [activeTab, mcqQuestions, creativeQuestions, shortQuestions]);
+
+  const auditResult = useMemo(() => {
+    return auditBankQuestions(auditScopedQuestions, {
+      availableChapters,
+      selectedChapter,
+    });
+  }, [auditScopedQuestions, availableChapters, selectedChapter]);
+
   // Selected questions grouped by subject (first-selected subject first), preserving exact selection order
   const selectedSubjectGroups = useMemo(() => {
     const qMap = new Map(questions.map(q => [q.id, q]));
@@ -1536,6 +1592,27 @@ export default function QuestionBankPage() {
   };
 
   // Delete handler
+  const handleDeleteExtraDuplicates = useCallback((idsToDelete: string[]) => {
+    if (idsToDelete.length === 0) return;
+    if (!confirm(`আপনি কি অতিরিক্ত ${toBengaliNumber(idsToDelete.length)}টি ডুপ্লিকেট প্রশ্ন (প্রতি গ্রুপে ১টি রেখে) মুছে ফেলতে চান?`)) return;
+    idsToDelete.forEach((id) => deleteQuestionFromBank(id, db));
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      idsToDelete.forEach((id) => next.delete(id));
+      return next;
+    });
+    reloadQuestions();
+    toast({ title: `${toBengaliNumber(idsToDelete.length)}টি ডুপ্লিকেট প্রশ্ন মুছে ফেলা হয়েছে` });
+  }, [db, reloadQuestions, toast]);
+
+  const handleUpdateQuestionFromAudit = useCallback((id: string, patch: Partial<Pick<BankQuestion, 'content' | 'options' | 'chapter'>>) => {
+    const updated = updateQuestionInBank(id, patch, db);
+    if (updated) {
+      reloadQuestions();
+      toast({ title: 'প্রশ্নটি সফলভাবে আপডেট করা হয়েছে ✓' });
+    }
+  }, [db, reloadQuestions, toast]);
+
   const handleDeleteQuestion = useCallback((id: string) => {
     if (confirm('আপনি কি এই প্রশ্নটি প্রশ্নব্যাংক থেকে মুছে ফেলতে চান?')) {
       deleteQuestionFromBank(id, db);
@@ -2703,7 +2780,19 @@ export default function QuestionBankPage() {
         </Dialog>
 
         {/* Global Print Stylesheet: Crisp pure #000000 high-ink print, sharp diagrams & custom font */}
-        <style dangerouslySetInnerHTML={{ __html: `
+        <QuestionAuditDialog
+        open={auditModalOpen}
+        onOpenChange={setAuditModalOpen}
+        auditResult={auditResult}
+        scopeLabel={`${selectedClass}ম শ্রেণি • ${selectedSubject} • ${selectedChapter === 'all' ? 'সকল অধ্যায়' : selectedChapter}`}
+        availableChapters={availableChapters}
+        canManage={canDeleteQuestionBank}
+        onDeleteQuestion={handleDeleteQuestion}
+        onDeleteExtraDuplicates={handleDeleteExtraDuplicates}
+        onUpdateQuestion={handleUpdateQuestionFromAudit}
+      />
+
+      <style dangerouslySetInnerHTML={{ __html: `
           .print-page-container svg, .print-diagram-img {
             filter: contrast(1.45) brightness(0.95);
           }
@@ -2912,6 +3001,30 @@ export default function QuestionBankPage() {
               <span className="truncate">লেকচার শিট তৈরি {selectedIds.size > 0 ? `(${toBengaliNumber(selectedIds.size)})` : ''}</span>
             </Button>
             )}
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setAuditHighlightActive(true);
+                setAuditModalOpen(true);
+              }}
+              className={cn(
+                "font-black text-[10.5px] sm:text-xs h-8 px-2 sm:px-3 gap-1 sm:gap-1.5 shadow-2xs w-full sm:w-auto justify-center overflow-hidden",
+                auditResult.summary.totalFlagged > 0
+                  ? "bg-rose-50 text-red-700 border-red-400 hover:bg-rose-100"
+                  : "bg-white text-slate-700 border-slate-300 hover:bg-slate-50"
+              )}
+              title="ডুপ্লিকেট প্রশ্ন, উদ্দীপক/চিত্র/অপশন বা লেখার ভুল এবং অন্য অধ্যায়ের প্রশ্ন যাচাই করুন"
+            >
+              <ShieldAlert className="w-3.5 h-3.5 text-red-600 shrink-0" />
+              <span className="truncate">ডুপ্লিকেট ও ভুল চেক</span>
+              {auditResult.summary.totalFlagged > 0 && (
+                <span className="px-1.5 py-0 rounded bg-red-600 text-white text-[10px] font-black shrink-0">
+                  {toBengaliNumber(auditResult.summary.totalFlagged)}
+                </span>
+              )}
+            </Button>
             {canUseAnswerSheetAi && (
             <Button
               onClick={() => setAnswerSheetModalOpen(true)}
@@ -3199,6 +3312,36 @@ export default function QuestionBankPage() {
           </div>
         </div>
 
+        {auditHighlightActive && (
+          <div className="p-3 sm:p-4 rounded-xl border-2 border-red-500 bg-rose-50 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2 text-xs sm:text-sm font-black text-red-700">
+              <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
+              <span>
+                যাচাই ফলাফল: ডুপ্লিকেট {toBengaliNumber(auditResult.summary.duplicateQuestionsCount)}টি • উদ্দীপক/অংশ নেই {toBengaliNumber(auditResult.summary.missingStimulusCount + auditResult.summary.missingSubquestionsCount)}টি • চিত্র নেই {toBengaliNumber(auditResult.summary.missingDiagramCount)}টি • অপশন নেই {toBengaliNumber(auditResult.summary.missingOptionsCount)}টি • একাধিক সংক্ষিপ্ত {toBengaliNumber(auditResult.summary.multipleShortCount)}টি • লেখার ভুল {toBengaliNumber(auditResult.summary.textErrorCount)}টি • অন্য অধ্যায় {toBengaliNumber(auditResult.summary.wrongChapterCount)}টি
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => setAuditModalOpen(true)}
+                className="h-7 px-2.5 text-xs font-black bg-red-600 hover:bg-red-700 text-white"
+              >
+                বিস্তারিত দেখুন
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => setAuditHighlightActive(false)}
+                className="h-7 px-2 text-xs font-bold border-red-300 text-red-700 bg-white"
+              >
+                বন্ধ করুন
+              </Button>
+            </div>
+          </div>
+        )}
+
         {/* No questions empty state */}
         {filteredQuestions.length === 0 && (
           <div className="text-center py-16 bg-white rounded-2xl border-2 border-dashed border-slate-300 space-y-3">
@@ -3254,6 +3397,7 @@ export default function QuestionBankPage() {
                     canManage={canDeleteQuestionBank}
                     onToggle={toggleSelect}
                     onDelete={handleDeleteQuestion}
+                    auditIssues={auditHighlightActive ? auditResult.issuesByQuestionId[q.id] : undefined}
                   />
                 ))}
                 {mcqQuestions.length > visibleMcqCount && (
@@ -3301,6 +3445,7 @@ export default function QuestionBankPage() {
                     canManage={canDeleteQuestionBank}
                     onToggle={toggleSelect}
                     onDelete={handleDeleteQuestion}
+                    auditIssues={auditHighlightActive ? auditResult.issuesByQuestionId[q.id] : undefined}
                   />
                 ))}
                 {creativeQuestions.length > visibleCreativeCount && (
@@ -3347,6 +3492,7 @@ export default function QuestionBankPage() {
                     canManage={canDeleteQuestionBank}
                     onToggle={toggleSelect}
                     onDelete={handleDeleteQuestion}
+                    auditIssues={auditHighlightActive ? auditResult.issuesByQuestionId[q.id] : undefined}
                   />
                 ))}
                 {shortQuestions.length > visibleShortCount && (
