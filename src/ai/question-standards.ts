@@ -430,27 +430,46 @@ CRITICAL ILLUSTRATION RULES (MUST OBEY 100%):
    - Never cross pointer lines. Keep everything inside viewBox 0..380 x 0..230.`;
 
   const availableKeys = getAvailableApiKeys();
-  const preferredModels = [
-    'googleai/gemini-flash-latest',
-    'googleai/gemini-3-flash-preview',
+  const diagramCandidates: Array<{
+    model: string;
+    timeoutMs: number;
+    extraConfig?: Record<string, unknown>;
+  }> = [
+    {
+      model: 'googleai/gemini-3.1-flash-lite',
+      timeoutMs: 12000,
+    },
+    {
+      model: 'googleai/gemini-3-flash-preview',
+      timeoutMs: 15000,
+      extraConfig: { thinkingConfig: { thinkingLevel: 'minimal' } },
+    },
+    {
+      model: 'googleai/gemini-flash-lite-latest',
+      timeoutMs: 18000,
+    },
   ];
 
   for (const key of availableKeys) {
-    for (const model of preferredModels) {
+    for (const candidate of diagramCandidates) {
       let timer: ReturnType<typeof setTimeout> | undefined;
       try {
-        const client = createAiClient(key, model);
+        const client = createAiClient(key, candidate.model);
         const resp: any = await Promise.race([
           client.generate({
-            model,
+            model: candidate.model,
             prompt: diagramPrompt,
             config: {
               maxOutputTokens: 4096,
               temperature: 0.2,
-            },
+              ...(candidate.extraConfig || {}),
+            } as any,
           }),
           new Promise((_, reject) => {
-            timer = setTimeout(() => reject(new Error('Diagram timeout')), 10000);
+            timer = setTimeout(
+              () => reject(new Error(`Diagram timeout after ${candidate.timeoutMs}ms`)),
+              candidate.timeoutMs
+            );
           }),
         ]);
         const text = (resp?.text || '').replace(/```(?:svg|xml)?|```/gi, '').trim();
@@ -458,8 +477,9 @@ CRITICAL ILLUSTRATION RULES (MUST OBEY 100%):
           const matchedSvg = text.match(/<svg[\s\S]*?<\/svg>/i)![0];
           return isBio ? sanitizeBiologySvg(matchedSvg) : matchedSvg;
         }
-      } catch {
-        // try next model/key
+        console.warn(`[diagram] Rejected non-detailed SVG from ${candidate.model} (len=${text.length})`);
+      } catch (err: any) {
+        console.warn(`[diagram] Failed on ${candidate.model}: ${err?.message || err}`);
       } finally {
         if (timer) clearTimeout(timer);
       }
