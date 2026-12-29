@@ -512,6 +512,7 @@ Output strictly in valid JSON only (no markdown code fences around the JSON, and
 
 export interface QuestionTypeCounts {
   creative?: number;
+  descriptive?: number;
   short?: number;
   mcq?: number;
   knowledge?: number;
@@ -564,14 +565,14 @@ export interface ExpandLectureContentInput {
 
 export interface AssistantQuestionItem {
   type: 'creative' | 'short' | 'mcq';
-  subCategory: 'creative' | 'short' | 'mcq' | 'knowledge' | 'fillInBlanks';
+  subCategory: 'creative' | 'descriptive' | 'short' | 'mcq' | 'knowledge' | 'fillInBlanks';
   topicTitle?: string;
   content: string;
   answer?: string;
   imageUrl?: string;
 }
 
-type QuestionSubCategory = 'creative' | 'short' | 'mcq' | 'knowledge' | 'fillInBlanks';
+type QuestionSubCategory = 'creative' | 'descriptive' | 'short' | 'mcq' | 'knowledge' | 'fillInBlanks';
 
 function stripAnswersFromText(txt: string): string {
   if (!txt) return '';
@@ -739,6 +740,7 @@ function buildCategoryPrompt(
   const isLanguage = isEng || category === 'bangla_1st' || category === 'bangla_2nd';
   const targetMap: Record<QuestionSubCategory, 'creative' | 'short' | 'mcq'> = {
     creative: 'creative',
+    descriptive: 'creative',
     short: 'short',
     mcq: 'mcq',
     knowledge: 'short',
@@ -778,13 +780,21 @@ function buildCategoryPrompt(
       return `শুধুমাত্র গণিত সৃজনশীল প্রশ্ন (CQ) তৈরি করবে। প্রতিটি প্রশ্নে বাস্তবসম্মত উদ্দীপক ও ঠিক ৩টি উপ-প্রশ্ন ক., খ., গ. থাকবে (ক [২], খ [৪], গ [৪], কোনো ঘ থাকবে না)। উদাহরণ content:\n"উদ্দীপকের তথ্য বা সমীকরণ...\\nক. ... [২]\\nখ. ... [৪]\\nগ. ... [৪]"`;
     }
     if (category === 'bangla_1st') {
-      return `বাংলা ১ম পত্রের (সাহিত্য) সৃজনশীল প্রশ্ন (CQ) তৈরি করবে। নির্বাচিত গদ্য/পদ্য/উপন্যাস/নাটকের মূলভাব ও চরিত্র অনুযায়ী সাহিত্যিক দৃশ্যকল্পমূলক উদ্দীপক এবং নিচে ক. [১] (পাঠ্য তথ্য/শব্দার্থ), খ. [২] (চরণ/উক্তি ব্যাখ্যা), গ. [৩] (সাদৃশ্য/বৈসাদৃশ্য প্রয়োগ), ঘ. [৪] (তুলনামূলক বিশ্লেষণ) থাকবে।`;
+      return `শুধুমাত্র বাংলা ১ম পত্রের (সাহিত্য) সৃজনশীল প্রশ্ন (CQ) তৈরি করবে! নির্বাচিত গদ্য/পদ্য/উপন্যাস/নাটকের মূলভাব ও চরিত্র অনুযায়ী সাহিত্যিক দৃশ্যকল্পমূলক উদ্দীপক এবং নিচে ঠিক ৪টি উপ-প্রশ্ন ক. [১] (পাঠ্য তথ্য/শব্দার্থ), খ. [২] (চরণ/উক্তি ব্যাখ্যা), গ. [৩] (সাদৃশ্য/বৈসাদৃশ্য প্রয়োগ), ঘ. [৪] (তুলনামূলক বিশ্লেষণ) থাকবে। কঠোর নিষেধাজ্ঞা: কোনো অবস্থাতেই সংক্ষিপ্ত প্রশ্ন বা বহুনির্বাচনি (MCQ) তৈরি করবে না!`;
     }
     return `শুধুমাত্র সৃজনশীল প্রশ্ন (CQ) তৈরি করবে। প্রতিটি প্রশ্নের "content"-এ সরাসরি উদ্দীপক ("সৃজনশীল প্রশ্ন ১" বা "উদ্দীপক:" শিরোনাম ছাড়া) এবং নিচে আলাদা ৪টি লাইনে ক., খ., গ., ঘ. উপ-প্রশ্ন থাকবে। উদাহরণ content:\n"উদ্দীপকের দৃশ্যকল্প বা তথ্য...\\nক. জ্ঞানমূলক প্রশ্ন? [১]\\nখ. অনুধাবনমূলক প্রশ্ন? [২]\\nগ. প্রয়োগমূলক প্রশ্ন? [৩]\\nঘ. উচ্চতর দক্ষতামূলক প্রশ্ন? [৪]"`;
   })();
 
   const formatGuideMap: Record<QuestionSubCategory, string> = {
     creative: creativeGuideText,
+    descriptive: `【সর্বোচ্চ কঠোর নিয়ম — বাংলা ১ম পত্র বর্ণনামূলক প্রশ্ন (ক - ২, খ - ৮ = ১০)】:
+- শুধুমাত্র বাংলা ১ম পত্রের নির্বাচিত গদ্য/পদ্য/উপন্যাস/নাটক থেকে **ঠিক ${batchCount}টি বর্ণনামূলক প্রশ্ন** তৈরি করবে।
+- প্রতিটি প্রশ্নে প্রাসঙ্গিক মূল প্রসঙ্গ/উদ্দীপক (প্রয়োজনে) এবং নিচে **ঠিক ২টি উপ-প্রশ্ন** আলাদা লাইনে থাকবে:
+  * **ক.** [২ নম্বর] — পাঠ্যভিত্তিক সংক্ষিপ্ত জ্ঞান বা অনুধাবনমূলক প্রশ্ন।
+  * **খ.** [৮ নম্বর] — গভীর বিশ্লেষণধর্মী, তুলনামূলক ও বিস্তারিত বর্ণনামূলক রচনামূলক প্রশ্ন।
+- উদাহরণ content:
+  "মূল প্রসঙ্গ বা সাহিত্যিক দৃশ্যকল্প...\\nক. পাঠ্যভিত্তিক সংক্ষিপ্ত প্রশ্ন? [২]\\nখ. বিস্তারিত বিশ্লেষণধর্মী বর্ণনামূলক প্রশ্নটি আলোচনা করো। [৮]"
+- **কঠোর নিষেধাজ্ঞা:** কোনো অবস্থাতেই "গ." বা "ঘ." লিখবে না, ৪-অংশের সৃজনশীল (CQ), সাধারণ সংক্ষিপ্ত বা বহুনির্বাচনি (MCQ) প্রশ্ন তৈরি করবে না!`,
     short:
       category === 'english_1st'
         ? `Generate ONLY English 1st Paper Guided Writing / Information Transfer / Matching / Rearranging items (100% in English, no answers, no CQ, no MCQ).`
@@ -819,6 +829,7 @@ function buildCategoryPrompt(
 
   const singleTypeMap: Record<QuestionSubCategory, 'creative' | 'short' | 'mcq'> = {
     creative: 'creative',
+    descriptive: 'creative',
     short: 'short',
     mcq: 'mcq',
     knowledge: 'short',
@@ -847,6 +858,9 @@ function buildCategoryPrompt(
   • 【বাধ্যতামূলক ধাপে ধাপে লাইন বিন্যাস — কখনোই এক প্যারায় গাদাগাদি করবে না】:
     - প্রতিটি উপ-প্রশ্ন (ক., খ., গ., ঘ.) অবশ্যই আলাদা নতুন লাইন (\n) দিয়ে শুরু করবে।
     - গণিত বা গাণিতিক সমাধানের **প্রতিটি ধাপ, সমীকরণ, এবং শর্ত যাচাই (যেমন: "দেওয়া আছে, ...", "এখানে, ...", "যখন x = 1, ...", "যখন x = 2, ...", "অতএব, ...") অবশ্যই আলাদা আলাদা নতুন লাইনে (\n) লিখবে** — কখনোই সেমিকোলন (;) বা দাঁড়ি (।) দিয়ে একাধিক সমীকরণ বা শর্ত এক লাইনে পাশাপাশি বসাবে না!
+    - বর্ণনামূলক প্রশ্ন (বাংলা ১ম পত্র, ক=২ ও খ=৮):
+      * **ক (২ নম্বর):** ৩–৪টি সহজ ও সুনির্দিষ্ট বাক্যে মূল উত্তর ও ব্যাখ্যা।
+      * **খ (৮ নম্বর — পূর্ণাঙ্গ রচনামূলক হ্যান্ডনোট):** কখনোই শর্টকাট করবে না — স্পষ্ট ভূমিকা + কমপক্ষে ৪–৬টি সুগঠিত অনুচ্ছেদে (পাঠ্যবইয়ের তথ্য, চরিত্র/মূলভাব, উদ্ধৃতি ও যুক্তিসহ) বিস্তারিত বিশ্লেষণ + উপসংহার লিখবে যেন ৮-এ ৮ পূর্ণ নম্বর পাওয়া যায়।
     - সৃজনশীল (CQ):
       * **ক (১ নম্বর):** ১–২টি সহজ ও সরাসরি বাক্য।
       * **খ (২ নম্বর):** ২ প্যারা বা ৩–৪টি সহজ বাক্যে মূল কথা ও ব্যাখ্যা।
@@ -1065,13 +1079,17 @@ export async function generateAssistantQuestionsStructured(
   if (Array.isArray(input.selectedBoardItems) && input.selectedBoardItems.length > 0) {
     const { generatePracticeQuestions } = await import('@/ai/flows/generate-practice-questions');
     const itemsTotal = input.selectedBoardItems.reduce((s, it) => s + Math.max(1, Number(it.count) || 1), 0);
+    const uniqueBoardTypes = Array.from(new Set(input.selectedBoardItems.map(it => it.itemType)));
+    const allowedBoardTypeSet = new Set(uniqueBoardTypes);
     const boardRes = await generatePracticeQuestions({
       classId: input.className || '9',
       subject: input.subject || 'বাংলা প্রথম',
       chapter: input.chapter || '',
-      type: 'mixed',
+      type: uniqueBoardTypes.length === 1 ? uniqueBoardTypes[0] : 'mixed',
       count: itemsTotal,
       difficulty: input.difficulty || 'mixed',
+      referencePdfUrls: input.referencePdfUrls,
+      referenceTitles: input.referenceTitles,
       includeDiagrams: input.includeDiagrams,
       includeAnswers: Boolean(input.includeAnswers),
       diagramQuestionTypes: input.diagramQuestionTypes,
@@ -1081,8 +1099,11 @@ export async function generateAssistantQuestionsStructured(
       avoidQuestions: input.avoidQuestions,
       selectedBoardItems: input.selectedBoardItems,
     });
+    const strictQuestions = (boardRes.questions || [])
+      .filter(q => allowedBoardTypeSet.has(q.type))
+      .slice(0, itemsTotal);
     return {
-      questions: (boardRes.questions || []).map(q => ({
+      questions: strictQuestions.map(q => ({
         type: q.type,
         subCategory: q.type,
         content: q.formattedText,
@@ -1096,6 +1117,7 @@ export async function generateAssistantQuestionsStructured(
   const tasks: Array<{ subCat: QuestionSubCategory; targetCount: number; batchSize: number }> = [];
 
   if ((counts.creative || 0) > 0) tasks.push({ subCat: 'creative', targetCount: Number(counts.creative), batchSize: 10 });
+  if ((counts.descriptive || 0) > 0) tasks.push({ subCat: 'descriptive', targetCount: Number(counts.descriptive), batchSize: 6 });
   if ((counts.short || 0) > 0) tasks.push({ subCat: 'short', targetCount: Number(counts.short), batchSize: 25 });
   if ((counts.mcq || 0) > 0) tasks.push({ subCat: 'mcq', targetCount: Number(counts.mcq), batchSize: 25 });
   if ((counts.knowledge || 0) > 0) tasks.push({ subCat: 'knowledge', targetCount: Number(counts.knowledge), batchSize: 25 });
@@ -1329,6 +1351,10 @@ export async function expandLectureContent(
       list.push(`• জ্ঞান ও অনুধাবনমূলক প্রশ্ন: ${input.questionCounts.knowledge}টি
   - সরাসরি ১। ২। ৩। ধারাবাহিক নম্বরে প্রশ্ন সাজাবে।`);
     }
+    if (input.questionCounts.descriptive && input.questionCounts.descriptive > 0) {
+      list.push(`• বর্ণনামূলক প্রশ্ন (বাংলা ১ম পত্র, ক - ২, খ - ৮): ${input.questionCounts.descriptive}টি
+  - প্রতিটি প্রশ্নে ঠিক ২টি উপ-প্রশ্ন ক. [২] ও খ. [৮] থাকবে (গ বা ঘ নয়)।`);
+    }
     if (input.questionCounts.fillInBlanks && input.questionCounts.fillInBlanks > 0) {
       list.push(`• শূন্যস্থান পূরণ: ${input.questionCounts.fillInBlanks}টি
   - সরাসরি ১। ২। ৩। ধারাবাহিক নম্বরে বাক্যের নির্দিষ্ট স্থানে শূন্যস্থান সাজাবে।`);
@@ -1371,6 +1397,7 @@ export async function expandLectureContent(
               ]
             : [
                 { key: 'creative', title: 'সৃজনশীল প্রশ্ন' },
+                { key: 'descriptive', title: 'বর্ণনামূলক প্রশ্ন (ক - ২, খ - ৮)' },
                 { key: 'short', title: 'সংক্ষিপ্ত প্রশ্ন' },
                 { key: 'mcq', title: 'বহুনির্বাচনি প্রশ্ন' },
                 { key: 'knowledge', title: 'জ্ঞান ও অনুধাবনমূলক প্রশ্ন' },

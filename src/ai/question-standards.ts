@@ -190,10 +190,27 @@ ${strictCountRule ? `0. ${strictCountRule}\n` : ''}${focusBlock}1. STRICT NCTB S
   }
 
   if (isLanguageSubject) {
+    const reqTypes = opts.requestedTypes;
+    const onlyCreative =
+      opts.singleTypeOnly === 'creative' ||
+      (reqTypes && (reqTypes.creative || 0) > 0 && !(reqTypes.mcq || 0) && !(reqTypes.short || 0));
+    const onlyMcq =
+      opts.singleTypeOnly === 'mcq' ||
+      (reqTypes && (reqTypes.mcq || 0) > 0 && !(reqTypes.creative || 0) && !(reqTypes.short || 0));
+    const onlyShort =
+      opts.singleTypeOnly === 'short' ||
+      (reqTypes && ((reqTypes.short || 0) > 0 || (reqTypes.knowledge || 0) > 0) && !(reqTypes.creative || 0) && !(reqTypes.mcq || 0));
+    const bangla1stRule = onlyCreative
+      ? 'বাংলা ১ম পত্রে শুধুমাত্র নির্বাচিত সৃজনশীল বা বর্ণনামূলক প্রশ্ন তৈরি করবে — কোনো অবস্থাতেই সংক্ষিপ্ত প্রশ্ন বা বহুনির্বাচনী (MCQ) তৈরি করবে না!'
+      : onlyMcq
+      ? 'বাংলা ১ম পত্রে শুধুমাত্র পাঠভিত্তিক বহুনির্বাচনী (MCQ) প্রশ্ন তৈরি করবে — কোনো সৃজনশীল বা সংক্ষিপ্ত প্রশ্ন তৈরি করবে না!'
+      : onlyShort
+      ? 'বাংলা ১ম পত্রে শুধুমাত্র পাঠভিত্তিক সংক্ষিপ্ত প্রশ্ন তৈরি করবে — কোনো সৃজনশীল বা বহুনির্বাচনী (MCQ) তৈরি করবে না!'
+      : 'বাংলা ১ম পত্রে শুধুমাত্র নির্ধারিত ও নির্বাচিত ধরনের প্রশ্নই (সৃজনশীল / বর্ণনামূলক / সংক্ষিপ্ত / MCQ) তৈরি করবে — অনির্বাচিত কোনো ধরন যোগ করবে না।';
     return `
 বাধ্যতামূলক NCTB বোর্ড ভাষা ও সাহিত্য প্রশ্ন মানদণ্ড (সর্বোচ্চ অগ্রাধিকার):
 ${strictCountRule ? `০. ${strictCountRule}\n` : ''}${focusBlock}১. সিলেবাস ও প্রশ্নকাঠামো অনুসরণ:
-   - ${category === 'bangla_2nd' ? 'বাংলা ২য় পত্রে কোনো সৃজনশীল (উদ্দীপক + ক, খ, গ, ঘ) প্রশ্ন হয় না — কঠোরভাবে ব্যাকরণ MCQ, ব্যাকরণিক সংক্ষিপ্ত প্রশ্ন ও নির্মিতি কাঠামো অনুসরণ করবে।' : 'বাংলা ১ম পত্রে সাহিত্যিক ও জীবনঘনিষ্ঠ দৃশ্যকল্পমূলক সৃজনশীল (ক, খ, গ, ঘ) এবং পাঠভিত্তিক MCQ তৈরি করবে।'}
+   - ${category === 'bangla_2nd' ? 'বাংলা ২য় পত্রে কোনো সৃজনশীল (উদ্দীপক + ক, খ, গ, ঘ) প্রশ্ন হয় না — কঠোরভাবে ব্যাকরণ MCQ, ব্যাকরণিক সংক্ষিপ্ত প্রশ্ন ও নির্মিতি কাঠামো অনুসরণ করবে।' : bangla1stRule}
    - ভাষা বিষয়ে কোনো বিজ্ঞান বা জ্যামিতির কৃত্রিম চিত্র (SVG) যুক্ত করবে না।
 ২. ${getDiffDirective(false)}
 ৩. ১০০% নির্ভুল প্রমিত বাংলা ও NCTB মূল পাঠ্যবই ভিত্তিক তথ্য:

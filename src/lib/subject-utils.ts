@@ -11,10 +11,10 @@ export function getSubjectCategory(subject: string): SubjectCategory {
   if (s.includes('গণিত') || s.includes('math') || s.includes('উচ্চতর গণিত') || s.includes('higher math')) {
     return 'math';
   }
-  if (s.includes('বাংলা প্রথম') || s.includes('bangla 1') || s.includes('bangla first')) {
+  if (s.includes('বাংলা প্রথম') || s.includes('বাংলা ১ম') || s.includes('bangla 1') || s.includes('bangla first')) {
     return 'bangla_1st';
   }
-  if (s.includes('বাংলা দ্বিতীয়') || s.includes('bangla 2') || s.includes('bangla second') || s.includes('ব্যাকরণ')) {
+  if (s.includes('বাংলা দ্বিতীয়') || s.includes('বাংলা দ্বিতীয়') || s.includes('বাংলা ২য়') || s.includes('বাংলা ২য়') || s.includes('bangla 2') || s.includes('bangla second') || s.includes('ব্যাকরণ')) {
     return 'bangla_2nd';
   }
   if (s.includes('পদার্থ') || s.includes('রসায়ন') || s.includes('জীব') || s.includes('বিজ্ঞান') || s.includes('science') || s.includes('physics') || s.includes('chemistry') || s.includes('biology')) {

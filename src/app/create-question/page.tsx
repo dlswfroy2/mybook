@@ -294,6 +294,8 @@ function CreateQuestionContent() {
   const [aiQuestionTypes, setAiQuestionTypes] = useState({
     creative: true,
     creativeCount: 3,
+    descriptive: false,
+    descriptiveCount: 1,
     short: false,
     shortCount: 5,
     mcq: false,
@@ -309,6 +311,9 @@ function CreateQuestionContent() {
 
   useEffect(() => {
     setAiAssistantBoardSelection({});
+    if (getSubjectCategory(aiAssistantSubject || '') !== 'bangla_1st') {
+      setAiQuestionTypes(prev => (prev.descriptive ? { ...prev, descriptive: false } : prev));
+    }
   }, [aiAssistantSubject]);
 
   useEffect(() => {
@@ -324,12 +329,13 @@ function CreateQuestionContent() {
     }
     let count = 0;
     if (aiQuestionTypes.creative) count += aiQuestionTypes.creativeCount;
+    if (aiQuestionTypes.descriptive && getSubjectCategory(aiAssistantSubject || '') === 'bangla_1st') count += aiQuestionTypes.descriptiveCount;
     if (aiQuestionTypes.short) count += aiQuestionTypes.shortCount;
     if (aiQuestionTypes.mcq) count += aiQuestionTypes.mcqCount;
     if (aiQuestionTypes.knowledge) count += aiQuestionTypes.knowledgeCount;
     if (aiQuestionTypes.fillInBlanks) count += aiQuestionTypes.fillInBlanksCount;
     return count;
-  }, [aiQuestionTypes, assistantBoardSpecs, aiAssistantBoardSelection]);
+  }, [aiQuestionTypes, aiAssistantSubject, assistantBoardSpecs, aiAssistantBoardSelection]);
 
   const handleOpenAiAssistant = useCallback(() => {
     setAiAssistantClassId(meta.classId || '9');
@@ -444,6 +450,7 @@ function CreateQuestionContent() {
         mode: 'questions',
         questionCounts: {
           creative: aiQuestionTypes.creative ? Number(aiQuestionTypes.creativeCount) || 0 : 0,
+          descriptive: (aiQuestionTypes.descriptive && getSubjectCategory(aiAssistantSubject || '') === 'bangla_1st') ? Number(aiQuestionTypes.descriptiveCount) || 0 : 0,
           short: aiQuestionTypes.short ? Number(aiQuestionTypes.shortCount) || 0 : 0,
           mcq: aiQuestionTypes.mcq ? Number(aiQuestionTypes.mcqCount) || 0 : 0,
           knowledge: aiQuestionTypes.knowledge ? Number(aiQuestionTypes.knowledgeCount) || 0 : 0,
@@ -2911,6 +2918,29 @@ function CreateQuestionContent() {
                           );
                         })}
                       </div>
+                    </div>
+                  )}
+
+                  {/* বাংলা ১ম পত্র: বর্ণনামূলক প্রশ্ন (ক - ২, খ - ৮ = ১০) */}
+                  {getSubjectCategory(aiAssistantSubject || '') === 'bangla_1st' && (
+                    <div className={cn("flex items-center justify-between p-2.5 rounded-lg border transition-all", aiQuestionTypes.descriptive ? "bg-white border-purple-300 shadow-xs" : "bg-slate-50/60 border-slate-200 opacity-60")}>
+                      <label className="flex items-center gap-2 cursor-pointer select-none">
+                        <Checkbox
+                          checked={aiQuestionTypes.descriptive}
+                          onCheckedChange={(c) => setAiQuestionTypes(prev => ({ ...prev, descriptive: !!c }))}
+                        />
+                        <span className="text-xs font-black text-slate-800">
+                          📖 বর্ণনামূলক প্রশ্ন (ক - ২, খ - ৮ = ১০)
+                        </span>
+                      </label>
+                      {aiQuestionTypes.descriptive && (
+                        <div className="flex items-center gap-1">
+                          <Button type="button" variant="outline" size="icon" className="h-6 w-6" onClick={() => setAiQuestionTypes(prev => ({ ...prev, descriptiveCount: Math.max(1, prev.descriptiveCount - 1) }))}><Minus className="w-3 h-3 text-purple-700" /></Button>
+                          <Input type="number" min={1} max={15} value={aiQuestionTypes.descriptiveCount} onChange={(e) => setAiQuestionTypes(prev => ({ ...prev, descriptiveCount: Math.max(1, Math.min(15, parseInt(e.target.value) || 1)) }))} className="h-6 w-10 text-center font-bold text-xs p-0 border-purple-200" />
+                          <Button type="button" variant="outline" size="icon" className="h-6 w-6" onClick={() => setAiQuestionTypes(prev => ({ ...prev, descriptiveCount: Math.min(15, prev.descriptiveCount + 1) }))}><Plus className="w-3 h-3 text-purple-700" /></Button>
+                          <span className="text-[11px] font-bold text-slate-500 ml-1">টি</span>
+                        </div>
+                      )}
                     </div>
                   )}
 
