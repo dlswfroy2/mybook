@@ -59,7 +59,8 @@ import {
   addQuestionsToBankAsync,
   updateQuestionInBank,
   batchUpdateQuestionsChapterInBank,
-  deleteQuestionFromBank, 
+  deleteQuestionFromBank,
+  batchDeleteQuestionsFromBank, 
   syncBankWithServerDetailed,
   subscribeToBankQuestions,
   normalizeText 
@@ -1675,40 +1676,46 @@ export default function QuestionBankPage() {
   };
 
   // Delete handler
-  const handleBulkDeleteSelected = useCallback(() => {
+  const handleBulkDeleteSelected = useCallback(async () => {
     if (selectedIds.size === 0) return;
     if (!confirm(`আপনি কি নির্বাচিত ${toBengaliNumber(selectedIds.size)}টি প্রশ্ন একসাথে প্রশ্নব্যাংক থেকে মুছে ফেলতে চান?`)) return;
-    Array.from(selectedIds).forEach((id) => deleteQuestionFromBank(id, db));
-    const count = selectedIds.size;
+    const ids = Array.from(selectedIds);
+    const count = ids.length;
     setSelectedIds(new Set());
+    setQuestions((prev) => prev.filter((q) => !ids.includes(q.id)));
+    await batchDeleteQuestionsFromBank(ids, db);
     setQuestions(getBankQuestions());
-    toast({ title: `নির্বাচিত ${toBengaliNumber(count)}টি প্রশ্ন একসাথে মুছে ফেলা হয়েছে` });
+    toast({ title: `নির্বাচিত ${toBengaliNumber(count)}টি প্রশ্ন সরাসরি সার্ভার থেকে মুছে ফেলা হয়েছে` });
   }, [selectedIds, db, toast]);
 
-  const handleDeleteQuestionsBatch = useCallback((idsToDelete: string[], label: string) => {
+  const handleDeleteQuestionsBatch = useCallback(async (idsToDelete: string[], label: string) => {
     if (idsToDelete.length === 0) return;
     if (!confirm(`আপনি কি ${label} মোট ${toBengaliNumber(idsToDelete.length)}টি প্রশ্ন একসাথে প্রশ্নব্যাংক থেকে মুছে ফেলতে চান?`)) return;
-    idsToDelete.forEach((id) => deleteQuestionFromBank(id, db));
+    const idSet = new Set(idsToDelete);
     setSelectedIds((prev) => {
       const next = new Set(prev);
       idsToDelete.forEach((id) => next.delete(id));
       return next;
     });
+    setQuestions((prev) => prev.filter((q) => !idSet.has(q.id)));
+    await batchDeleteQuestionsFromBank(idsToDelete, db);
     setQuestions(getBankQuestions());
-    toast({ title: `${toBengaliNumber(idsToDelete.length)}টি প্রশ্ন মুছে ফেলা হয়েছে` });
+    toast({ title: `${toBengaliNumber(idsToDelete.length)}টি প্রশ্ন সরাসরি সার্ভার থেকে মুছে ফেলা হয়েছে` });
   }, [db, toast]);
 
-  const handleDeleteExtraDuplicates = useCallback((idsToDelete: string[]) => {
+  const handleDeleteExtraDuplicates = useCallback(async (idsToDelete: string[]) => {
     if (idsToDelete.length === 0) return;
     if (!confirm(`আপনি কি অতিরিক্ত ${toBengaliNumber(idsToDelete.length)}টি ডুপ্লিকেট প্রশ্ন (প্রতি গ্রুপে ১টি রেখে) মুছে ফেলতে চান?`)) return;
-    idsToDelete.forEach((id) => deleteQuestionFromBank(id, db));
+    const idSet = new Set(idsToDelete);
     setSelectedIds((prev) => {
       const next = new Set(prev);
       idsToDelete.forEach((id) => next.delete(id));
       return next;
     });
+    setQuestions((prev) => prev.filter((q) => !idSet.has(q.id)));
+    await batchDeleteQuestionsFromBank(idsToDelete, db);
     setQuestions(getBankQuestions());
-    toast({ title: `${toBengaliNumber(idsToDelete.length)}টি ডুপ্লিকেট প্রশ্ন মুছে ফেলা হয়েছে` });
+    toast({ title: `${toBengaliNumber(idsToDelete.length)}টি ডুপ্লিকেট প্রশ্ন সরাসরি সার্ভার থেকে মুছে ফেলা হয়েছে` });
   }, [db, toast]);
 
   const suggestedChapterUpdates = useMemo(() => {
@@ -3088,21 +3095,18 @@ export default function QuestionBankPage() {
           </div>
 
           <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-1.5 sm:gap-2 w-full sm:w-auto">
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => reloadQuestions(true)}
-              disabled={isSyncingCloud}
-              className="font-bold text-[10.5px] sm:text-xs text-emerald-800 bg-emerald-50 border-emerald-300 hover:bg-emerald-100 h-8 px-2 sm:px-3 gap-1 sm:gap-1.5 shadow-2xs w-full sm:w-auto justify-center overflow-hidden"
-              title="কেন্দ্রীয় ক্লাউড সার্ভারের সাথে রিয়েলটাইম সিঙ্ক করুন"
+            <div
+              className={cn(
+                "inline-flex items-center justify-center gap-1.5 h-8 px-2.5 rounded-md border text-[10.5px] sm:text-xs font-black w-full sm:w-auto",
+                cloudSyncLive
+                  ? "bg-emerald-50 text-emerald-800 border-emerald-300"
+                  : "bg-slate-50 text-slate-600 border-slate-300"
+              )}
+              title="সব প্রশ্ন সরাসরি ক্লাউড সার্ভারে সেভ ও লাইভ আপডেট হয়"
             >
-              <Cloud className={cn("w-3.5 h-3.5 text-emerald-600 shrink-0", isSyncingCloud && "animate-spin")} />
-              <span className="truncate">
-                {isSyncingCloud
-                  ? (syncProgressText ? `আপলোড (${syncProgressText})...` : 'সিঙ্ক হচ্ছে...')
-                  : 'সার্ভার সিঙ্ক'}
-              </span>
-            </Button>
+              <Cloud className={cn("w-3.5 h-3.5 shrink-0", cloudSyncLive ? "text-emerald-600" : "text-slate-400")} />
+              <span className="truncate">{cloudSyncLive ? 'লাইভ সার্ভার সংযুক্ত' : 'লাইভ সংযোগ...'}</span>
+            </div>
             {canUploadQuestionPdf && (
             <Button
               variant="outline"

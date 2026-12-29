@@ -437,9 +437,13 @@ function reconcileCloudSnapshot(
     if (nextDeletedIds.has(lq.id) || lq.deleted) continue;
     const existingCloud = cloudMap.get(lq.id);
     if (!existingCloud) {
-      const normalized = { ...lq, deleted: false, syncedToCloud: true };
-      cloudMap.set(lq.id, normalized);
-      localOnlyToUpload.push(normalized);
+      // Only upload genuinely unsynced offline items (syncedToCloud === false) or when cloud is completely empty.
+      // If cloudCount > 0 and lq.syncedToCloud !== false, it was deleted on another device — never resurrect it!
+      if (cloudCount === 0 || lq.syncedToCloud === false) {
+        const normalized = { ...lq, deleted: false, syncedToCloud: true };
+        cloudMap.set(lq.id, normalized);
+        localOnlyToUpload.push(normalized);
+      }
     } else if (parseIsoMs(lq.updatedAt) > parseIsoMs(existingCloud.updatedAt)) {
       // Keep newer local edit (prevents jumping back to stale chapter/text during in-flight cloud sync)
       cloudMap.set(lq.id, { ...lq, deleted: false, syncedToCloud: true });
@@ -968,6 +972,46 @@ export async function batchUpdateQuestionsChapterInBank(
   }
 
   return updatedItems.length;
+}
+
+export async function batchDeleteQuestionsFromBank(
+  ids: string[],
+  providedDb?: Firestore | null
+): Promise<number> {
+  if (typeof window === 'undefined' || ids.length === 0) return 0;
+  const idSet = new Set(ids);
+  const existing = getBankQuestions();
+  const filtered = existing.filter((q) => !idSet.has(q.id));
+  const { list: compacted } = ensureSequentialSerials(filtered);
+  const deletedIds = getLocalDeletedIds();
+  ids.forEach((id) => deletedIds.add(id));
+  saveLocalDeletedIds(deletedIds);
+  saveLocalBankQuestions(compacted);
+
+  const db = getQuestionBankDb(providedDb);
+  if (db && isFirebaseUserSignedIn()) {
+    const nowIso = new Date().toISOString();
+    const commits: Promise<void>[] = [];
+    for (let i = 0; i < ids.length; i += 400) {
+      const chunk = ids.slice(i, i + 400);
+      const batch = writeBatch(db);
+      chunk.forEach((id) => {
+        batch.set(
+          doc(db, CLOUD_COLLECTION, toCloudDocId(id)),
+          { id, isQuestionBank: true, deleted: true, updatedAt: nowIso },
+          { merge: true }
+        );
+      });
+      commits.push(
+        batch.commit().catch((err) => {
+          console.warn('[QuestionBank] Cloud batch delete failed:', err);
+        })
+      );
+    }
+    await Promise.all(commits);
+  }
+
+  return existing.length - filtered.length;
 }
 
 export function deleteQuestionFromBank(
