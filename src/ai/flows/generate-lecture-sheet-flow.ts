@@ -558,6 +558,11 @@ export interface ExpandLectureContentInput {
   boardReferenceSamples?: string[];
   avoidQuestions?: string[];
   diagramQuestionTypes?: Array<'creative' | 'short' | 'mcq'>;
+  diagramQuestionCounts?: {
+    creative?: number;
+    short?: number;
+    mcq?: number;
+  };
   selectedBoardItems?: Array<{
     id: string;
     serial?: string;
@@ -730,6 +735,16 @@ Output strictly in valid JSON (no markdown):
   return [];
 }
 
+function getCachedChapterTopicsOnly(input: ExpandLectureContentInput): string[] {
+  if (!input.chapter || !input.subject) return [];
+  const cacheKey = `${input.className || '9-10'}::${input.subject.trim().toLowerCase()}::${input.chapter.trim().toLowerCase()}`;
+  const cached = chapterTopicsCache.get(cacheKey);
+  if (cached && Date.now() < cached.expiresAt) {
+    return shuffleArray(cached.topics);
+  }
+  return [];
+}
+
 function buildCategoryPrompt(
   subCat: QuestionSubCategory,
   batchCount: number,
@@ -737,7 +752,8 @@ function buildCategoryPrompt(
   input: ExpandLectureContentInput,
   diffDesc: string,
   avoidQuestions: string[] = [],
-  assignedTopics: string[] = []
+  assignedTopics: string[] = [],
+  diagramMode: 'none' | 'all' | 'auto' = 'auto'
 ): string {
   const subj = input.subject || 'সাধারণ বিষয়';
   const category = getSubjectCategory(subj);
@@ -752,12 +768,21 @@ function buildCategoryPrompt(
     fillInBlanks: 'short',
   };
   const catType = category === 'bangla_2nd' ? (subCat === 'mcq' ? 'mcq' : 'short') : targetMap[subCat];
-  const allowsDiagramForThisBatch =
-    input.includeDiagrams !== false &&
-    (!Array.isArray(input.diagramQuestionTypes) ||
-      input.diagramQuestionTypes.length === 0 ||
-      input.diagramQuestionTypes.includes(catType));
-  const diagramCount = allowsDiagramForThisBatch && !isLanguage ? Math.max(1, Math.round(batchCount * 0.4)) : 0;
+  const allowsDiagramForThisBatch = isLanguage
+    ? false
+    : diagramMode === 'none'
+    ? false
+    : diagramMode === 'all'
+    ? true
+    : input.includeDiagrams !== false &&
+      (!Array.isArray(input.diagramQuestionTypes) ||
+        input.diagramQuestionTypes.length === 0 ||
+        input.diagramQuestionTypes.includes(catType));
+  const diagramCount = !allowsDiagramForThisBatch
+    ? 0
+    : diagramMode === 'all'
+    ? batchCount
+    : 0;
 
   const cqSubMode = input.cqSubParts || 'all';
   const creativeGuideText = (() => {
@@ -847,7 +872,8 @@ function buildCategoryPrompt(
     difficulty: input.difficulty || 'mixed',
     includeDiagramSvgSchema: allowsDiagramForThisBatch,
     includeDiagrams: allowsDiagramForThisBatch,
-    diagramQuestionTypes: input.diagramQuestionTypes,
+    allQuestionsWithDiagrams: allowsDiagramForThisBatch && diagramMode === 'all',
+    diagramQuestionTypes: diagramMode === 'all' ? undefined : input.diagramQuestionTypes,
     isEnglish: isEng,
     singleTypeOnly: singleTypeMap[subCat],
     focusInstruction: input.topicPrompt || '',
@@ -927,7 +953,7 @@ ${diffDesc}${importantDirectiveText}
 - প্রতিটি প্রশ্নের JSON অবজেক্টে অবশ্যই "topicTitle" ফিল্ড দিবে যেখানে এই প্রশ্নটি অধ্যায়ের কোন নির্দিষ্ট টপিক থেকে নেওয়া হয়েছে তার সংক্ষিপ্ত নাম থাকবে।
 - নিচের নির্দিষ্ট ধরনের প্রশ্ন **ঠিক ${batchCount}টি** তৈরি করবে (১টিও কম নয়, ১টিও বেশি নয়):
   ${formatGuideMap[subCat]}
-${diagramCount > 0 ? `- এর মধ্যে **প্রায় ${diagramCount}টি প্রশ্ন চিত্রভিত্তিক (৪০%)** রাখবে এবং সেই প্রশ্নগুলোর "diagramDescription" ফিল্ডে পাঠ্যবই/বোর্ডের আসল চিত্রটির বিস্তারিত বিবরণ লিখবে (কোন অংশে A, B, C, D বসবে তা স্পষ্ট উল্লেখসহ)। বাকি প্রশ্নগুলোতে চিত্র রাখবে না।\n` : '- কোন প্রশ্নেই চিত্র বা diagramDescription দিবে না ("diagramDescription": "" রাখবে)।\n'}- প্রতিটি প্রশ্নের "content"-এর শুরুতে কোনো ক্রমিক নম্বর ("১।", "২।") লিখবে না।
+${diagramCount > 0 ? `- এই ব্যাচের **সবকয়টি (${diagramCount}টি) প্রশ্নই চিত্রভিত্তিক** হতে হবে এবং প্রতিটি প্রশ্নের "diagramDescription" ফিল্ডে পাঠ্যবই/বোর্ডের আসল চিত্রটির বিস্তারিত বিবরণ লিখবে (কোন অংশে A, B, C, D বসবে তা স্পষ্ট উল্লেখসহ — একটিও খালি রাখবে না)।\n` : '- কোন প্রশ্নেই চিত্র বা diagramDescription দিবে না ("diagramDescription": "" রাখবে)।\n'}- প্রতিটি প্রশ্নের "content"-এর শুরুতে কোনো ক্রমিক নম্বর ("১।", "২।") লিখবে না।
 ${answerDirectiveText}${cqSubAnswerNote}
 
 ${standards}
@@ -938,7 +964,7 @@ Output strictly in valid JSON format (no markdown backticks):
     {
       "topicTitle": "প্রশ্নটির নির্দিষ্ট টপিকের নাম (সংক্ষেপে)",
       "content": "প্রশ্নের সম্পূর্ণ পাঠ্য এখানে...",
-      "diagramDescription": "${diagramCount > 0 ? 'যদি চিত্রভিত্তিক হয় তবে আসল চিত্রের বিস্তারিত বিবরণ ও A, B, C, D অংশ নির্দেশনা (নাহলে খালি রাখুন)' : ''}"${includeAns ? ',\n      "answer": "ক (১-২ বাক্য), খ (৩-৪ বাক্য) এবং গ ও ঘ নং পূর্ণাঙ্গ বোর্ড-মান হ্যান্ডনোট আকারে ধাপে ধাপে সহজ ভাষায় উত্তর (শর্টকাট নয়, যাতে ৩-এ ৩ ও ৪-এ ৪ পূর্ণ নম্বর পাওয়া যায়)..."' : ''}
+      "diagramDescription": "${diagramCount > 0 ? 'আসল চিত্রের বিস্তারিত বিবরণ ও A, B, C, D অংশ নির্দেশনা (বাধ্যতামূলক)' : ''}"${includeAns ? ',\n      "answer": "ক (১-২ বাক্য), খ (৩-৪ বাক্য) এবং গ ও ঘ নং পূর্ণাঙ্গ বোর্ড-মান হ্যান্ডনোট আকারে ধাপে ধাপে সহজ ভাষায় উত্তর (শর্টকাট নয়, যাতে ৩-এ ৩ ও ৪-এ ৪ পূর্ণ নম্বর পাওয়া যায়)..."' : ''}
     }
   ]
 }`;
@@ -952,9 +978,19 @@ async function generateCategoryBatch(
   diffDesc: string,
   avoidQuestions: string[] = [],
   assignedTopics: string[] = [],
-  preResolvedRef?: { mediaParts: Array<{ media: { url: string; contentType?: string } }>; referenceNote: string }
+  preResolvedRef?: { mediaParts: Array<{ media: { url: string; contentType?: string } }>; referenceNote: string },
+  diagramMode: 'none' | 'all' | 'auto' = 'auto'
 ): Promise<AssistantQuestionItem[]> {
-  const prompt = buildCategoryPrompt(subCat, batchCount, batchIndex, input, diffDesc, avoidQuestions, assignedTopics);
+  const prompt = buildCategoryPrompt(
+    subCat,
+    batchCount,
+    batchIndex,
+    input,
+    diffDesc,
+    avoidQuestions,
+    assignedTopics,
+    diagramMode
+  );
   const { mediaParts: batchRefMedia, referenceNote: batchRefNote } =
     preResolvedRef ?? (await resolveReferenceMediaParts(input.referencePdfUrls, input.referenceTitles));
   const batchPromptParts: any = batchRefMedia.length > 0
@@ -973,7 +1009,10 @@ async function generateCategoryBatch(
           ? 'mcq'
           : 'short';
 
-  const outputTokenCap = !input.includeAnswers && batchCount <= 10 ? 8192 : 16384;
+  const outputTokenCap = !input.includeAnswers
+    ? (batchCount <= 5 ? 4096 : 8192)
+    : (batchCount <= 5 ? 8192 : 12288);
+  const requestTimeoutMs = input.includeAnswers ? 20000 : 15000;
   let rawText = '';
   for (const key of availableKeys) {
     for (const model of candidateModels) {
@@ -991,7 +1030,7 @@ async function generateCategoryBatch(
               topP: 0.95,
             },
           },
-          22000
+          requestTimeoutMs
         );
         rawText = resp.text?.trim() || '';
         if (rawText) break;
@@ -1016,11 +1055,22 @@ async function generateCategoryBatch(
     return [];
   }
 
-  const shouldIncludeDiagrams =
-    input.includeDiagrams !== false &&
-    (!Array.isArray(input.diagramQuestionTypes) ||
-      input.diagramQuestionTypes.length === 0 ||
-      input.diagramQuestionTypes.includes(mappedType));
+  const isLangSubj =
+    catForMap === 'bangla_1st' ||
+    catForMap === 'bangla_2nd' ||
+    catForMap === 'english_1st' ||
+    catForMap === 'english_2nd';
+  const shouldIncludeDiagrams = isLangSubj
+    ? false
+    : diagramMode === 'none'
+    ? false
+    : diagramMode === 'all'
+    ? true
+    : input.includeDiagrams !== false &&
+      (!Array.isArray(input.diagramQuestionTypes) ||
+        input.diagramQuestionTypes.length === 0 ||
+        input.diagramQuestionTypes.includes(mappedType));
+
   const sliced = parsedItems.filter(q => q && q.content).slice(0, batchCount);
   const results: Array<AssistantQuestionItem & { _diagDesc?: string }> = sliced.map((q: any) => {
     const rawContent = String(q.content || '');
@@ -1048,18 +1098,16 @@ async function generateCategoryBatch(
     };
   });
 
-  // Generate real detailed textbook SVGs ONLY when user enabled includeDiagrams (skip for language/literature subjects)
-  const isLangSubj = catForMap === 'bangla_1st' || catForMap === 'bangla_2nd' || catForMap === 'english_1st' || catForMap === 'english_2nd';
-  const needSvgIndices = (!shouldIncludeDiagrams || isLangSubj)
+  // Generate ALL needed textbook SVGs in parallel (only when diagrams are enabled for this batch)
+  const needSvgIndices = !shouldIncludeDiagrams
     ? []
     : results
         .map((item, idx) => ({ item, idx }))
         .filter(({ item }) => !item.imageUrl && item._diagDesc && item._diagDesc.length >= 4);
 
-  for (let i = 0; i < needSvgIndices.length; i += 6) {
-    const chunk = needSvgIndices.slice(i, i + 6);
+  if (needSvgIndices.length > 0) {
     await Promise.all(
-      chunk.map(async ({ item, idx }) => {
+      needSvgIndices.map(async ({ item, idx }) => {
         const svg = await generateAuthenticExamDiagramSvg(item._diagDesc!, input.subject || '');
         if (svg) {
           results[idx].imageUrl = svgToDataUri(svg);
@@ -1121,33 +1169,80 @@ export async function generateAssistantQuestionsStructured(
     };
   }
 
-  const counts = input.questionCounts || {};
-  const tasks: Array<{ subCat: QuestionSubCategory; targetCount: number; batchSize: number }> = [];
+  const subjCat = getSubjectCategory(input.subject || '');
+  const isLangForDiag =
+    subjCat === 'bangla_1st' ||
+    subjCat === 'bangla_2nd' ||
+    subjCat === 'english_1st' ||
+    subjCat === 'english_2nd';
 
-  if ((counts.creative || 0) > 0) tasks.push({ subCat: 'creative', targetCount: Number(counts.creative), batchSize: 10 });
-  if ((counts.descriptive || 0) > 0) tasks.push({ subCat: 'descriptive', targetCount: Number(counts.descriptive), batchSize: 6 });
-  if ((counts.short || 0) > 0) tasks.push({ subCat: 'short', targetCount: Number(counts.short), batchSize: 25 });
-  if ((counts.mcq || 0) > 0) tasks.push({ subCat: 'mcq', targetCount: Number(counts.mcq), batchSize: 25 });
-  if ((counts.knowledge || 0) > 0) tasks.push({ subCat: 'knowledge', targetCount: Number(counts.knowledge), batchSize: 25 });
-  if ((counts.fillInBlanks || 0) > 0) tasks.push({ subCat: 'fillInBlanks', targetCount: Number(counts.fillInBlanks), batchSize: 25 });
+  const counts = input.questionCounts || {};
+  const diagCounts = !isLangForDiag && input.includeDiagrams !== false ? (input.diagramQuestionCounts || {}) : {};
+  const hasExplicitDiagCounts =
+    (Number(diagCounts.creative) || 0) > 0 ||
+    (Number(diagCounts.short) || 0) > 0 ||
+    (Number(diagCounts.mcq) || 0) > 0;
+
+  interface GenTask {
+    subCat: QuestionSubCategory;
+    targetCount: number;
+    batchSize: number;
+    diagramMode: 'none' | 'all';
+  }
+  const tasks: GenTask[] = [];
+
+  // Normal (non-diagram) tasks — split into fast parallel chunks so large counts never stall in one stream
+  if ((counts.creative || 0) > 0) tasks.push({ subCat: 'creative', targetCount: Number(counts.creative), batchSize: 5, diagramMode: 'none' });
+  if ((counts.descriptive || 0) > 0) tasks.push({ subCat: 'descriptive', targetCount: Number(counts.descriptive), batchSize: 3, diagramMode: 'none' });
+  if ((counts.short || 0) > 0) tasks.push({ subCat: 'short', targetCount: Number(counts.short), batchSize: 12, diagramMode: 'none' });
+  if ((counts.mcq || 0) > 0) tasks.push({ subCat: 'mcq', targetCount: Number(counts.mcq), batchSize: 12, diagramMode: 'none' });
+  if ((counts.knowledge || 0) > 0) tasks.push({ subCat: 'knowledge', targetCount: Number(counts.knowledge), batchSize: 12, diagramMode: 'none' });
+  if ((counts.fillInBlanks || 0) > 0) tasks.push({ subCat: 'fillInBlanks', targetCount: Number(counts.fillInBlanks), batchSize: 12, diagramMode: 'none' });
+
+  // Additive diagram-only tasks (e.g., 10 normal CQ + 3 diagram CQ = 13 total) running in parallel!
+  if (hasExplicitDiagCounts) {
+    if ((Number(diagCounts.creative) || 0) > 0) {
+      tasks.push({ subCat: 'creative', targetCount: Number(diagCounts.creative), batchSize: 4, diagramMode: 'all' });
+    }
+    if ((Number(diagCounts.short) || 0) > 0) {
+      tasks.push({ subCat: 'short', targetCount: Number(diagCounts.short), batchSize: 6, diagramMode: 'all' });
+    }
+    if ((Number(diagCounts.mcq) || 0) > 0) {
+      tasks.push({ subCat: 'mcq', targetCount: Number(diagCounts.mcq), batchSize: 6, diagramMode: 'all' });
+    }
+  }
 
   if (tasks.length === 0 && (input.totalQuestions || 0) > 0) {
-    tasks.push({ subCat: 'creative', targetCount: Number(input.totalQuestions), batchSize: 10 });
+    tasks.push({
+      subCat: 'creative',
+      targetCount: Number(input.totalQuestions),
+      batchSize: 5,
+      diagramMode: !isLangForDiag && input.includeDiagrams ? 'all' : 'none',
+    });
   }
 
   const priorAvoidList = Array.isArray(input.avoidQuestions)
     ? input.avoidQuestions.map(q => String(q || '').replace(/\s+/g, ' ').trim()).filter(q => q.length >= 10)
     : [];
 
-  const totalTargetCount = tasks.reduce((sum, t) => sum + t.targetCount, 0);
-
-  // Resolve reference PDFs once (cached) and only fetch topic map for larger requests (>= 8 questions), in parallel!
+  // Use cached topics immediately (0ms) — never block question generation waiting for an extra topic-map LLM call!
   const [preResolvedRef, chapterTopics] = await Promise.all([
     resolveReferenceMediaParts(input.referencePdfUrls, input.referenceTitles),
-    totalTargetCount >= 8 ? extractChapterTopicsMap(input) : Promise.resolve<string[]>([]),
+    Promise.resolve(getCachedChapterTopicsOnly(input)),
   ]);
 
-  // Run all requested question categories concurrently instead of sequentially
+  const splitIntoChunks = (total: number, maxChunk: number): number[] => {
+    const chunks: number[] = [];
+    let rem = total;
+    while (rem > 0) {
+      const take = Math.min(rem, maxChunk);
+      chunks.push(take);
+      rem -= take;
+    }
+    return chunks;
+  };
+
+  // Run ALL normal & diagram categories AND their sub-chunks concurrently for massive speedup!
   const taskResults = await Promise.all(
     tasks.map(async (task, taskIdx) => {
       const localSeenStems = new Set<string>();
@@ -1159,39 +1254,37 @@ export async function generateAssistantQuestionsStructured(
         if (toks.size >= 4) localSeenTokenSets.push(toks);
       }
 
+      const shuffledTopics = shuffleArray(chapterTopics);
+      const chunks = splitIntoChunks(task.targetCount, task.batchSize);
+
+      const getChunkTopics = (cIdx: number, take: number): string[] => {
+        if (shuffledTopics.length === 0) return [];
+        const start = ((cIdx + taskIdx) * Math.max(1, Math.min(take, shuffledTopics.length))) % shuffledTopics.length;
+        const rotated = [...shuffledTopics.slice(start), ...shuffledTopics.slice(0, start)];
+        return rotated.slice(0, Math.min(rotated.length, Math.max(take, 5)));
+      };
+
+      const chunkOutputs = await Promise.all(
+        chunks.map((take, cIdx) =>
+          generateCategoryBatch(
+            task.subCat,
+            take,
+            cIdx + taskIdx,
+            input,
+            diffDesc,
+            priorAvoidList.slice(-25),
+            getChunkTopics(cIdx, take),
+            preResolvedRef,
+            task.diagramMode
+          )
+        )
+      );
+
       const taskQuestions: AssistantQuestionItem[] = [];
       const fallbackUniqueCandidates: AssistantQuestionItem[] = [];
       const taskSeenKeys = new Set<string>();
-      const shuffledTopics = shuffleArray(chapterTopics);
-      let bIdx = 0;
-      let emptyRetries = 0;
 
-      while (taskQuestions.length < task.targetCount && bIdx < 3) {
-        const needed = task.targetCount - taskQuestions.length;
-        const take = Math.min(needed, task.batchSize);
-        const generatedSoFar = [
-          ...priorAvoidList.slice(-25),
-          ...taskQuestions.map(q => q.content.replace(/\s+/g, ' ').trim()),
-        ];
-
-        let batchTopics: string[] = [];
-        if (shuffledTopics.length > 0) {
-          const start = ((bIdx + taskIdx) * Math.max(1, Math.min(take, shuffledTopics.length))) % shuffledTopics.length;
-          const rotated = [...shuffledTopics.slice(start), ...shuffledTopics.slice(0, start)];
-          batchTopics = rotated.slice(0, Math.min(rotated.length, Math.max(take, 6)));
-        }
-
-        const items = await generateCategoryBatch(
-          task.subCat,
-          take,
-          bIdx++,
-          input,
-          diffDesc,
-          generatedSoFar,
-          batchTopics,
-          preResolvedRef
-        );
-        let addedInBatch = 0;
+      const ingestItems = (items: AssistantQuestionItem[]) => {
         for (const it of items) {
           const key = normalizeQuestionForDedup(it.content);
           if (!key) continue;
@@ -1204,15 +1297,34 @@ export async function generateAssistantQuestionsStructured(
           const toks = extractDedupTokens(it.content);
           if (toks.size >= 4) localSeenTokenSets.push(toks);
           taskQuestions.push(it);
-          addedInBatch++;
           if (taskQuestions.length >= task.targetCount) break;
         }
-        if (addedInBatch === 0) {
-          emptyRetries++;
-          if (emptyRetries >= 2 || items.length === 0) break;
-        } else {
-          emptyRetries = 0;
-        }
+      };
+
+      for (const batchItems of chunkOutputs) {
+        ingestItems(batchItems);
+        if (taskQuestions.length >= task.targetCount) break;
+      }
+
+      // At most 1 fast top-up batch if dedup/timeout left this task short
+      if (taskQuestions.length < task.targetCount && taskQuestions.length > 0) {
+        const missing = Math.min(task.targetCount - taskQuestions.length, task.batchSize);
+        const topUpAvoid = [
+          ...priorAvoidList.slice(-20),
+          ...taskQuestions.map(q => q.content.replace(/\s+/g, ' ').trim()),
+        ];
+        const topUpItems = await generateCategoryBatch(
+          task.subCat,
+          missing,
+          chunks.length + taskIdx + 1,
+          input,
+          diffDesc,
+          topUpAvoid,
+          getChunkTopics(chunks.length, missing),
+          preResolvedRef,
+          task.diagramMode
+        );
+        ingestItems(topUpItems);
       }
 
       // If a tiny chapter already has almost all questions in the bank, still return fresh unique-in-batch items rather than failing completely

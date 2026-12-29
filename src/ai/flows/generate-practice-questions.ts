@@ -4,7 +4,7 @@
  * @fileOverview Genkit/Gemini failover flow for generating structured NCTB board-style questions.
  */
 
-import { createAiClient, getAvailableApiKeys, CANDIDATE_MODELS } from '@/ai/genkit';
+import { createAiClient, getAvailableApiKeys, CANDIDATE_MODELS, runWithTimeout } from '@/ai/genkit';
 import { getSubjectCategory } from '@/lib/subject-utils';
 import {
   getQuestionStandardsPrompt,
@@ -58,7 +58,13 @@ export interface GeneratePracticeQuestionsInput {
   institutionName?: string;
   difficulty?: 'easy' | 'medium' | 'hard' | 'mixed';
   includeDiagrams?: boolean;
+  allQuestionsWithDiagrams?: boolean;
   diagramQuestionTypes?: Array<'creative' | 'short' | 'mcq'>;
+  diagramQuestionCounts?: {
+    creative?: number;
+    short?: number;
+    mcq?: number;
+  };
   focusInstruction?: string;
   includeAnswers?: boolean;
   importantOnly?: boolean;
@@ -75,6 +81,54 @@ export async function generatePracticeQuestions(
   input: GeneratePracticeQuestionsInput
 ): Promise<GeneratePracticeQuestionsOutput> {
   const category = getSubjectCategory(input.subject);
+  const isLangCategory =
+    category === 'bangla_1st' ||
+    category === 'bangla_2nd' ||
+    category === 'english_1st' ||
+    category === 'english_2nd';
+
+  // Run normal questions and additive diagram questions concurrently for exact counts (e.g., 10 + 3 = 13) and fast speed!
+  const diagCounts = !isLangCategory && input.includeDiagrams !== false && !input.allQuestionsWithDiagrams
+    ? input.diagramQuestionCounts
+    : undefined;
+  const diagEntries = diagCounts
+    ? (['creative', 'short', 'mcq'] as const)
+        .map((t) => ({ type: t, count: Math.max(0, Number(diagCounts[t]) || 0) }))
+        .filter((e) => e.count > 0)
+    : [];
+
+  if (diagEntries.length > 0 && (!Array.isArray(input.selectedBoardItems) || input.selectedBoardItems.length === 0)) {
+    const jobs: Array<Promise<GeneratePracticeQuestionsOutput>> = [];
+    if ((Number(input.count) || 0) > 0) {
+      jobs.push(
+        generatePracticeQuestions({
+          ...input,
+          includeDiagrams: false,
+          diagramQuestionCounts: undefined,
+          diagramQuestionTypes: undefined,
+          allQuestionsWithDiagrams: false,
+        })
+      );
+    }
+    for (const entry of diagEntries) {
+      jobs.push(
+        generatePracticeQuestions({
+          ...input,
+          type: entry.type,
+          count: entry.count,
+          includeDiagrams: true,
+          diagramQuestionCounts: undefined,
+          diagramQuestionTypes: [entry.type],
+          allQuestionsWithDiagrams: true,
+        })
+      );
+    }
+    const results = await Promise.all(jobs);
+    return {
+      questions: results.flatMap((r) => r.questions || []),
+    };
+  }
+
   const chapterText = input.chapter ? `অধ্যায়/টপিক: "${input.chapter}" (STRICT CHAPTER LOCK: শুধুমাত্র নির্বাচিত "${input.chapter}" অধ্যায় থেকেই সকল প্রশ্ন তৈরি করবে — অন্য কোনো অনির্বাচিত অধ্যায় থেকে প্রশ্ন দেওয়া সম্পূর্ণ নিষিদ্ধ!)` : '';
   const focusText = input.focusInstruction?.trim()
     ? `\nবিশেষ নির্দেশনা / ফোকাস এরিয়া (অবশ্যই শতভাগ পালন করবে): "${input.focusInstruction.trim()}"\n`
@@ -85,7 +139,7 @@ export async function generatePracticeQuestions(
   const totalExpectedCount = boardItems
     ? boardItems.reduce((sum, it) => sum + Math.max(1, Number(it.count) || 1), 0)
     : input.count;
-  const shouldIncludeDiagrams = input.includeDiagrams !== false;
+  const shouldIncludeDiagrams = Boolean(input.allQuestionsWithDiagrams) || input.includeDiagrams !== false;
   const shouldIncludeAnswers = Boolean(input.includeAnswers);
   const answerRuleEnPrompt = shouldIncludeAnswers
     ? '3. HANDNOTE FULL-MARK ANSWERS REQUIRED: For EVERY item, include an `"answer"` field in simple, clear English; short answers stay brief (1-4 sentences), while analytical/long/3-4 mark items MUST be written in complete, well-structured step-by-step handnote form so students earn 100% full marks.'
@@ -521,7 +575,8 @@ Output strictly in JSON format (no markdown backticks):
     difficulty: input.difficulty || 'mixed',
     includeDiagramSvgSchema: shouldIncludeDiagrams,
     includeDiagrams: shouldIncludeDiagrams,
-    diagramQuestionTypes: input.diagramQuestionTypes,
+    allQuestionsWithDiagrams: Boolean(input.allQuestionsWithDiagrams),
+    diagramQuestionTypes: input.allQuestionsWithDiagrams ? undefined : input.diagramQuestionTypes,
     isEnglish: isEng,
     requestedTypes: requestedBoardCounts,
     singleTypeOnly: boardItems
@@ -588,23 +643,30 @@ Output strictly in JSON format (no markdown backticks):
     ? [{ text: prompt + refNote }, ...refMedia]
     : (prompt + refNote);
 
-  const outputTokenCap = !shouldIncludeAnswers && totalExpectedCount <= 10 ? 8192 : 16384;
+  const outputTokenCap = !shouldIncludeAnswers
+    ? (totalExpectedCount <= 5 ? 4096 : 8192)
+    : (totalExpectedCount <= 5 ? 8192 : 12288);
+  const timeoutMs = shouldIncludeAnswers ? 22000 : 16000;
   let rawText = '';
 
   for (const key of availableKeys) {
     for (const model of candidateModels) {
       try {
         const client = createAiClient(key, model);
-        const resp = await client.generate({
-          model,
-          prompt: promptWithRef,
-          config: {
-            responseMimeType: 'application/json',
-            maxOutputTokens: outputTokenCap,
-            temperature: 0.75,
-            topP: 0.95,
-          },
-        });
+        const resp = await runWithTimeout(
+          client.generate({
+            model,
+            prompt: promptWithRef,
+            config: {
+              responseMimeType: 'application/json',
+              maxOutputTokens: outputTokenCap,
+              temperature: 0.75,
+              topP: 0.95,
+            },
+          }),
+          timeoutMs,
+          `Practice question request timed out after ${timeoutMs}ms`
+        );
         rawText = resp.text?.trim() || '';
         if (rawText) break;
       } catch (err) {}
@@ -770,10 +832,9 @@ Output strictly in JSON format (no markdown backticks):
           .map((item, idx) => ({ item, idx }))
           .filter(({ item }) => !item.imageUrl && item.diagramDescription && item.diagramDescription.length >= 4);
 
-    for (let i = 0; i < diagramIndices.length; i += 6) {
-      const batch = diagramIndices.slice(i, i + 6);
+    if (diagramIndices.length > 0) {
       await Promise.all(
-        batch.map(async ({ item, idx }) => {
+        diagramIndices.map(async ({ item, idx }) => {
           const svg = await generateAuthenticExamDiagramSvg(item.diagramDescription!, input.subject);
           if (svg) {
             mappedItems[idx].imageUrl = svgToDataUri(svg);
