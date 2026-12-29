@@ -38,9 +38,9 @@ function saveStoredQuestions(questions: any[]): boolean {
   }
 }
 
-// GET: Return all questions from central server
+// GET: Return all active questions from central server
 export async function GET() {
-  const rawQuestions = getStoredQuestions();
+  const rawQuestions = getStoredQuestions().filter((q: any) => q && q.id && q.content && !q.deleted);
   const { list: questions, changed } = ensureSequentialSerials(rawQuestions);
   if (changed) {
     saveStoredQuestions(questions);
@@ -52,11 +52,13 @@ export async function GET() {
   });
 }
 
-// POST: Save or merge questions to central server
+// POST: Save, update, or remove (when deleted: true) questions on central server
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
-    const { list: existing } = ensureSequentialSerials(getStoredQuestions());
+    const { list: existing } = ensureSequentialSerials(
+      getStoredQuestions().filter((q: any) => q && q.id && q.content && !q.deleted)
+    );
     const mergedMap = new Map<string, any>();
     const maxSerialByGroup = new Map<string, number>();
 
@@ -70,7 +72,7 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    // 2. Add incoming items, guaranteeing sequential serialNo after the server's last serial
+    // 2. Apply incoming items: remove deleted tombstones, upsert active items sequentially
     const incoming: any[] = Array.isArray(body?.questions) 
       ? body.questions 
       : Array.isArray(body?.items) 
@@ -80,7 +82,12 @@ export async function POST(req: NextRequest) {
           : [];
 
     for (const inQ of incoming) {
-      if (inQ && inQ.id && inQ.content) {
+      if (!inQ || !inQ.id) continue;
+      if (inQ.deleted === true) {
+        mergedMap.delete(inQ.id);
+        continue;
+      }
+      if (inQ.content) {
         if (mergedMap.has(inQ.id)) {
           mergedMap.set(inQ.id, inQ);
         } else {
@@ -109,22 +116,40 @@ export async function POST(req: NextRequest) {
   }
 }
 
-// DELETE: Remove a question from central server
+// DELETE: Remove one (?id=...) or multiple (JSON body { ids: [...] }) questions from central server
 export async function DELETE(req: NextRequest) {
   try {
     const { searchParams } = new URL(req.url);
-    const id = searchParams.get('id');
-    if (!id) {
-      return NextResponse.json({ success: false, error: 'Question ID required' }, { status: 400 });
+    const singleId = searchParams.get('id');
+    const idsToDelete = new Set<string>();
+    if (singleId) idsToDelete.add(singleId);
+
+    if (idsToDelete.size === 0) {
+      try {
+        const body = await req.json();
+        if (Array.isArray(body?.ids)) {
+          for (const rawId of body.ids) {
+            if (rawId) idsToDelete.add(String(rawId));
+          }
+        }
+      } catch {
+        // Empty body
+      }
+    }
+
+    if (idsToDelete.size === 0) {
+      return NextResponse.json({ success: false, error: 'Question ID(s) required' }, { status: 400 });
     }
 
     const existing = getStoredQuestions();
-    const filtered = existing.filter(q => q.id !== id);
-    saveStoredQuestions(filtered);
+    const filtered = existing.filter((q: any) => q && q.id && !idsToDelete.has(String(q.id)) && !q.deleted);
+    const { list: compacted } = ensureSequentialSerials(filtered);
+    saveStoredQuestions(compacted);
 
     return NextResponse.json({
       success: true,
-      total: filtered.length
+      deletedCount: Math.max(0, existing.length - compacted.length),
+      total: compacted.length
     });
   } catch (err: any) {
     console.error('DELETE /api/question-bank error:', err);
