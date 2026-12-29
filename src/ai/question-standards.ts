@@ -229,6 +229,13 @@ ${strictCountRule ? `০. ${strictCountRule}\n` : ''}${focusBlock}১. চিত
    - ${answerRuleBn}`;
   }
 
+  const isBio = isBiologySubject(subject);
+  const biologyDiagramRule = isBio
+    ? `
+   - **জীববিজ্ঞান চিত্রের বিশেষ বাধ্যতামূলক নিয়ম (SSC বোর্ড পরীক্ষার আদলে — অক্ষরে অক্ষরে পালন করবে):**
+     বাংলাদেশের এসএসসি (SSC) বোর্ড পরীক্ষার প্রশ্নপত্রের আদলে, সম্পূর্ণ সাদা পটভূমিতে একটি পরিচ্ছন্ন, উচ্চ-রেজোলিউশন বিশিষ্ট, সাদা-কালো জীববিজ্ঞান পরীক্ষার চিত্রের বর্ণনা দেবে। এতে থাকবে স্পষ্ট কালো রেখার কাজ—রেখাগুলো হবে সরু ও নিখুঁত। চিত্রটিতে নির্দেশক তীরচিহ্ন এবং সংক্ষিপ্ত লেবেল (যেমন: A, B, C অথবা X, Y, Z) থাকবে। এটি হবে উচ্চ বৈপরীত্য (high contrast) সম্পন্ন, সম্পূর্ণ সমতল দ্বিমাত্রিক (2D) অর্থোগ্রাফিক দৃশ্য; এতে কোনো ত্রিমাত্রিক (3D) শেডিং, ধূসর রঙের গ্রেডিয়েন্ট (grayscale gradient) কিংবা কোনো আলংকারিক ফ্রেম বা বর্ডার থাকবে না। এটি দেখতে অনেকটা কোনো আনুষ্ঠানিক মুদ্রিত প্রশ্নপত্রের চিত্রের মতো হবে। পটভূমি হবে ধবধবে সাদা (#FFFFFF)।`
+    : '';
+
   return `
 বাধ্যতামূলক বোর্ড/NTRCA প্রশ্ন ও চিত্র মানদণ্ড (সর্বোচ্চ অগ্রাধিকার — প্রতিটি নির্দেশনা অক্ষরে অক্ষরে পালন করবে):
 ${strictCountRule ? `০. ${strictCountRule}\n` : ''}${focusBlock}১. ৪০% চিত্রভিত্তিক ও ৬০% ধারণা/প্রয়োগভিত্তিক বণ্টন:
@@ -236,12 +243,71 @@ ${strictCountRule ? `০. ${strictCountRule}\n` : ''}${focusBlock}১. ৪০% �
    - বাকি ৬০% প্রশ্ন গুরুত্বপূর্ণ তথ্য, সংজ্ঞা, মূল ধারণা ও বাস্তব প্রয়োগের ভিত্তিতে তৈরি করতে হবে (সবগুলোতে চিত্র দিবে না)।${specificDiagramTypesHint}
 ২. আসল ও বাস্তব চিত্র (শুধুমাত্র কয়েকটি রেখা, ফাঁকা বক্স [A B] বা ফাঁকা বৃত্ত (A) সম্পূর্ণ নিষিদ্ধ):
    - শুধুমাত্র NTRCA, শিক্ষা বোর্ড পরীক্ষা, NCTB মূল পাঠ্যবই বা নির্ভরযোগ্য মূল উৎসের আসল ও বিস্তারিত চিত্র ব্যবহার করতে হবে।
-   - চিত্রভিত্তিক ৪০% প্রশ্নে \`"diagramDescription"\` ফিল্ডে স্পষ্ট লিখবে আসল চিত্রটি কী এবং ঠিক কোন কোন অংশে A, B, C, D তীরচিহ্ন বসবে। বাকি ৬০% প্রশ্নে \`"diagramDescription": ""\` রাখবে।
-   - চিত্রের ভেতরে কোনো নাম বা উত্তর লেখা যাবে না — শুধু A, B, C, D দিয়ে অংশ চিহ্নিত থাকবে।
+   - চিত্রভিত্তিক ৪০% প্রশ্নে \`"diagramDescription"\` ফিল্ডে স্পষ্ট লিখবে আসল চিত্রটি কী এবং ঠিক কোন কোন অংশে ${isBio ? 'A, B, C অথবা X, Y, Z' : 'A, B, C, D'} তীরচিহ্ন বসবে। বাকি ৬০% প্রশ্নে \`"diagramDescription": ""\` রাখবে।
+   - চিত্রের ভেতরে কোনো নাম বা উত্তর লেখা যাবে না — শুধু ${isBio ? 'A, B, C অথবা X, Y, Z' : 'A, B, C, D'} দিয়ে অংশ চিহ্নিত থাকবে।${biologyDiagramRule}
 ৩. ${getDiffDirective(false)}
 ৪. সংক্ষিপ্ত, বহুনির্বাচনী ও সৃজনশীল স্বতন্ত্র কাঠামো (গণিতসহ):
    ${opts.shortStyle === 'definition' ? '- সংক্ষিপ্ত প্রশ্নের ধরন (কঠোর নির্দেশনা): শুধুমাত্র সংজ্ঞামূলক প্রশ্ন ("... কাকে বলে?", "... কী?", "... বলতে কী বোঝায়?") তৈরি করবে। কোনো ব্যাখ্যামূলক ("কেন/কীভাবে/ব্যাখ্যা কর") প্রশ্ন দেবে না।' : opts.shortStyle === 'explanatory' ? '- সংক্ষিপ্ত প্রশ্নের ধরন (কঠোর নির্দেশনা): শুধুমাত্র ব্যাখ্যামূলক/অনুধাবনমূলক প্রশ্ন ("... কেন হয়?", "... কীভাবে কাজ করে?", "... ব্যাখ্যা কর", "পার্থক্য লেখ") তৈরি করবে। কোনো "কাকে বলে?" বা "কী?" ধরনের সংজ্ঞা প্রশ্ন দেবে না।' : '- সংক্ষিপ্ত প্রশ্নের ধরন: সংজ্ঞামূলক ("কাকে বলে/কী") এবং ব্যাখ্যামূলক ("কেন/কীভাবে/ব্যাখ্যা কর") উভয় ধরনের সংক্ষিপ্ত প্রশ্ন সমান অনুপাতে তৈরি করবে।'}
    - ${answerRuleBn}`;
+}
+
+export function isBiologySubject(subject = ''): boolean {
+  return /জীব\s*বিজ্ঞান|জীববিদ্যা|biology/i.test(String(subject || ''));
+}
+
+export function sanitizeBiologySvg(rawSvg: string): string {
+  if (!rawSvg) return '';
+  let svg = rawSvg
+    .replace(/<(linearGradient|radialGradient|filter|pattern)\b[^>]*\/>/gi, '')
+    .replace(/<linearGradient[\s\S]*?<\/linearGradient>/gi, '')
+    .replace(/<radialGradient[\s\S]*?<\/radialGradient>/gi, '')
+    .replace(/<filter[\s\S]*?<\/filter>/gi, '')
+    .replace(/<pattern[\s\S]*?<\/pattern>/gi, '')
+    .replace(/\sfilter\s*=\s*(?:"[^"]*"|'[^']*')/gi, '')
+    .replace(/filter\s*:[^;"]*;?/gi, '')
+    // Replace dangling url(#...) gradient/pattern fills (keeps marker-end="url(#arr)" intact)
+    .replace(/fill\s*=\s*(['"])url\([^)]+\)\1/gi, 'fill="#FFFFFF"')
+    .replace(/fill\s*:\s*url\([^)]+\)/gi, 'fill: #FFFFFF')
+    .replace(
+      /fill\s*=\s*(['"])(?:#(?:f1f5f9|e2e8f0|f8fafc|e5e7eb|d1d5db|cbd5e1|f3f4f6|eeeeee|eee|dddddd|ddd|cccccc|ccc|9ca3af|6b7280|94a3b8|64748b)|gray|grey|lightgray|lightgrey|silver)\1/gi,
+      'fill="#FFFFFF"'
+    )
+    .replace(
+      /fill\s*:\s*(?:#(?:f1f5f9|e2e8f0|f8fafc|e5e7eb|d1d5db|cbd5e1|f3f4f6|eeeeee|eee|dddddd|ddd|cccccc|ccc|9ca3af|6b7280|94a3b8|64748b)|gray|grey|lightgray|lightgrey|silver)/gi,
+      'fill: #FFFFFF'
+    )
+    // Enforce high-contrast pure black ink (#000000) for gray/slate strokes
+    .replace(
+      /stroke\s*=\s*(['"])(?:#(?:0f172a|1e293b|334155|475569|64748b|94a3b8|9ca3af|6b7280|cbd5e1|d1d5db|e2e8f0)|gray|grey|lightgray|lightgrey|silver|slate)\1/gi,
+      'stroke="#000000"'
+    )
+    .replace(
+      /stroke\s*:\s*(?:#(?:0f172a|1e293b|334155|475569|64748b|94a3b8|9ca3af|6b7280|cbd5e1|d1d5db|e2e8f0)|gray|grey|lightgray|lightgrey|silver|slate)/gi,
+      'stroke: #000000'
+    )
+    // Strip outer border style on root <svg>
+    .replace(/<svg\b([^>]*?)>/i, (_full, attrs) => {
+      const cleaned = String(attrs).replace(/border(?:-color|-width|-style)?\s*:[^;"]*;?/gi, '');
+      return `<svg${cleaned}>`;
+    });
+
+  // Determine canvas width from viewBox so any full-canvas background rect is pure #FFFFFF with stroke="none"
+  const vbMatch = svg.match(/viewBox\s*=\s*['"]\s*[\d.-]+\s+[\d.-]+\s+([\d.]+)\s+([\d.]+)\s*['"]/i);
+  const bgWidths = new Set<string>(['100%', '380', '360']);
+  if (vbMatch?.[1]) bgWidths.add(vbMatch[1]);
+
+  svg = svg.replace(/<rect\b([^>]*?)(\/?)>/gi, (full, attrs: string, selfClose: string) => {
+    const wMatch = attrs.match(/\bwidth\s*=\s*(['"])([^'"]+)\1/i);
+    if (!wMatch || !bgWidths.has(wMatch[2].trim())) return full;
+    const cleaned = attrs
+      .replace(/\sstroke\s*=\s*(?:"[^"]*"|'[^']*')/gi, '')
+      .replace(/\sstroke-width\s*=\s*(?:"[^"]*"|'[^']*')/gi, '')
+      .replace(/\sfill\s*=\s*(?:"[^"]*"|'[^']*')/gi, '')
+      .trim();
+    return `<rect ${cleaned} fill="#FFFFFF" stroke="none"${selfClose ? '/>' : '>'}`;
+  });
+
+  return svg;
 }
 
 export function getSheetStandardsPrompt(subject = ''): string {
@@ -261,18 +327,22 @@ export function getSheetStandardsPrompt(subject = ''): string {
 ৪. প্রশ্নের কাঠিন্য মান সহজ ২০%, মধ্যম ৩০% এবং কঠিন ৫০% বজায় রেখে সম্পূর্ণ ও পরিচ্ছন্নভাবে তৈরি করবে।`;
   }
 
+  const biologySheetNote = isBiologySubject(subject)
+    ? '\n   - জীববিজ্ঞানের প্রতিটি চিত্র বাংলাদেশের এসএসসি (SSC) বোর্ড পরীক্ষার প্রশ্নপত্রের আদলে ধবধবে সাদা পটভূমিতে (#FFFFFF), পরিচ্ছন্ন, উচ্চ-রেজোলিউশন বিশিষ্ট, উচ্চ-বৈপরীত্য (high contrast) সাদা-কালো, সরু ও নিখুঁত কালো রেখার সম্পূর্ণ সমতল দ্বিমাত্রিক (2D) অর্থোগ্রাফিক দৃশ্য হবে—কোনো 3D শেডিং, ধূসর রঙের গ্রেডিয়েন্ট কিংবা কোনো আলংকারিক ফ্রেম বা বর্ডার থাকবে না। এটি দেখতে অনেকটা কোনো আনুষ্ঠানিক মুদ্রিত প্রশ্নপত্রের চিত্রের মতো হবে।'
+    : '';
+
   return `
 বাধ্যতামূলক লেকচার শিট ও প্রশ্ন মানদণ্ড (সর্বোচ্চ অগ্রাধিকার):
 ১. নির্ভরযোগ্য মূল উৎস (NCTB মূল পাঠ্যবই, NTRCA ও শিক্ষা বোর্ড) থেকে যাচাইকৃত ১০০% নির্ভুল তথ্য, সংজ্ঞা, সূত্র ও ব্যাখ্যা ব্যবহার করবে। কোনো অনুমান, মনগড়া বা যাচাইবিহীন তথ্য দেওয়া সম্পূর্ণ নিষিদ্ধ।
 ২. শিটের অনুশীলন/নমুনা প্রশ্নের মোট সংখ্যার ৪০% চিত্রভিত্তিক রাখতে হবে এবং বাকি ৬০–৭০% গুরুত্বপূর্ণ তথ্য, ধারণা ও প্রয়োগের ভিত্তিতে তৈরি করতে হবে।
-৩. চিত্রে NTRCA, বোর্ড বা NCTB পাঠ্যবইয়ের আসল প্রামাণিক ও বিস্তারিত চিত্র (\`<svg viewBox="0 0 380 230" xmlns="http://www.w3.org/2000/svg">...</svg>\` আকারে) ব্যবহার করবে; কখনোই ফাঁকা বক্স বা বৃত্তে A, B বসিয়ে দায়সারা চিত্র দেবে না। চিত্রের ভেতরে কোনো নাম বা উত্তর না লিখে শুধু A, B, C, D দিয়ে অংশ চিহ্নিত করবে এবং চিহ্নিত A, B, C, D অংশের ওপর ভিত্তি করে প্রশ্ন তৈরি করবে।
+৩. চিত্রে NTRCA, বোর্ড বা NCTB পাঠ্যবইয়ের আসল প্রামাণিক ও বিস্তারিত চিত্র (\`<svg viewBox="0 0 380 230" xmlns="http://www.w3.org/2000/svg">...</svg>\` আকারে) ব্যবহার করবে; কখনোই ফাঁকা বক্স বা বৃত্তে A, B বসিয়ে দায়সারা চিত্র দেবে না। চিত্রের ভেতরে কোনো নাম বা উত্তর না লিখে শুধু ${isBiologySubject(subject) ? 'A, B, C অথবা X, Y, Z' : 'A, B, C, D'} দিয়ে অংশ চিহ্নিত করবে এবং চিহ্নিত অংশের ওপর ভিত্তি করে প্রশ্ন তৈরি করবে।${biologySheetNote}
 ৪. প্রশ্নের কাঠিন্য মান সহজ ২০%, মধ্যম ৩০% এবং কঠিন ৫০% বজায় রাখবে এবং বোর্ড পরীক্ষায় আসার সর্বোচ্চ উপযোগিতা (১০০%) নিশ্চিত করবে।
 ৫. অপ্রাসঙ্গিক কিছু যোগ, বাদ বা পরিবর্তন না করে নির্ধারিত কাঠামো ও মান বজায় রেখে সম্পূর্ণ ও সুন্দরভাবে তৈরি করবে।`;
 }
 
 /**
  * Generates a realistic, detailed, publication-grade NCTB/Board-standard black-and-white SVG diagram
- * labeled strictly with A, B, C, D pointer arrows (zero text names or answers inside the SVG).
+ * labeled strictly with A, B, C, D (or X, Y, Z for Biology) pointer arrows (zero text names or answers in exam mode).
  */
 export async function generateAuthenticExamDiagramSvg(
   description: string,
@@ -281,7 +351,40 @@ export async function generateAuthenticExamDiagramSvg(
 ): Promise<string> {
   if (!description || description.trim().length < 4) return '';
 
-  const diagramPrompt = `You are a master scientific, biological, physics, chemistry, and mathematical textbook illustrator for Bangladesh NCTB / SSC / NTRCA Board Exams.
+  const isBio = isBiologySubject(subject);
+
+  const diagramPrompt = isBio
+    ? `You are a master scientific illustrator for official Bangladesh SSC Board Exam Biology question papers.
+Create a clean, high-resolution, black-and-white Biology exam diagram in pure vector SVG modeled strictly after official printed Bangladesh SSC Board Exam question papers:
+Subject: ${subject || 'জীববিজ্ঞান (Biology)'}
+Diagram Specification: ${description}
+
+বাংলাদেশের এসএসসি (SSC) বোর্ড পরীক্ষার প্রশ্নপত্রের আদলে, সম্পূর্ণ সাদা পটভূমিতে একটি পরিচ্ছন্ন, উচ্চ-রেজোলিউশন বিশিষ্ট, সাদা-কালো জীববিজ্ঞান পরীক্ষার চিত্র তৈরি করুন। এতে থাকবে স্পষ্ট কালো রেখার কাজ—রেখাগুলো হবে সরু ও নিখুঁত। চিত্রটিতে নির্দেশক তীরচিহ্ন এবং সংক্ষিপ্ত লেবেল (যেমন: A, B, C অথবা X, Y, Z) থাকবে। এটি হবে উচ্চ বৈপরীত্য (high contrast) সম্পন্ন, সম্পূর্ণ সমতল দ্বিমাত্রিক (2D) অর্থোগ্রাফিক দৃশ্য; এতে কোনো ত্রিমাত্রিক (3D) শেডিং, ধূসর রঙের গ্রেডিয়েন্ট (grayscale gradient) কিংবা কোনো আলংকারিক ফ্রেম বা বর্ডার থাকবে না। এটি দেখতে অনেকটা কোনো আনুষ্ঠানিক মুদ্রিত প্রশ্নপত্রের চিত্রের মতো হবে। পটভূমি হবে ধবধবে সাদা (#FFFFFF)।
+
+STRICT BIOLOGY SSC BOARD EXAM SVG RULES (100% MANDATORY):
+1. Output ONLY raw <svg>...</svg> code. No markdown fences, no explanations.
+2. Canvas: <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 380 230" width="380" height="230" fill="none">
+3. Background: First element MUST be pure snow-white with NO border or frame:
+   <rect width="380" height="230" fill="#FFFFFF" stroke="none"/>
+4. Arrowhead marker in <defs>:
+   <defs><marker id="arr" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6 z" fill="#000000"/></marker></defs>
+5. HIGH-CONTRAST FLAT 2D ORTHOGRAPHIC LINE ART ONLY:
+   - Use ONLY pure black ink (#000000) on pure snow-white (#FFFFFF).
+   - Lines MUST be crisp, thin, and precise: stroke="#000000" stroke-width="1.15" (range 1.0 to 1.4), stroke-linecap="round", stroke-linejoin="round".
+   - All anatomical/biological outlines (cell, mitochondria, nucleus, chloroplast, neuron, nephron, heart, hydra, stomata, leaf cross-section, flower, DNA, amoeba, etc.) must be accurate, authentic NCTB Biology textbook figures drawn with smooth Bezier <path d="M... C... Q..."> curves and crisp internal structural lines.
+   - Use fill="none" or fill="#FFFFFF" on all closed shapes (tiny solid black nucleus/dot markers with fill="#000000" are allowed only where anatomically authentic).
+6. STRICTLY FORBIDDEN (ZERO TOLERANCE):
+   - NO 3D shading, NO drop shadows, NO perspective tilt.
+   - NO grayscale gradients (<linearGradient>, <radialGradient>, <filter>, <pattern>).
+   - NO gray fills (#f1f5f9, #e2e8f0, #f8fafc, gray, etc.).
+   - NO decorative outer frames, boxes, double borders, or corner ornaments.
+   - NO thick cartoon outlines (>1.5px stroke-width).
+7. POINTER ARROWS & SHORT LABELS:
+   - ${mode === 'lecture'
+     ? 'Keep the flat 2D drawing centered (x=95..285) with clean left/right label zones (x=5..88 and x=292..375). Draw thin straight pointer arrows (<line ... stroke="#000000" stroke-width="1.05" marker-end="url(#arr)"/>) pointing accurately to each part, with the exact concise Bengali part name (font-size="11" font-weight="bold" fill="#000000") at the outer end with zero overlap.'
+     : 'NEVER write Bengali words, English part names, definitions, or answers inside the SVG. Use ONLY short capital letters (such as A, B, C, D or X, Y, Z) matching the diagram specification. Draw thin straight pointer arrows (<line ... stroke="#000000" stroke-width="1.05" marker-end="url(#arr)"/>) from clean outer margins directly to each exact biological part, placing crisp bold letters (font-family="sans-serif" font-size="13" font-weight="bold" fill="#000000") at the outer end.'}
+   - Never cross pointer lines. Keep everything cleanly inside viewBox 0..380 x 0..230 with generous white margin.`
+    : `You are a master scientific, biological, physics, chemistry, and mathematical textbook illustrator for Bangladesh NCTB / SSC / NTRCA Board Exams.
 Draw a REALISTIC, HIGHLY DETAILED, publication-grade black-on-white vector SVG diagram for this exact specification:
 Subject: ${subject || 'Science / Math'}
 Diagram Specification: ${description}
@@ -332,7 +435,8 @@ CRITICAL ILLUSTRATION RULES (MUST OBEY 100%):
         ]);
         const text = (resp?.text || '').replace(/```(?:svg|xml)?|```/gi, '').trim();
         if (isDetailedDiagramSvg(text)) {
-          return text.match(/<svg[\s\S]*?<\/svg>/i)![0];
+          const matchedSvg = text.match(/<svg[\s\S]*?<\/svg>/i)![0];
+          return isBio ? sanitizeBiologySvg(matchedSvg) : matchedSvg;
         }
       } catch {
         // try next model/key

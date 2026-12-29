@@ -13,6 +13,8 @@ import {
   isDetailedDiagramSvg,
   generateAuthenticExamDiagramSvg,
   resolveReferenceMediaParts,
+  isBiologySubject,
+  sanitizeBiologySvg,
 } from '@/ai/question-standards';
 
 export interface GeneratedQuestionItem {
@@ -732,7 +734,10 @@ Output strictly in JSON format (no markdown backticks):
       const rawInlineSvg = allowsDiagForType
         ? (q.diagramSvg || (fText.match(/<svg[\s\S]*?<\/svg>/i)?.[0] || ''))
         : '';
-      const validInlineUri = allowsDiagForType && isDetailedDiagramSvg(rawInlineSvg) ? svgToDataUri(rawInlineSvg) : '';
+      const cleanedInlineSvg = allowsDiagForType && rawInlineSvg && isBiologySubject(input.subject)
+        ? sanitizeBiologySvg(rawInlineSvg)
+        : rawInlineSvg;
+      const validInlineUri = allowsDiagForType && isDetailedDiagramSvg(cleanedInlineSvg) ? svgToDataUri(cleanedInlineSvg) : '';
 
       const cleanAns = shouldIncludeAnswers && typeof q.answer === 'string'
         ? q.answer.replace(/```(?:html|json|markdown)?|```/gi, '').replace(/\*\*/g, '').replace(/^\s*(?:উত্তর|সমাধান|Answer)\s*[:：\-]?\s*/i, '').trim()

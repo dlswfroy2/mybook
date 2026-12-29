@@ -76,6 +76,8 @@ import {
   svgToDataUri,
   extractInlineSvgFromText,
   resolveReferenceMediaParts,
+  isBiologySubject,
+  sanitizeBiologySvg,
 } from '@/ai/question-standards';
 
 /**
@@ -332,7 +334,7 @@ Output strictly in valid JSON only (no markdown code fences around the JSON, and
       "detailedExplanation": "শিক্ষার্থী যেন শিক্ষকের সাহায্য ছাড়াই বুঝতে পারে এমন অত্যন্ত সহজ ও তথ্যবহুল ভাষায় একাধিক আলাদা প্যারাগ্রাফে (\\n\\n দিয়ে ভাগ করে) পূর্ণাঙ্গ ব্যাখ্যা",
       "realLifeExample": "আমাদের দৈনন্দিন জীবনের একটি বাস্তব ও বিজ্ঞানসম্মত উদাহরণ (কেন ও কীভাবে ঘটে তা সহজ ভাষায় ব্যাখ্যা)",
       "diagramDescription": "এই টপিকের জন্য NCTB পাঠ্যবইয়ের অরিজিনাল চিত্রের স্পষ্ট বর্ণনা (যেমন: বলের ক্রিয়ার তীর-চিত্র / মুক্তবস্তু চিত্র / গ্রাফ / কোষ / বর্তনী / জ্যামিতিক চিত্র)",
-      "diagramSvg": "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 360 210' width='360' height='210'>...পাঠ্যবইয়ের অরিজিনাল মানসম্মত পরিষ্কার সাদা-কালো ও রঙিন ডায়াগ্রাম এবং বাংলা/গাণিতিক লেবেল...</svg>",
+      "diagramSvg": "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 360 210' width='360' height='210'>...${isBiologySubject(input.subject || '') ? 'SSC বোর্ড পরীক্ষার আদলে ধবধবে সাদা (#FFFFFF) পটভূমিতে উচ্চ-বৈপরীত্য সমতল 2D সাদা-কালো জীববিজ্ঞান চিত্র, সরু ও নিখুঁত কালো রেখা, নির্দেশক তীরচিহ্ন ও সংক্ষিপ্ত লেবেল (A, B, C অথবা X, Y, Z); কোনো 3D শেডিং, গ্রেডিয়েন্ট বা আলংকারিক ফ্রেম/বর্ডার নয়' : 'পাঠ্যবইয়ের অরিজিনাল মানসম্মত পরিষ্কার সাদা-কালো ও রঙিন ডায়াগ্রাম এবং বাংলা/গাণিতিক লেবেল'}...</svg>",
       "keyFormulaOrStructure": "মূল সূত্র, একক ও মাত্রা (অথবা Grammar Structure, চেনার উপায় ও Clue Words)",
       "examples": [
         { "question": "সমস্যা বা বাক্যের প্রশ্ন ১", "solution": "ধাপে ধাপে পূর্ণাঙ্গ সমাধান ও যুক্তিসহ ব্যাখ্যা" },
@@ -470,8 +472,11 @@ Output strictly in valid JSON only (no markdown code fences around the JSON, and
         const urls: string[] = [];
         if (t.imageUrl) urls.push(t.imageUrl);
         const rawInlineSvg = typeof t.diagramSvg === 'string' ? (t.diagramSvg.match(/<svg[\s\S]*?<\/svg>/i)?.[0] || '') : '';
-        if (!t.imageUrl && rawInlineSvg && isDetailedDiagramSvg(rawInlineSvg)) {
-          const uri = svgToDataUri(rawInlineSvg);
+        const cleanedInlineSvg = rawInlineSvg && isBiologySubject(input.subject || '')
+          ? sanitizeBiologySvg(rawInlineSvg)
+          : rawInlineSvg;
+        if (!t.imageUrl && cleanedInlineSvg && isDetailedDiagramSvg(cleanedInlineSvg)) {
+          const uri = svgToDataUri(cleanedInlineSvg);
           t.imageUrl = uri;
           urls.push(uri);
         }
@@ -1023,7 +1028,10 @@ async function generateCategoryBatch(
     const rawInlineSvg = shouldIncludeDiagrams
       ? (typeof q.diagramSvg === 'string' ? q.diagramSvg : (rawContent.match(/<svg[\s\S]*?<\/svg>/i)?.[0] || ''))
       : '';
-    const validInlineUri = shouldIncludeDiagrams && isDetailedDiagramSvg(rawInlineSvg) ? svgToDataUri(rawInlineSvg) : '';
+    const cleanedInlineSvg = shouldIncludeDiagrams && rawInlineSvg && isBiologySubject(input.subject || '')
+      ? sanitizeBiologySvg(rawInlineSvg)
+      : rawInlineSvg;
+    const validInlineUri = shouldIncludeDiagrams && isDetailedDiagramSvg(cleanedInlineSvg) ? svgToDataUri(cleanedInlineSvg) : '';
 
     const rawAns = input.includeAnswers && typeof q.answer === 'string'
       ? cleanMarkdownSymbols(repairCorruptedLatex(q.answer.trim())).replace(/^\s*(?:উত্তর|সমাধান|Answer)\s*[:：\-]?\s*/i, '').trim()
@@ -1757,11 +1765,17 @@ ${notesRuleBySubject}
     const regenJobs: Array<{ placeholder: string; desc: string }> = [];
     let jobIdx = 0;
 
+    const isBioSubject = isBiologySubject(input.subject || '');
+    const diagramImgStyle = isBioSubject
+      ? 'max-width: 340px; width: 100%; height: auto; display: inline-block; border: none; padding: 0; background: #FFFFFF;'
+      : 'max-width: 340px; width: 100%; height: auto; display: inline-block; border: 1px solid #cbd5e1; border-radius: 6px; padding: 4px; background: #ffffff;';
+
     cleanedNotes = cleanedNotes.replace(/<svg\b[\s\S]*?<\/svg>/gi, (svgBlock, offset) => {
-      const fixedSvg = fixInlineSvg(svgBlock);
+      const fixedRaw = fixInlineSvg(svgBlock);
+      const fixedSvg = isBioSubject ? sanitizeBiologySvg(fixedRaw) : fixedRaw;
       if (isDetailedDiagramSvg(fixedSvg)) {
         const dataUri = svgToDataUri(fixedSvg);
-        return `<div class="lecture-diagram-card" style="margin: 8px auto; text-align: center;"><img src="${dataUri}" alt="পাঠ্যবইয়ের চিত্র" style="max-width: 340px; width: 100%; height: auto; display: inline-block; border: 1px solid #cbd5e1; border-radius: 6px; padding: 4px; background: #ffffff;" /></div>`;
+        return `<div class="lecture-diagram-card" style="margin: 8px auto; text-align: center;"><img src="${dataUri}" alt="পাঠ্যবইয়ের চিত্র" style="${diagramImgStyle}" /></div>`;
       }
       const afterText = cleanedNotes.slice(offset + svgBlock.length, offset + svgBlock.length + 220).replace(/<[^>]+>/g, ' ');
       const capMatch = afterText.match(/চিত্র[^:\n]*:\s*([^\n।]+)/i);
@@ -1821,7 +1835,7 @@ ${notesRuleBySubject}
               const dataUri = svgToDataUri(genSvg);
               cleanedNotes = cleanedNotes.replace(
                 job.placeholder,
-                `<div class="lecture-diagram-card" style="margin: 8px auto; text-align: center;"><img src="${dataUri}" alt="${job.desc}" style="max-width: 340px; width: 100%; height: auto; display: inline-block; border: 1px solid #cbd5e1; border-radius: 6px; padding: 4px; background: #ffffff;" /></div>`
+                `<div class="lecture-diagram-card" style="margin: 8px auto; text-align: center;"><img src="${dataUri}" alt="${job.desc}" style="${diagramImgStyle}" /></div>`
               );
             } else {
               cleanedNotes = cleanedNotes.replace(job.placeholder, '');
