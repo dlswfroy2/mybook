@@ -12,6 +12,8 @@ import {
   onSnapshot,
   writeBatch,
   Firestore,
+  type QuerySnapshot,
+  type DocumentData,
 } from 'firebase/firestore';
 import { getAuth } from 'firebase/auth';
 import { getFirebaseApp } from '@/firebase/config';
@@ -62,6 +64,13 @@ let localStorageQuotaExceeded = false;
 let hasReceivedAuthoritativeServerSnapshot = false;
 let qbBroadcastChannel: BroadcastChannel | null = null;
 let pendingIdbWritePromise: Promise<void> | null = null;
+let idbInstancePromise: Promise<IDBDatabase | null> | null = null;
+let deletedMetaHydrated = false;
+let debouncedIdbTimer: ReturnType<typeof setTimeout> | null = null;
+let latestPendingIdbList: BankQuestion[] | null = null;
+let lastLocalStorageFallbackWriteAt = 0;
+let inFlightBackgroundSyncPromise: Promise<void> | null = null;
+let lastBackgroundSyncAt = 0;
 
 function getQbBroadcastChannel(): BroadcastChannel | null {
   if (typeof window === 'undefined' || typeof BroadcastChannel === 'undefined') return null;
@@ -121,7 +130,8 @@ function getCandidateCloudDocIds(questionId: string): string[] {
 
 function openBankCacheIdb(): Promise<IDBDatabase | null> {
   if (typeof window === 'undefined' || !window.indexedDB) return Promise.resolve(null);
-  return new Promise((resolve) => {
+  if (idbInstancePromise) return idbInstancePromise;
+  idbInstancePromise = new Promise((resolve) => {
     try {
       const req = window.indexedDB.open(QB_IDB_NAME, 1);
       req.onupgradeneeded = () => {
@@ -130,13 +140,31 @@ function openBankCacheIdb(): Promise<IDBDatabase | null> {
           db.createObjectStore(QB_IDB_STORE);
         }
       };
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => resolve(null);
-      req.onblocked = () => resolve(null);
+      req.onsuccess = () => {
+        const db = req.result;
+        db.onversionchange = () => {
+          db.close();
+          idbInstancePromise = null;
+        };
+        db.onclose = () => {
+          idbInstancePromise = null;
+        };
+        resolve(db);
+      };
+      req.onerror = () => {
+        idbInstancePromise = null;
+        resolve(null);
+      };
+      req.onblocked = () => {
+        idbInstancePromise = null;
+        resolve(null);
+      };
     } catch {
+      idbInstancePromise = null;
       resolve(null);
     }
   });
+  return idbInstancePromise;
 }
 
 async function idbPutKey(key: string, value: any): Promise<void> {
@@ -150,7 +178,10 @@ async function idbPutKey(key: string, value: any): Promise<void> {
       tx.onerror = () => resolve();
       tx.onabort = () => resolve();
     });
-  } catch {}
+  } catch {
+    // If cached handle closed unexpectedly, reset so next call reopens cleanly
+    idbInstancePromise = null;
+  }
 }
 
 async function idbGetKey<T = any>(key: string): Promise<T | null> {
@@ -164,18 +195,38 @@ async function idbGetKey<T = any>(key: string): Promise<T | null> {
       req.onerror = () => resolve(null);
     });
   } catch {
+    idbInstancePromise = null;
     return null;
   }
 }
 
 async function writeBankToIndexedDbAsync(list: BankQuestion[]): Promise<void> {
+  if (debouncedIdbTimer) {
+    clearTimeout(debouncedIdbTimer);
+    debouncedIdbTimer = null;
+  }
+  latestPendingIdbList = null;
   const task = idbPutKey(QB_IDB_KEY, list);
   pendingIdbWritePromise = task;
   await task;
   if (pendingIdbWritePromise === task) pendingIdbWritePromise = null;
 }
 
-async function hydrateDeletedMetaFromIdb(): Promise<void> {
+function scheduleBankIndexedDbWrite(list: BankQuestion[], delayMs = 450): void {
+  latestPendingIdbList = list;
+  if (debouncedIdbTimer) clearTimeout(debouncedIdbTimer);
+  debouncedIdbTimer = setTimeout(() => {
+    debouncedIdbTimer = null;
+    const toWrite = latestPendingIdbList;
+    latestPendingIdbList = null;
+    if (toWrite) {
+      writeBankToIndexedDbAsync(toWrite).catch(() => {});
+    }
+  }, delayMs);
+}
+
+async function hydrateDeletedMetaFromIdb(force = false): Promise<void> {
+  if (deletedMetaHydrated && !force) return;
   const [idbDeleted, idbPending] = await Promise.all([
     idbGetKey<string[]>(QB_IDB_DELETED_KEY),
     idbGetKey<string[]>(QB_IDB_PENDING_DELETES_KEY),
@@ -190,6 +241,7 @@ async function hydrateDeletedMetaFromIdb(): Promise<void> {
       if (id) pendingCloudDeletes.add(String(id));
     }
   }
+  deletedMetaHydrated = true;
 }
 
 /**
@@ -532,7 +584,12 @@ export function getBankQuestions(): BankQuestion[] {
  * Save questions into memory cache, async IndexedDB full-store cache, compact localStorage fallback,
  * same-tab CustomEvent, and cross-tab BroadcastChannel.
  */
-function saveLocalBankQuestions(list: BankQuestion[], silent = false, deletedIdsToBroadcast?: string[]) {
+function saveLocalBankQuestions(
+  list: BankQuestion[],
+  silent = false,
+  deletedIdsToBroadcast?: string[],
+  options?: { skipIdbWrite?: boolean }
+) {
   if (typeof window === 'undefined') return;
   const deletedIds = getLocalDeletedIds();
   const pendingDeletes = getLocalPendingDeletes();
@@ -541,8 +598,14 @@ function saveLocalBankQuestions(list: BankQuestion[], silent = false, deletedIds
   );
   memoryCache = [...activeOnly];
 
-  // Always persist full list (all questions + diagrams) asynchronously to IndexedDB without blocking UI
-  writeBankToIndexedDbAsync(activeOnly);
+  if (!options?.skipIdbWrite) {
+    // Coalesce rapid silent snapshot bursts instead of cloning 20k+ items on every callback
+    if (silent) {
+      scheduleBankIndexedDbWrite(activeOnly, 450);
+    } else {
+      writeBankToIndexedDbAsync(activeOnly).catch(() => {});
+    }
+  }
   if (!silent) {
     try {
       window.dispatchEvent(new CustomEvent('topgrade-qb-updated'));
@@ -560,6 +623,11 @@ function saveLocalBankQuestions(list: BankQuestion[], silent = false, deletedIds
   } else if (activeOnly.length > 800) {
     localStorageQuotaExceeded = true;
   }
+
+  // Throttle lightweight fallback writes so rapid snapshots don't repeatedly stringify on the main thread
+  const now = Date.now();
+  if (silent && now - lastLocalStorageFallbackWriteAt < 5000) return;
+  lastLocalStorageFallbackWriteAt = now;
 
   try {
     const recentLightweight = activeOnly.slice(-120).map(({ imageUrl, ...rest }) => rest);
@@ -905,6 +973,9 @@ export function subscribeToBankQuestions(
   getQbBroadcastChannel();
   let isFirstServerSnapshot = true;
   let receivedServerSnapshot = false;
+  let hasProcessedAnySnapshot = false;
+  let snapshotDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+  let pendingSnapshot: QuerySnapshot<DocumentData, DocumentData> | null = null;
   let isCancelled = false;
   const qbQuery = query(collection(db, CLOUD_COLLECTION), where('isQuestionBank', '==', true));
 
@@ -922,68 +993,96 @@ export function subscribeToBankQuestions(
     }
   }, 6000);
 
-  const unsubscribe = onSnapshot(
-    qbQuery,
-    async (snapshot) => {
-      if (isCancelled) return;
-      const isFromServer = !snapshot.metadata.fromCache;
-      if (isFromServer) {
-        receivedServerSnapshot = true;
-        hasReceivedAuthoritativeServerSnapshot = true;
-        clearTimeout(fallbackTimer);
-      }
+  const processSnapshot = async (snapshot: any) => {
+    if (isCancelled || !snapshot) return;
+    const isFromServer = !snapshot.metadata.fromCache;
+    if (isFromServer) {
+      receivedServerSnapshot = true;
+      hasReceivedAuthoritativeServerSnapshot = true;
+      clearTimeout(fallbackTimer);
+    }
 
-      await hydrateDeletedMetaFromIdb();
-      if (isCancelled) return;
+    await hydrateDeletedMetaFromIdb();
+    if (isCancelled) return;
 
-      // Also flush any pending offline deletes when the server reconnects
-      if (isFromServer && getLocalPendingDeletes().size > 0 && !inFlightSyncPromise) {
-        const pendingIds = Array.from(getLocalPendingDeletes());
-        deleteQuestionsFromCloudCollection(db, pendingIds)
-          .then((delRes) => {
-            if (delRes.succeededIds.length > 0) {
-              const nextPending = getLocalPendingDeletes();
-              delRes.succeededIds.forEach((id) => nextPending.delete(id));
-              saveLocalPendingDeletes(nextPending);
-            }
-          })
-          .catch(() => {});
-      }
+    // Also flush any pending offline deletes when the server reconnects
+    if (isFromServer && getLocalPendingDeletes().size > 0 && !inFlightSyncPromise) {
+      const pendingIds = Array.from(getLocalPendingDeletes());
+      deleteQuestionsFromCloudCollection(db, pendingIds)
+        .then((delRes) => {
+          if (delRes.succeededIds.length > 0) {
+            const nextPending = getLocalPendingDeletes();
+            delRes.succeededIds.forEach((id) => nextPending.delete(id));
+            saveLocalPendingDeletes(nextPending);
+          }
+        })
+        .catch(() => {});
+    }
 
-      const docsData: Array<Record<string, any> & { __cloudDocId?: string }> = [];
-      snapshot.forEach((docSnap) => {
-        if (docSnap.id === LEGACY_CENTRAL_DOC_ID) return;
-        const d = docSnap.data();
-        if (d) {
-          docsData.push({
-            ...d,
-            id: d.id || docSnap.id,
-            __cloudDocId: docSnap.id,
-          });
-        }
-      });
-
-      const localList = getBankQuestions();
-      const deletedIds = getLocalDeletedIds();
-      const { unifiedList, localOnlyToUpload } = reconcileCloudSnapshot(
-        docsData,
-        localList,
-        deletedIds,
-        { isFromServer }
-      );
-
-      onUpdate(unifiedList, isFromServer);
-
-      // Upload genuinely unsynced offline questions once after first authoritative server snapshot
-      if (isFromServer && isFirstServerSnapshot && localOnlyToUpload.length > 0 && !inFlightSyncPromise) {
-        isFirstServerSnapshot = false;
-        pushQuestionsToCloudCollection(db, localOnlyToUpload).catch((err) => {
-          console.warn('[QuestionBank] Background initial upload warning:', err);
+    const docsData: Array<Record<string, any> & { __cloudDocId?: string }> = [];
+    snapshot.forEach((docSnap: any) => {
+      if (docSnap.id === LEGACY_CENTRAL_DOC_ID) return;
+      const d = docSnap.data();
+      if (d) {
+        docsData.push({
+          ...d,
+          id: d.id || docSnap.id,
+          __cloudDocId: docSnap.id,
         });
       }
-      if (isFromServer) {
-        isFirstServerSnapshot = false;
+    });
+
+    const localList = getBankQuestions();
+    const deletedIds = getLocalDeletedIds();
+    const { unifiedList, localOnlyToUpload } = reconcileCloudSnapshot(
+      docsData,
+      localList,
+      deletedIds,
+      { isFromServer }
+    );
+
+    onUpdate(unifiedList, isFromServer);
+
+    // Upload genuinely unsynced offline questions once after first authoritative server snapshot
+    if (isFromServer && isFirstServerSnapshot && localOnlyToUpload.length > 0 && !inFlightSyncPromise) {
+      isFirstServerSnapshot = false;
+      pushQuestionsToCloudCollection(db, localOnlyToUpload).catch((err) => {
+        console.warn('[QuestionBank] Background initial upload warning:', err);
+      });
+    }
+    if (isFromServer) {
+      isFirstServerSnapshot = false;
+    }
+  };
+
+  const unsubscribe = onSnapshot(
+    qbQuery,
+    (snapshot) => {
+      if (isCancelled) return;
+      const isFromServer = !snapshot.metadata.fromCache;
+      // Deliver first snapshot (or first authoritative server snapshot) immediately;
+      // coalesce subsequent rapid bursts (e.g. during batch upload/delete) so the UI never freezes.
+      if (!hasProcessedAnySnapshot || (isFromServer && !receivedServerSnapshot)) {
+        hasProcessedAnySnapshot = true;
+        if (snapshotDebounceTimer) {
+          clearTimeout(snapshotDebounceTimer);
+          snapshotDebounceTimer = null;
+        }
+        pendingSnapshot = null;
+        processSnapshot(snapshot).catch(() => {});
+        return;
       }
+
+      pendingSnapshot = snapshot;
+      if (snapshotDebounceTimer) clearTimeout(snapshotDebounceTimer);
+      snapshotDebounceTimer = setTimeout(() => {
+        snapshotDebounceTimer = null;
+        const latest = pendingSnapshot;
+        pendingSnapshot = null;
+        if (latest) {
+          processSnapshot(latest).catch(() => {});
+        }
+      }, 500);
     },
     (err) => {
       clearTimeout(fallbackTimer);
@@ -995,6 +1094,8 @@ export function subscribeToBankQuestions(
   return () => {
     isCancelled = true;
     clearTimeout(fallbackTimer);
+    if (snapshotDebounceTimer) clearTimeout(snapshotDebounceTimer);
+    pendingSnapshot = null;
     unsubscribe();
   };
 }
@@ -1364,8 +1465,8 @@ export async function batchDeleteQuestionsFromBankDetailed(
   saveLocalDeletedIds(deletedIds);
   saveLocalPendingDeletes(pendingDeletes);
 
-  // 2. Update memory, IndexedDB, localStorage, current tab, and sibling tabs immediately
-  saveLocalBankQuestions(compacted, false, uniqueIds);
+  // 2. Update memory, IndexedDB (once), localStorage, current tab, and sibling tabs immediately
+  saveLocalBankQuestions(compacted, false, uniqueIds, { skipIdbWrite: true });
   await Promise.all([
     writeBankToIndexedDbAsync(compacted),
     idbPutKey(QB_IDB_DELETED_KEY, Array.from(deletedIds)),
@@ -1479,47 +1580,58 @@ export function clearQuestionsFromBank(
 export async function syncPendingBankQuestionsInBackground(providedDb?: Firestore | null): Promise<void> {
   if (typeof window === 'undefined') return;
   if (typeof navigator !== 'undefined' && !navigator.onLine) return;
-  const db = getQuestionBankDb(providedDb);
-  await hydrateDeletedMetaFromIdb();
+  if (inFlightBackgroundSyncPromise) return inFlightBackgroundSyncPromise;
+  const now = Date.now();
+  if (now - lastBackgroundSyncAt < 10_000) return;
+  lastBackgroundSyncAt = now;
 
-  // 1. Flush pending offline deletes FIRST so deleted duplicates never come back on reconnect
-  const pendingDeletes = getLocalPendingDeletes();
-  if (pendingDeletes.size > 0) {
-    const delIds = Array.from(pendingDeletes);
-    syncLocalApiDelete(delIds).catch(() => {});
-    if (db && isFirebaseUserSignedIn()) {
-      try {
-        const delRes = await deleteQuestionsFromCloudCollection(db, delIds);
-        if (delRes.succeededIds.length > 0) {
-          const nextPending = getLocalPendingDeletes();
-          delRes.succeededIds.forEach((id) => nextPending.delete(id));
-          saveLocalPendingDeletes(nextPending);
-        }
-      } catch {}
+  inFlightBackgroundSyncPromise = (async () => {
+    const db = getQuestionBankDb(providedDb);
+    await hydrateDeletedMetaFromIdb();
+
+    // 1. Flush pending offline deletes FIRST so deleted duplicates never come back on reconnect
+    const pendingDeletes = getLocalPendingDeletes();
+    if (pendingDeletes.size > 0) {
+      const delIds = Array.from(pendingDeletes);
+      syncLocalApiDelete(delIds).catch(() => {});
+      if (db && isFirebaseUserSignedIn()) {
+        try {
+          const delRes = await deleteQuestionsFromCloudCollection(db, delIds);
+          if (delRes.succeededIds.length > 0) {
+            const nextPending = getLocalPendingDeletes();
+            delRes.succeededIds.forEach((id) => nextPending.delete(id));
+            saveLocalPendingDeletes(nextPending);
+          }
+        } catch {}
+      }
     }
-  }
 
-  // 2. Push any unsynced local additions/edits
-  const current = await loadBankFromIndexedDbCacheAsync();
-  const pending = current.filter((q) => !q.syncedToCloud && !q.deleted);
-  if (pending.length === 0) return;
+    // 2. Push any unsynced local additions/edits
+    const current = await loadBankFromIndexedDbCacheAsync();
+    const pending = current.filter((q) => !q.syncedToCloud && !q.deleted);
+    if (pending.length === 0) return;
 
-  fetch('/api/question-bank', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ questions: pending }),
-  }).catch(() => {});
+    fetch('/api/question-bank', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ questions: pending }),
+    }).catch(() => {});
 
-  if (!db || !isFirebaseUserSignedIn()) return;
-  try {
-    const res = await pushQuestionsToCloudCollection(db, pending);
-    if (res.uploadedCount > 0) {
-      const pendingIds = new Set(pending.slice(0, res.uploadedCount).map((p) => p.id));
-      const updated = getBankQuestions().map((q) =>
-        pendingIds.has(q.id) ? { ...q, syncedToCloud: true } : q
-      );
-      saveLocalBankQuestions(updated, true);
-      broadcastBankUpdate();
-    }
-  } catch {}
+    if (!db || !isFirebaseUserSignedIn()) return;
+    try {
+      const res = await pushQuestionsToCloudCollection(db, pending);
+      if (res.uploadedCount > 0) {
+        const pendingIds = new Set(pending.slice(0, res.uploadedCount).map((p) => p.id));
+        const updated = getBankQuestions().map((q) =>
+          pendingIds.has(q.id) ? { ...q, syncedToCloud: true } : q
+        );
+        saveLocalBankQuestions(updated, true);
+        broadcastBankUpdate();
+      }
+    } catch {}
+  })().finally(() => {
+    inFlightBackgroundSyncPromise = null;
+  });
+
+  return inFlightBackgroundSyncPromise;
 }
