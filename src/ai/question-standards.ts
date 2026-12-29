@@ -233,7 +233,7 @@ ${strictCountRule ? `০. ${strictCountRule}\n` : ''}${focusBlock}১. চিত
   const biologyDiagramRule = isBio
     ? `
    - **জীববিজ্ঞান চিত্রের বিশেষ বাধ্যতামূলক নিয়ম (SSC বোর্ড পরীক্ষার আদলে — অক্ষরে অক্ষরে পালন করবে):**
-     বাংলাদেশের এসএসসি (SSC) বোর্ড পরীক্ষার প্রশ্নপত্রের আদলে, সম্পূর্ণ ধবধবে সাদা পটভূমিতে (#FFFFFF) একটি পরিচ্ছন্ন, উচ্চ-রেজোলিউশন বিশিষ্ট, সাদা-কালো জীববিজ্ঞান পরীক্ষার চিত্রের বর্ণনা দেবে। এতে থাকবে স্পষ্ট, সরু ও নিখুঁত কালো রেখার কাজ, নির্দেশক তীরচিহ্ন এবং সংক্ষিপ্ত লেবেল (যেমন: A, B, C অথবা X, Y, Z)। এটি হবে উচ্চ বৈপরীত্য (high contrast) সম্পন্ন সম্পূর্ণ সমতল দ্বিমাত্রিক (2D) অর্থোগ্রাফিক দৃশ্য—কোনো ত্রিমাত্রিক (3D) শেডিং, ধূসর রঙের গ্রেডিয়েন্ট (grayscale gradient), ধূসর ফিল কিংবা কোনো আলংকারিক ফ্রেম বা বর্ডার থাকবে না।`
+     বাংলাদেশের এসএসসি (SSC) বোর্ড পরীক্ষার প্রশ্নপত্রের আদলে, সম্পূর্ণ সাদা পটভূমিতে একটি পরিচ্ছন্ন, উচ্চ-রেজোলিউশন বিশিষ্ট, সাদা-কালো জীববিজ্ঞান পরীক্ষার চিত্রের বর্ণনা দেবে। এতে থাকবে স্পষ্ট কালো রেখার কাজ—রেখাগুলো হবে সরু ও নিখুঁত। চিত্রটিতে নির্দেশক তীরচিহ্ন এবং সংক্ষিপ্ত লেবেল (যেমন: A, B, C অথবা X, Y, Z) থাকবে। এটি হবে উচ্চ বৈপরীত্য (high contrast) সম্পন্ন, সম্পূর্ণ সমতল দ্বিমাত্রিক (2D) অর্থোগ্রাফিক দৃশ্য; এতে কোনো ত্রিমাত্রিক (3D) শেডিং, ধূসর রঙের গ্রেডিয়েন্ট (grayscale gradient) কিংবা কোনো আলংকারিক ফ্রেম বা বর্ডার থাকবে না। এটি দেখতে অনেকটা কোনো আনুষ্ঠানিক মুদ্রিত প্রশ্নপত্রের চিত্রের মতো হবে। পটভূমি হবে ধবধবে সাদা (#FFFFFF)।`
     : '';
 
   return `
@@ -265,6 +265,9 @@ export function sanitizeBiologySvg(rawSvg: string): string {
     .replace(/<pattern[\s\S]*?<\/pattern>/gi, '')
     .replace(/\sfilter\s*=\s*(?:"[^"]*"|'[^']*')/gi, '')
     .replace(/filter\s*:[^;"]*;?/gi, '')
+    // Replace dangling url(#...) gradient/pattern fills (keeps marker-end="url(#arr)" intact)
+    .replace(/fill\s*=\s*(['"])url\([^)]+\)\1/gi, 'fill="#FFFFFF"')
+    .replace(/fill\s*:\s*url\([^)]+\)/gi, 'fill: #FFFFFF')
     .replace(
       /fill\s*=\s*(['"])(?:#(?:f1f5f9|e2e8f0|f8fafc|e5e7eb|d1d5db|cbd5e1|f3f4f6|eeeeee|eee|dddddd|ddd|cccccc|ccc|9ca3af|6b7280|94a3b8|64748b)|gray|grey|lightgray|lightgrey|silver)\1/gi,
       'fill="#FFFFFF"'
@@ -272,11 +275,31 @@ export function sanitizeBiologySvg(rawSvg: string): string {
     .replace(
       /fill\s*:\s*(?:#(?:f1f5f9|e2e8f0|f8fafc|e5e7eb|d1d5db|cbd5e1|f3f4f6|eeeeee|eee|dddddd|ddd|cccccc|ccc|9ca3af|6b7280|94a3b8|64748b)|gray|grey|lightgray|lightgrey|silver)/gi,
       'fill: #FFFFFF'
-    );
+    )
+    // Enforce high-contrast pure black ink (#000000) for gray/slate strokes
+    .replace(
+      /stroke\s*=\s*(['"])(?:#(?:0f172a|1e293b|334155|475569|64748b|94a3b8|9ca3af|6b7280|cbd5e1|d1d5db|e2e8f0)|gray|grey|lightgray|lightgrey|silver|slate)\1/gi,
+      'stroke="#000000"'
+    )
+    .replace(
+      /stroke\s*:\s*(?:#(?:0f172a|1e293b|334155|475569|64748b|94a3b8|9ca3af|6b7280|cbd5e1|d1d5db|e2e8f0)|gray|grey|lightgray|lightgrey|silver|slate)/gi,
+      'stroke: #000000'
+    )
+    // Strip outer border style on root <svg>
+    .replace(/<svg\b([^>]*?)>/i, (_full, attrs) => {
+      const cleaned = String(attrs).replace(/border(?:-color|-width|-style)?\s*:[^;"]*;?/gi, '');
+      return `<svg${cleaned}>`;
+    });
 
-  // Ensure the full-canvas background rect is pure #FFFFFF with no border/frame (preserving valid XML self-close)
-  svg = svg.replace(/<rect\b([^>]*?)width=(['"])380\2([^>]*?)(\/?)>/i, (_m, a, _q, b, selfClose) => {
-    const cleaned = `${a}width="380"${b}`
+  // Determine canvas width from viewBox so any full-canvas background rect is pure #FFFFFF with stroke="none"
+  const vbMatch = svg.match(/viewBox\s*=\s*['"]\s*[\d.-]+\s+[\d.-]+\s+([\d.]+)\s+([\d.]+)\s*['"]/i);
+  const bgWidths = new Set<string>(['100%', '380', '360']);
+  if (vbMatch?.[1]) bgWidths.add(vbMatch[1]);
+
+  svg = svg.replace(/<rect\b([^>]*?)(\/?)>/gi, (full, attrs: string, selfClose: string) => {
+    const wMatch = attrs.match(/\bwidth\s*=\s*(['"])([^'"]+)\1/i);
+    if (!wMatch || !bgWidths.has(wMatch[2].trim())) return full;
+    const cleaned = attrs
       .replace(/\sstroke\s*=\s*(?:"[^"]*"|'[^']*')/gi, '')
       .replace(/\sstroke-width\s*=\s*(?:"[^"]*"|'[^']*')/gi, '')
       .replace(/\sfill\s*=\s*(?:"[^"]*"|'[^']*')/gi, '')
@@ -305,7 +328,7 @@ export function getSheetStandardsPrompt(subject = ''): string {
   }
 
   const biologySheetNote = isBiologySubject(subject)
-    ? '\n   - জীববিজ্ঞানের প্রতিটি চিত্র বাংলাদেশের এসএসসি (SSC) বোর্ড পরীক্ষার প্রশ্নপত্রের আদলে ধবধবে সাদা পটভূমিতে (#FFFFFF), পরিচ্ছন্ন উচ্চ-বৈপরীত্য সাদা-কালো, সরু ও নিখুঁত কালো রেখার (2D flat orthographic) কাজ হবে; কোনো 3D শেডিং, গ্রেডিয়েন্ট বা আলংকারিক ফ্রেম/বর্ডার থাকবে না।'
+    ? '\n   - জীববিজ্ঞানের প্রতিটি চিত্র বাংলাদেশের এসএসসি (SSC) বোর্ড পরীক্ষার প্রশ্নপত্রের আদলে ধবধবে সাদা পটভূমিতে (#FFFFFF), পরিচ্ছন্ন, উচ্চ-রেজোলিউশন বিশিষ্ট, উচ্চ-বৈপরীত্য (high contrast) সাদা-কালো, সরু ও নিখুঁত কালো রেখার সম্পূর্ণ সমতল দ্বিমাত্রিক (2D) অর্থোগ্রাফিক দৃশ্য হবে—কোনো 3D শেডিং, ধূসর রঙের গ্রেডিয়েন্ট কিংবা কোনো আলংকারিক ফ্রেম বা বর্ডার থাকবে না। এটি দেখতে অনেকটা কোনো আনুষ্ঠানিক মুদ্রিত প্রশ্নপত্রের চিত্রের মতো হবে।'
     : '';
 
   return `
@@ -336,7 +359,7 @@ Create a clean, high-resolution, black-and-white Biology exam diagram in pure ve
 Subject: ${subject || 'জীববিজ্ঞান (Biology)'}
 Diagram Specification: ${description}
 
-বাংলাদেশের এসএসসি (SSC) বোর্ড পরীক্ষার প্রশ্নপত্রের আদলে, সম্পূর্ণ ধবধবে সাদা পটভূমিতে (#FFFFFF) পরিচ্ছন্ন, উচ্চ-বৈপরীত্য (high contrast), সম্পূর্ণ সমতল দ্বিমাত্রিক (2D) অর্থোগ্রাফিক, সরু ও নিখুঁত কালো রেখার সাদা-কালো জীববিজ্ঞান চিত্র তৈরি করুন। কোনো 3D শেডিং, ধূসর রঙের গ্রেডিয়েন্ট বা কোনো আলংকারিক ফ্রেম বা বর্ডার থাকবে না।
+বাংলাদেশের এসএসসি (SSC) বোর্ড পরীক্ষার প্রশ্নপত্রের আদলে, সম্পূর্ণ সাদা পটভূমিতে একটি পরিচ্ছন্ন, উচ্চ-রেজোলিউশন বিশিষ্ট, সাদা-কালো জীববিজ্ঞান পরীক্ষার চিত্র তৈরি করুন। এতে থাকবে স্পষ্ট কালো রেখার কাজ—রেখাগুলো হবে সরু ও নিখুঁত। চিত্রটিতে নির্দেশক তীরচিহ্ন এবং সংক্ষিপ্ত লেবেল (যেমন: A, B, C অথবা X, Y, Z) থাকবে। এটি হবে উচ্চ বৈপরীত্য (high contrast) সম্পন্ন, সম্পূর্ণ সমতল দ্বিমাত্রিক (2D) অর্থোগ্রাফিক দৃশ্য; এতে কোনো ত্রিমাত্রিক (3D) শেডিং, ধূসর রঙের গ্রেডিয়েন্ট (grayscale gradient) কিংবা কোনো আলংকারিক ফ্রেম বা বর্ডার থাকবে না। এটি দেখতে অনেকটা কোনো আনুষ্ঠানিক মুদ্রিত প্রশ্নপত্রের চিত্রের মতো হবে। পটভূমি হবে ধবধবে সাদা (#FFFFFF)।
 
 STRICT BIOLOGY SSC BOARD EXAM SVG RULES (100% MANDATORY):
 1. Output ONLY raw <svg>...</svg> code. No markdown fences, no explanations.
