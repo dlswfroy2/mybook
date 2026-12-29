@@ -1087,6 +1087,11 @@ async function generateCategoryBatch(
       ? cleanMarkdownSymbols(repairCorruptedLatex(q.answer.trim())).replace(/^\s*(?:উত্তর|সমাধান|Answer)\s*[:：\-]?\s*/i, '').trim()
       : undefined;
 
+    const rawDiagDesc = shouldIncludeDiagrams && typeof q.diagramDescription === 'string' ? q.diagramDescription.trim() : '';
+    const fallbackDiagDesc = shouldIncludeDiagrams && diagramMode === 'all' && rawDiagDesc.length < 4
+      ? String(q.topicTitle || extracted.text || '').replace(/\s+/g, ' ').trim().slice(0, 180)
+      : '';
+
     return {
       type: mappedType,
       subCategory: subCat,
@@ -1094,7 +1099,7 @@ async function generateCategoryBatch(
       content: cleanMarkdownSymbols(stripAnswersFromText(extracted.text)),
       ...(rawAns ? { answer: rawAns } : {}),
       imageUrl: validInlineUri || undefined,
-      _diagDesc: shouldIncludeDiagrams && typeof q.diagramDescription === 'string' ? q.diagramDescription.trim() : '',
+      _diagDesc: rawDiagDesc.length >= 4 ? rawDiagDesc : fallbackDiagDesc,
     };
   });
 

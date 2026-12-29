@@ -148,6 +148,9 @@ export async function generatePracticeQuestions(
     ? '৪. হ্যান্ডনোট-মানের পূর্ণ-নম্বর উত্তরসহ: যে প্রশ্নটি তৈরি করবে ঠিক তারই উত্তর `"answer"` ফিল্ডে দেবে। সহজ ও প্রাঞ্জল ভাষায় লিখবে: ক (১ নম্বর) ১-২ বাক্যে, খ (২ নম্বর) ৩-৪ বাক্যে; কিন্তু **গ (৩ নম্বর) ও ঘ (৪ নম্বর) বা গণিতের বড় অঙ্ক কখনোই ২-৩ লাইনের শর্টকাট করবে না** — ৩ প্যারা/৪ প্যারা ও পূর্ণ ধাপে ("দেওয়া আছে → একক রূপান্তর → সূত্র → ধাপে ধাপে প্রতিটি হিসাব/বিশ্লেষণ → সিদ্ধান্ত") সুন্দর হ্যান্ডনোট আকারে লিখবে যেন ৩-এ ৩ ও ৪-এ ৪ পূর্ণ নম্বর পাওয়া যায়!'
     : '৪. কোনো অবস্থাতেই প্রশ্নের উত্তর বা উত্তরমালা লিখবে না!';
   const answerJsonField = shouldIncludeAnswers ? ',\n      "answer": "সহজ সরল ও পূর্ণাঙ্গ হ্যান্ডনোট মানের উত্তর (গ ও ঘ শর্টকাট নয়, পূর্ণ ধাপে যাতে ৩-এ ৩ ও ৪-এ ৪ পাওয়া যায়)..."' : '';
+  const diagramJsonField = shouldIncludeDiagrams && !isLangCategory
+    ? `,\n      "diagramDescription": "${input.allQuestionsWithDiagrams ? 'আসল চিত্রের বিস্তারিত বিবরণ ও কোন অংশে A, B, C, D বসবে তার স্পষ্ট নির্দেশনা (বাধ্যতামূলক — খালি রাখা যাবে না)' : 'চিত্রভিত্তিক প্রশ্ন হলে আসল চিত্রের বিস্তারিত বিবরণ ও A, B, C, D অংশ নির্দেশনা, অন্যথায় খালি স্ট্রিং'}"`
+    : '';
 
   let prompt = '';
 
@@ -392,7 +395,7 @@ Output strictly in JSON format (no markdown backticks):
       "qA": "ক. জ্ঞানমূলক বা সংক্ষিপ্ত মান নির্ণয় করো। [২]",
       "qB": "খ. প্রমাণ করো যে, ...। [৪]",
       "qC": "গ. উচ্চতর গাণিতিক বিশ্লেষণ বা মান নির্ণয় করো। [৪]",
-      "formattedText": "উদ্দীপকের গাণিতিক রাশি বা সমীকরণ...\\nক. জ্ঞানমূলক বা সংক্ষিপ্ত মান নির্ণয় করো। [২]\\nখ. প্রমাণ করো যে, ...। [৪]\\nগ. উচ্চতর গাণিতিক বিশ্লেষণ বা মান নির্ণয় করো। [৪]"${answerJsonField}
+      "formattedText": "উদ্দীপকের গাণিতিক রাশি বা সমীকরণ...\\nক. জ্ঞানমূলক বা সংক্ষিপ্ত মান নির্ণয় করো। [২]\\nখ. প্রমাণ করো যে, ...। [৪]\\nগ. উচ্চতর গাণিতিক বিশ্লেষণ বা মান নির্ণয় করো। [৪]"${diagramJsonField}${answerJsonField}
     },
     {
       "type": "mcq",
@@ -401,7 +404,7 @@ Output strictly in JSON format (no markdown backticks):
       "optB": "অপশন ২",
       "optC": "অপশন ৩",
       "optD": "অপশন ৪",
-      "formattedText": "প্রশ্ন বাক্য?\\n(ক) অপশন ১  (খ) অপশন ২\\n(গ) অপশন ৩  (ঘ) অপশন ৪"${answerJsonField}
+      "formattedText": "প্রশ্ন বাক্য?\\n(ক) অপশন ১  (খ) অপশন ২\\n(গ) অপশন ৩  (ঘ) অপশন ৪"${diagramJsonField}${answerJsonField}
     }
   ]
 }`;
@@ -550,7 +553,7 @@ ${focusText}
 ৩. বহুনির্বাচনির ক্ষেত্রে ৪টি স্পষ্ট অপশন (ক, খ, গ, ঘ) এবং প্রয়োজনে বহুপদী (i, ii, iii) প্রশ্ন থাকবে।
 ৪. সংক্ষিপ্ত প্রশ্ন হলে অবশ্যই মূল পাঠ্যবই অনুসরণ করে সংজ্ঞা, সূত্র, একক-মাত্রা, বৈশিষ্ট্য, কারণ-ব্যাখ্যা ও অনুশীলনীর ধরণ (গণিত হলে ছোট মান নির্ণয়/সূত্র প্রয়োগ) বজায় রাখবে।
 ৫. ভাষা হবে শতভাগ নির্ভুল ও প্রমিত বাংলা।
-
+${shouldIncludeDiagrams && !isLangCategory ? `৬. ${input.allQuestionsWithDiagrams ? 'এই ব্যাচের সবকয়টি প্রশ্নই চিত্রভিত্তিক হতে হবে এবং প্রতিটি প্রশ্নের "diagramDescription" ফিল্ডে পাঠ্যবই/বোর্ডের আসল চিত্রটির বিস্তারিত বিবরণ (কোন অংশে A, B, C, D বসবে তা স্পষ্ট উল্লেখসহ) বাধ্যতামূলকভাবে লিখবে — একটিও খালি রাখা যাবে না!' : 'চিত্রভিত্তিক প্রশ্নগুলোতে "diagramDescription" ফিল্ডে আসল চিত্রের বিবরণ ও A, B, C, D নির্দেশনা লিখবে; বাকিগুলোতে খালি "" রাখবে।'}\n` : ''}
 Output strictly in JSON format (no markdown backticks):
 {
   "questions": [
@@ -562,7 +565,7 @@ Output strictly in JSON format (no markdown backticks):
       "qC": "প্রয়োগমূলক প্রশ্ন...",
       "qD": "উচ্চতর দক্ষতামূলক প্রশ্ন...",
       "shortText": "সংক্ষিপ্ত প্রশ্ন (যদি সংক্ষিপ্ত হয়)...",
-      "formattedText": "উদ্দীপক...\\nক. জ্ঞানমূলক প্রশ্ন... [১]\\nখ. অনুধাবনমূলক প্রশ্ন... [২]\\nগ. প্রয়োগমূলক প্রশ্ন... [৩]\\nঘ. উচ্চতর দক্ষতামূলক প্রশ্ন... [৪]"${answerJsonField}
+      "formattedText": "উদ্দীপক...\\nক. জ্ঞানমূলক প্রশ্ন... [১]\\nখ. অনুধাবনমূলক প্রশ্ন... [২]\\nগ. প্রয়োগমূলক প্রশ্ন... [৩]\\nঘ. উচ্চতর দক্ষতামূলক প্রশ্ন... [৪]"${diagramJsonField}${answerJsonField}
     }
   ]
 }`;
@@ -805,12 +808,17 @@ Output strictly in JSON format (no markdown backticks):
         ? q.answer.replace(/```(?:html|json|markdown)?|```/gi, '').replace(/\*\*/g, '').replace(/^\s*(?:উত্তর|সমাধান|Answer)\s*[:：\-]?\s*/i, '').trim()
         : undefined;
 
+      const rawDiagDesc = allowsDiagForType && typeof q.diagramDescription === 'string' ? q.diagramDescription.trim() : '';
+      const fallbackDiagDesc = allowsDiagForType && input.allQuestionsWithDiagrams && rawDiagDesc.length < 4
+        ? String(q.stimulus || q.mcqQuestion || q.shortText || extractedFromText.text || '').replace(/\s+/g, ' ').trim().slice(0, 180)
+        : '';
+
       return {
         ...q,
         type: normalizedType,
         correctOpt: undefined,
         imageUrl: validInlineUri,
-        diagramDescription: allowsDiagForType && typeof q.diagramDescription === 'string' ? q.diagramDescription.trim() : '',
+        diagramDescription: rawDiagDesc.length >= 4 ? rawDiagDesc : fallbackDiagDesc,
         ...(cleanAns ? { answer: cleanAns } : {}),
         formattedText: stripAnswers(extractedFromText.text),
         stimulus: stripAnswers(q.stimulus || '').replace(/<svg[\s\S]*?<\/svg>/gi, '').trim(),
