@@ -424,15 +424,25 @@ function reconcileCloudSnapshot(
     }
   }
 
+  const parseIsoMs = (v?: string) => {
+    if (!v) return 0;
+    const t = Date.parse(v);
+    return Number.isFinite(t) ? t : 0;
+  };
+
   const cloudCount = cloudMap.size;
   const localOnlyToUpload: BankQuestion[] = [];
   for (const lq of localList) {
     if (!lq || !lq.id || !lq.content) continue;
     if (nextDeletedIds.has(lq.id) || lq.deleted) continue;
-    if (!cloudMap.has(lq.id)) {
+    const existingCloud = cloudMap.get(lq.id);
+    if (!existingCloud) {
       const normalized = { ...lq, deleted: false, syncedToCloud: true };
       cloudMap.set(lq.id, normalized);
       localOnlyToUpload.push(normalized);
+    } else if (parseIsoMs(lq.updatedAt) > parseIsoMs(existingCloud.updatedAt)) {
+      // Keep newer local edit (prevents jumping back to stale chapter/text during in-flight cloud sync)
+      cloudMap.set(lq.id, { ...lq, deleted: false, syncedToCloud: true });
     }
   }
 
