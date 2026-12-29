@@ -1,8 +1,8 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { BankQuestion } from '@/lib/question-bank-storage';
-import { QuestionAuditResult, QuestionIssueKind } from '@/lib/question-bank-audit';
+import { getExtraDuplicateIds, QuestionAuditResult, QuestionIssueKind } from '@/lib/question-bank-audit';
 import {
   Dialog,
   DialogContent,
@@ -81,12 +81,17 @@ export function QuestionAuditDialog({
   onUpdateQuestion,
 }: QuestionAuditDialogProps) {
   const [filterTab, setFilterTab] = useState<FilterTab>('all');
+  const [visibleLimit, setVisibleLimit] = useState(50);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editContent, setEditContent] = useState('');
   const [editOptionsText, setEditOptionsText] = useState('');
   const [editChapter, setEditChapter] = useState('');
 
-  const { summary, flaggedQuestions, duplicateGroups } = auditResult;
+  useEffect(() => {
+    setVisibleLimit(50);
+  }, [filterTab, open]);
+
+  const { summary, flaggedQuestions, duplicateGroups, issuesByQuestionId } = auditResult;
 
   const suggestedChapterUpdates = useMemo(() => {
     const list: Array<{ id: string; chapter: string }> = [];
@@ -100,18 +105,8 @@ export function QuestionAuditDialog({
   }, [flaggedQuestions]);
 
   const extraDuplicateIds = useMemo(() => {
-    const ids: string[] = [];
-    duplicateGroups.forEach((group) => {
-      // Keep the first (or the one with an image/more complete content), delete extras
-      const sorted = [...group.questions].sort((a, b) => {
-        const aScore = (a.imageUrl ? 10 : 0) + (a.options?.length || 0);
-        const bScore = (b.imageUrl ? 10 : 0) + (b.options?.length || 0);
-        return bScore - aScore || a.serialNo - b.serialNo;
-      });
-      sorted.slice(1).forEach((q) => ids.push(q.id));
-    });
-    return ids;
-  }, [duplicateGroups]);
+    return getExtraDuplicateIds(duplicateGroups, issuesByQuestionId);
+  }, [duplicateGroups, issuesByQuestionId]);
 
   const visibleItems = useMemo(() => {
     if (filterTab === 'all') return flaggedQuestions;
@@ -124,6 +119,11 @@ export function QuestionAuditDialog({
       item.issues.some((i) => i.kind === (filterTab as QuestionIssueKind))
     );
   }, [flaggedQuestions, filterTab]);
+
+  const renderedItems = useMemo(
+    () => visibleItems.slice(0, visibleLimit),
+    [visibleItems, visibleLimit]
+  );
 
   const startEdit = (q: BankQuestion) => {
     setEditingId(q.id);
@@ -315,7 +315,8 @@ export function QuestionAuditDialog({
               </p>
             </div>
           ) : (
-            visibleItems.map(({ question: q, displaySerial, issues }) => {
+            <>
+              {renderedItems.map(({ question: q, displaySerial, issues }) => {
               const wrongChapIssue = issues.find((i) => i.kind === 'wrong-chapter' && i.suggestedChapter);
               const isEditing = editingId === q.id;
 
@@ -476,7 +477,24 @@ export function QuestionAuditDialog({
                   )}
                 </div>
               );
-            })
+              })}
+              {visibleItems.length > renderedItems.length && (
+                <div className="flex items-center justify-center gap-3 pt-2 pb-1">
+                  <span className="text-xs font-bold text-slate-500">
+                    দেখানো হচ্ছে {toBengaliNumber(renderedItems.length)} / {toBengaliNumber(visibleItems.length)}টি
+                  </span>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => setVisibleLimit((prev) => prev + 50)}
+                    className="h-8 px-3 text-xs font-black border-red-300 text-red-700 hover:bg-red-50"
+                  >
+                    আরও ৫০টি দেখুন
+                  </Button>
+                </div>
+              )}
+            </>
           )}
         </div>
       </DialogContent>

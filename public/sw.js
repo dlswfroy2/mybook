@@ -1,24 +1,10 @@
 // Service Worker for Top Grade Tutorials PWA (Network-First pages, Offline Cache)
-const CACHE_NAME = 'topgrade-cache-v4';
+const CACHE_NAME = 'topgrade-cache-v5';
 const PRECACHE_ASSETS = [
   '/',
   '/manifest.json',
   '/icon.png',
   '/favicon.ico',
-  '/question-bank',
-  '/create-question',
-  '/create-lecture-sheet',
-  '/my-questions',
-  '/board-books',
-  '/whiteboard',
-  '/student-list',
-  '/attendance',
-  '/results',
-  '/accounts',
-  '/staff',
-  '/routines',
-  '/documents',
-  '/settings',
 ];
 
 self.addEventListener('install', (event) => {
@@ -94,24 +80,8 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Allow /api/question-bank GET to work offline via Stale-While-Revalidate
+  // Never cache /api/ payloads (e.g. multi-megabyte /api/question-bank JSON) in CacheStorage
   if (url.origin === self.location.origin && url.pathname.startsWith('/api/')) {
-    if (url.pathname === '/api/question-bank') {
-      event.respondWith(
-        caches.match(event.request).then((cachedResponse) => {
-          const fetchPromise = fetch(event.request)
-            .then((networkResponse) => {
-              if (networkResponse && networkResponse.status === 200) {
-                const clone = networkResponse.clone();
-                caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
-              }
-              return networkResponse;
-            })
-            .catch(() => cachedResponse);
-          return cachedResponse || fetchPromise;
-        })
-      );
-    }
     return;
   }
 

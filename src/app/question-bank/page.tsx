@@ -45,6 +45,7 @@ import {
   getExtraDuplicateIds,
   normalizeUnicodeBn,
   QuestionAuditIssue,
+  QuestionAuditResult,
 } from '@/lib/question-bank-audit';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -1558,15 +1559,39 @@ export default function QuestionBankPage() {
     return classData[selectedSubject] || [];
   }, [selectedClass, selectedSubject]);
 
+  const auditNeeded = auditModalOpen || auditHighlightActive;
+
   const subjectQuestionsPool = useMemo(() => {
+    if (!auditNeeded) return [];
     return questions.filter(
       (q) =>
         (!selectedClass || isSameCurriculumClass(q.classId, selectedClass)) &&
         (!selectedSubject || normalizeText(q.subject) === normalizeText(selectedSubject))
     );
-  }, [questions, selectedClass, selectedSubject]);
+  }, [auditNeeded, questions, selectedClass, selectedSubject]);
 
-  const auditResult = useMemo(() => {
+  const auditResult = useMemo<QuestionAuditResult>(() => {
+    if (!auditNeeded) {
+      return {
+        totalScanned: auditScopedQuestions.length,
+        issuesByQuestionId: {},
+        duplicateGroups: [],
+        flaggedQuestions: [],
+        summary: {
+          duplicateQuestionsCount: 0,
+          duplicateExtraCount: 0,
+          missingStimulusCount: 0,
+          missingSubquestionsCount: 0,
+          missingStimulusOrPartsCount: 0,
+          missingDiagramCount: 0,
+          missingOptionsCount: 0,
+          multipleShortCount: 0,
+          textErrorCount: 0,
+          wrongChapterCount: 0,
+          totalFlagged: 0,
+        },
+      };
+    }
     return auditBankQuestions(auditScopedQuestions, {
       availableChapters,
       canonicalChapters,
@@ -1574,12 +1599,13 @@ export default function QuestionBankPage() {
       isSameChapterFn: isSameChapter,
       crossChapterPool: subjectQuestionsPool,
     });
-  }, [auditScopedQuestions, availableChapters, canonicalChapters, selectedChapter, subjectQuestionsPool]);
+  }, [auditNeeded, auditScopedQuestions, availableChapters, canonicalChapters, selectedChapter, subjectQuestionsPool]);
 
   const extraDuplicateIds = useMemo(() => {
+    if (!auditNeeded || auditResult.duplicateGroups.length === 0) return [];
     const allowedIds = new Set(auditScopedQuestions.map((q) => q.id));
     return getExtraDuplicateIds(auditResult.duplicateGroups, auditResult.issuesByQuestionId, allowedIds);
-  }, [auditResult.duplicateGroups, auditResult.issuesByQuestionId, auditScopedQuestions]);
+  }, [auditNeeded, auditResult.duplicateGroups, auditResult.issuesByQuestionId, auditScopedQuestions]);
 
   const matchesAuditFilter = useCallback((qId: string) => {
     if (!auditHighlightActive || auditIssueFilter === 'all_questions') return true;
