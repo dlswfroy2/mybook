@@ -2065,11 +2065,63 @@ export default function QuestionBankPage() {
     });
   };
 
+  const parseBnEnNum = (s: string): number => {
+    const en = String(s || '').replace(/[০-৯]/g, d => '0123456789'['০১২৩৪৫৬৭৮৯'.indexOf(d)]);
+    return parseFloat(en);
+  };
+
+  const autoUpdateInstructionMarks = (text: string): string => {
+    return String(text || '').replace(
+      /([০-৯0-9]+(?:\.[০-৯0-9]+)?)\s*([×*x])\s*([০-৯0-9]+(?:\.[০-৯0-9]+)?)\s*=\s*([০-৯0-9]+(?:\.[০-৯0-9]+)?)/g,
+      (full, aStr, op, bStr, cStr) => {
+        const a = parseBnEnNum(aStr);
+        const b = parseBnEnNum(bStr);
+        if (isNaN(a) || isNaN(b)) return full;
+        const total = Math.round(a * b * 100) / 100;
+        const useBn = /[০-৯]/.test(aStr) || /[০-৯]/.test(bStr) || /[০-৯]/.test(cStr);
+        const totalStr = useBn ? toBengaliNumber(total) : String(total);
+        return `${aStr} ${op} ${bStr} = ${totalStr}`;
+      }
+    );
+  };
+
+  const extractInstructionTotalMarks = (text: string): number | null => {
+    const m = String(text || '').match(/=\s*([০-৯0-9]+(?:\.[০-৯0-9]+)?)/);
+    if (!m) return null;
+    const val = parseBnEnNum(m[1]);
+    return isNaN(val) ? null : val;
+  };
+
+  useEffect(() => {
+    if (!setupModalOpen) return;
+    let sum = 0;
+    let hasAny = false;
+    if (includeCreative) {
+      creativeSections.forEach(s => {
+        if (s.fromQ === 0 && s.toQ === 0) return;
+        const m = extractInstructionTotalMarks(s.instruction);
+        if (m !== null) { sum += m; hasAny = true; }
+      });
+    }
+    if (includeMcq) {
+      const m = extractInstructionTotalMarks(mcqInstruction);
+      if (m !== null) { sum += m; hasAny = true; }
+    }
+    if (includeShort) {
+      const m = extractInstructionTotalMarks(shortInstruction);
+      if (m !== null) { sum += m; hasAny = true; }
+    }
+    if (hasAny && sum > 0) {
+      setExamTotalMarks(toBengaliNumber(Math.round(sum * 100) / 100));
+    }
+  }, [setupModalOpen, includeCreative, creativeSections, includeMcq, mcqInstruction, includeShort, shortInstruction]);
+
   // Helper to update a section
   const handleUpdateCreativeSection = (id: string, field: string, value: any) => {
+    const nextVal = field === 'instruction' ? autoUpdateInstructionMarks(String(value)) : value;
     setCreativeSections(prev => prev.map(s => {
       if (s.id !== id) return s;
-      return { ...s, [field]: value };
+      return { ...s, [field]: nextVal };
     }));
   };
 
@@ -2696,6 +2748,49 @@ export default function QuestionBankPage() {
                   <div className="text-center font-black text-xs sm:text-sm text-black border-b-[1.5px] border-black pb-0.5 my-1.5 break-after-avoid">
                     বিষয়: {sGroup.subject}
                   </div>
+                  {includeShort && sGroup.shorts.length > 0 && (() => {
+                    const sInst = subjectInstructions[sGroup.subject]?.short ?? shortInstruction;
+                    return (
+                    <div className="section-block mb-2">
+                      {(!isSingleTypeExam || sInst) && (
+                        <div className="section-header text-center my-1 break-after-avoid break-inside-avoid">
+                          {!isSingleTypeExam && (
+                            <div className="inline-block font-black text-xs sm:text-sm text-black border-b border-black pb-0.5">
+                              {shortTitle || 'সংক্ষিপ্ত প্রশ্ন'}
+                            </div>
+                          )}
+                          {sInst && (
+                            <div className="text-[11px] font-bold italic text-slate-800 mt-0.5">
+                              [{sInst}]
+                            </div>
+                          )}
+                        </div>
+                      )}
+                      <div className="space-y-1">
+                        {sGroup.shorts.map((q, idx) => (
+                          <div key={q.id} className="question-item break-inside-avoid text-xs sm:text-[13px] leading-relaxed mb-1">
+                            <div className="flex items-start gap-1.5">
+                              <span className="font-black shrink-0 text-xs">{toBengaliNumber(idx + 1)}।</span>
+                              <div className="flex-1 math-rendered">
+                                <div dangerouslySetInnerHTML={{ __html: formatContentWithBoardMarks(q.content, { isShortQuestion: true, trailingMark: questionMarksMap[q.id] }) }} />
+                                {q.imageUrl && (
+                                  <div className="my-1.5 flex justify-center break-inside-avoid">
+                                    <img src={q.imageUrl} alt="প্রশ্নের চিত্র" className="print-diagram-img max-w-[92%] max-h-36 print:max-h-28 object-contain" />
+                                  </div>
+                                )}
+                                {includeBoardTagInPrint && formatBoardTag(q) && (
+                                  <span className="inline-block text-[10px] font-bold text-black mt-0.5">
+                                    [{formatBoardTag(q)}]
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                    );
+                  })()}
                   {includeCreative && sGroup.creatives.length > 0 && (() => {
                     const cqInst = subjectInstructions[sGroup.subject]?.creative ?? creativeSections[0]?.instruction ?? creativeInstruction;
                     return (
@@ -2772,53 +2867,58 @@ export default function QuestionBankPage() {
                     </div>
                     );
                   })()}
-                  {includeShort && sGroup.shorts.length > 0 && (() => {
-                    const sInst = subjectInstructions[sGroup.subject]?.short ?? shortInstruction;
-                    return (
-                    <div className="section-block mb-2">
-                      {(!isSingleTypeExam || sInst) && (
-                        <div className="section-header text-center my-1 break-after-avoid break-inside-avoid">
-                          {!isSingleTypeExam && (
-                            <div className="inline-block font-black text-xs sm:text-sm text-black border-b border-black pb-0.5">
-                              {shortTitle || 'সংক্ষিপ্ত প্রশ্ন'}
-                            </div>
-                          )}
-                          {sInst && (
-                            <div className="text-[11px] font-bold italic text-slate-800 mt-0.5">
-                              [{sInst}]
-                            </div>
-                          )}
-                        </div>
-                      )}
-                      <div className="space-y-1">
-                        {sGroup.shorts.map((q, idx) => (
-                          <div key={q.id} className="question-item break-inside-avoid text-xs sm:text-[13px] leading-relaxed mb-1">
-                            <div className="flex items-start gap-1.5">
-                              <span className="font-black shrink-0 text-xs">{toBengaliNumber(idx + 1)}।</span>
-                              <div className="flex-1 math-rendered">
-                                <div dangerouslySetInnerHTML={{ __html: formatContentWithBoardMarks(q.content, { isShortQuestion: true, trailingMark: questionMarksMap[q.id] }) }} />
-                                {q.imageUrl && (
-                                  <div className="my-1.5 flex justify-center break-inside-avoid">
-                                    <img src={q.imageUrl} alt="প্রশ্নের চিত্র" className="print-diagram-img max-w-[92%] max-h-36 print:max-h-28 object-contain" />
-                                  </div>
-                                )}
-                                {includeBoardTagInPrint && formatBoardTag(q) && (
-                                  <span className="inline-block text-[10px] font-bold text-black mt-0.5">
-                                    [{formatBoardTag(q)}]
-                                  </span>
-                                )}
-                              </div>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                    );
-                  })()}
                 </div>
               ))
             ) : (
             <>
+            {/* Section 3: Short Questions - ALWAYS starts from 1 by default (১, ২, ৩...) */}
+            {includeShort && selectedShorts.length > 0 && (
+              <div className="section-block mb-2">
+                {/* Centered Section Header Banner (Omitted if single-type exam) */}
+                {!isSingleTypeExam && (shortTitle || shortInstruction) && (
+                  <div className="section-header text-center my-1.5 break-after-avoid break-inside-avoid">
+                    {shortTitle && (
+                      <div className="inline-block font-black text-xs sm:text-sm text-black border-b border-black pb-0.5 uppercase tracking-wide">
+                        {shortTitle}
+                      </div>
+                    )}
+                    {shortInstruction && (
+                      <div className="text-[11px] font-bold italic text-slate-800 mt-0.5">
+                        [{shortInstruction}]
+                      </div>
+                    )}
+                  </div>
+                )}
+                <div className="space-y-1">
+                  {selectedShorts.map((q, idx) => {
+                    // Strictly starts from 1 for short questions
+                    const qNum = toBengaliNumber(idx + 1);
+                    return (
+                      <div key={q.id} className="question-item break-inside-avoid text-xs sm:text-[13px] leading-relaxed mb-1">
+                        <div className="flex items-start gap-1.5">
+                          <span className="font-black shrink-0 text-xs">{qNum}।</span>
+                          <div className="flex-1 math-rendered">
+                            <div
+                              dangerouslySetInnerHTML={{ __html: formatContentWithBoardMarks(q.content, { isShortQuestion: true, trailingMark: questionMarksMap[q.id] }) }}
+                            />
+                            {q.imageUrl && (
+                              <div className="my-1.5 flex justify-center break-inside-avoid">
+                                <img src={q.imageUrl} alt="প্রশ্নের চিত্র" className="print-diagram-img max-w-[92%] max-h-36 print:max-h-28 object-contain" />
+                              </div>
+                            )}
+                            {includeBoardTagInPrint && formatBoardTag(q) && (
+                              <span className="inline-block text-[10px] font-bold text-black mt-0.5">
+                                [{formatBoardTag(q)}]
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
             {/* Section 1: Creative Questions (CQ) - Supports multiple sections (ক, খ, গ, ঘ বিভাগ) */}
             {includeCreative && selectedCreatives.length > 0 && creativeSections.filter(sec => !(sec.fromQ === 0 && sec.toQ === 0)).map((sec, secIdx) => {
               const startIdx = Math.max(0, (sec.fromQ || 1) - 1);
@@ -2914,54 +3014,6 @@ export default function QuestionBankPage() {
               </div>
             )}
 
-            {/* Section 3: Short Questions - ALWAYS starts from 1 by default (১, ২, ৩...) */}
-            {includeShort && selectedShorts.length > 0 && (
-              <div className="section-block mb-2">
-                {/* Centered Section Header Banner (Omitted if single-type exam) */}
-                {!isSingleTypeExam && (shortTitle || shortInstruction) && (
-                  <div className="section-header text-center my-1.5 break-after-avoid break-inside-avoid">
-                    {shortTitle && (
-                      <div className="inline-block font-black text-xs sm:text-sm text-black border-b border-black pb-0.5 uppercase tracking-wide">
-                        {shortTitle}
-                      </div>
-                    )}
-                    {shortInstruction && (
-                      <div className="text-[11px] font-bold italic text-slate-800 mt-0.5">
-                        [{shortInstruction}]
-                      </div>
-                    )}
-                  </div>
-                )}
-                <div className="space-y-1">
-                  {selectedShorts.map((q, idx) => {
-                    // Strictly starts from 1 for short questions
-                    const qNum = toBengaliNumber(idx + 1);
-                    return (
-                      <div key={q.id} className="question-item break-inside-avoid text-xs sm:text-[13px] leading-relaxed mb-1">
-                        <div className="flex items-start gap-1.5">
-                          <span className="font-black shrink-0 text-xs">{qNum}।</span>
-                          <div className="flex-1 math-rendered">
-                            <div
-                              dangerouslySetInnerHTML={{ __html: formatContentWithBoardMarks(q.content, { isShortQuestion: true, trailingMark: questionMarksMap[q.id] }) }}
-                            />
-                            {q.imageUrl && (
-                              <div className="my-1.5 flex justify-center break-inside-avoid">
-                                <img src={q.imageUrl} alt="প্রশ্নের চিত্র" className="print-diagram-img max-w-[92%] max-h-36 print:max-h-28 object-contain" />
-                              </div>
-                            )}
-                            {includeBoardTagInPrint && formatBoardTag(q) && (
-                              <span className="inline-block text-[10px] font-bold text-black mt-0.5">
-                                [{formatBoardTag(q)}]
-                              </span>
-                            )}
-                          </div>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
             </>
             )}
           </div>
@@ -3185,7 +3237,7 @@ export default function QuestionBankPage() {
   return (
     <div className="min-h-screen bg-slate-50 font-kalpurush pb-32">
       {/* Top Header */}
-      <header className="bg-white border-b border-slate-200 sticky top-14 md:top-[78px] z-30 shadow-xs">
+      <header className="bg-white border-b border-slate-200 shadow-xs">
         <div className="max-w-[1400px] mx-auto px-3 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <Link href="/create-question">
@@ -3433,7 +3485,7 @@ export default function QuestionBankPage() {
         </Card>
 
         {/* Floating Category Filter Tabs Banner */}
-        <div className="bg-indigo-950 text-white rounded-xl p-3 sm:p-4 shadow-md flex flex-wrap items-center justify-between gap-3">
+        <div className="sticky top-14 md:top-[78px] z-20 bg-indigo-950 text-white rounded-xl p-3 sm:p-4 shadow-lg flex flex-wrap items-center justify-between gap-3">
           <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-1.5 sm:gap-2 text-xs font-bold w-full sm:w-auto">
             {/* Tab 1: All */}
             <button
@@ -4372,7 +4424,7 @@ export default function QuestionBankPage() {
                   </div>
                   <div className="space-y-1">
                     <label className="font-bold text-slate-700">উত্তর দেওয়ার নির্দেশনা</label>
-                    <Input value={mcqInstruction} onChange={e => setMcqInstruction(e.target.value)} className="h-8 font-bold" />
+                    <Input value={mcqInstruction} onChange={e => setMcqInstruction(autoUpdateInstructionMarks(e.target.value))} className="h-8 font-bold" />
                   </div>
                 </>
               )}
@@ -4415,7 +4467,7 @@ export default function QuestionBankPage() {
                   </div>
                   <div className="space-y-1">
                     <label className="font-bold text-slate-700">উত্তর দেওয়ার নির্দেশনা</label>
-                    <Input value={shortInstruction} onChange={e => setShortInstruction(e.target.value)} className="h-8 font-bold" />
+                    <Input value={shortInstruction} onChange={e => setShortInstruction(autoUpdateInstructionMarks(e.target.value))} className="h-8 font-bold" />
                   </div>
                   <div className="text-[10px] font-bold text-emerald-800 bg-emerald-100/70 p-1.5 rounded">
                     ★ সংক্ষিপ্ত প্রশ্নের ক্রমিক বোর্ড মান অনুযায়ী সব সময় ১ থেকে শুরু হবে।
