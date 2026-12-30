@@ -229,7 +229,7 @@ function isSameChapter(a?: string, b?: string): boolean {
  */
 function formatContentWithBoardMarks(
   content: string, 
-  options?: { subject?: string; isShortQuestion?: boolean }
+  options?: { subject?: string; isShortQuestion?: boolean; trailingMark?: string }
 ): string {
   if (!content) return '';
   // Strip any duplicate leading serial number like "১। " or "১. " or "1. " from start
@@ -275,6 +275,7 @@ function formatContentWithBoardMarks(
   const rawLines = mergedParts.filter(Boolean);
 
   const rendered: string[] = [];
+  let shortMarkAppended = false;
   for (let i = 0; i < rawLines.length; i++) {
     if (isMarkdownTableLine(rawLines[i])) {
       const tableBlock: string[] = [rawLines[i]];
@@ -299,7 +300,10 @@ function formatContentWithBoardMarks(
         .replace(/([।.])\s*[১-৯1-9][০-৯0-9]?\s*$/, '$1')
         .replace(/\s+/g, ' ')
         .trim();
-      rendered.push(`<div class="leading-relaxed text-justify my-0.5 math-rendered">${formatMathToHtml(strippedLine)}</div>`);
+      const markText = (!shortMarkAppended && options.trailingMark && options.trailingMark.trim()) ? options.trailingMark.trim() : '';
+      const markSuffix = markText ? ` <span class="font-black text-black whitespace-nowrap ml-2">${markText}</span>` : '';
+      if (markText) shortMarkAppended = true;
+      rendered.push(`<div class="leading-relaxed text-justify my-0.5 math-rendered">${formatMathToHtml(strippedLine)}${markSuffix}</div>`);
       continue;
     }
 
@@ -1203,6 +1207,7 @@ export default function QuestionBankPage() {
   const [printFontSize, setPrintFontSize] = useState<string>('13');
   const [printFontFamily, setPrintFontFamily] = useState<'kalpurush' | 'solaiman' | 'nikosh' | 'sans'>('kalpurush');
   const [printLineSpacing, setPrintLineSpacing] = useState<'compact' | 'normal' | 'relaxed'>('normal');
+  const [questionMarksMap, setQuestionMarksMap] = useState<Record<string, string>>({});
 
   const [includeMcq, setIncludeMcq] = useState(true);
   const [mcqTitle, setMcqTitle] = useState('খ-বিভাগ: বহুনির্বাচনী প্রশ্ন');
@@ -2715,7 +2720,7 @@ export default function QuestionBankPage() {
                             <div className="flex items-start gap-1.5">
                               <span className="font-black text-sm shrink-0">{toBengaliNumber(idx + 1)}।</span>
                               <div className="flex-1 math-rendered">
-                                {renderCreativeWithDiagram(q.content, sGroup.subject, q.imageUrl)}
+                                {questionMarksMap[q.id]?.trim() && (<span className="float-right font-black text-xs text-black ml-2">{questionMarksMap[q.id].trim()}</span>)}{renderCreativeWithDiagram(q.content, sGroup.subject, q.imageUrl)}
                                 {includeBoardTagInPrint && formatBoardTag(q) && (
                                   <span className="inline-block text-[10px] font-bold text-slate-700 mt-0.5">
                                     [{formatBoardTag(q)}]
@@ -2791,7 +2796,7 @@ export default function QuestionBankPage() {
                             <div className="flex items-start gap-1.5">
                               <span className="font-black shrink-0 text-xs">{toBengaliNumber(idx + 1)}।</span>
                               <div className="flex-1 math-rendered">
-                                <div dangerouslySetInnerHTML={{ __html: formatContentWithBoardMarks(q.content, { isShortQuestion: true }) }} />
+                                <div dangerouslySetInnerHTML={{ __html: formatContentWithBoardMarks(q.content, { isShortQuestion: true, trailingMark: questionMarksMap[q.id] }) }} />
                                 {q.imageUrl && (
                                   <div className="my-1.5 flex justify-center break-inside-avoid">
                                     <img src={q.imageUrl} alt="প্রশ্নের চিত্র" className="print-diagram-img max-w-[92%] max-h-36 print:max-h-28 object-contain" />
@@ -2851,7 +2856,7 @@ export default function QuestionBankPage() {
                           <div className="flex items-start gap-1.5">
                             <span className="font-black text-sm shrink-0">{qNum}।</span>
                             <div className="flex-1 math-rendered">
-                              {renderCreativeWithDiagram(q.content, selectedSubject, q.imageUrl)}
+                              {questionMarksMap[q.id]?.trim() && (<span className="float-right font-black text-xs text-black ml-2">{questionMarksMap[q.id].trim()}</span>)}{renderCreativeWithDiagram(q.content, selectedSubject, q.imageUrl)}
                               {includeBoardTagInPrint && formatBoardTag(q) && (
                                 <span className="inline-block text-[10px] font-bold text-slate-700 mt-0.5">
                                   [{formatBoardTag(q)}]
@@ -2937,7 +2942,7 @@ export default function QuestionBankPage() {
                           <span className="font-black shrink-0 text-xs">{qNum}।</span>
                           <div className="flex-1 math-rendered">
                             <div
-                              dangerouslySetInnerHTML={{ __html: formatContentWithBoardMarks(q.content, { isShortQuestion: true }) }}
+                              dangerouslySetInnerHTML={{ __html: formatContentWithBoardMarks(q.content, { isShortQuestion: true, trailingMark: questionMarksMap[q.id] }) }}
                             />
                             {q.imageUrl && (
                               <div className="my-1.5 flex justify-center break-inside-avoid">
@@ -4629,6 +4634,34 @@ export default function QuestionBankPage() {
                                 )}
                               </span>
                               <div className="flex items-center gap-1.5 flex-wrap">
+                                {(() => {
+                                  const qSubCat = getSubjectCategory(q.subject || selectedSubject || '');
+                                  const isEngQ = qSubCat === 'english_1st' || qSubCat === 'english_2nd';
+                                  if (!isEngQ) return null;
+                                  return (
+                                    <div className="flex items-center gap-1 bg-emerald-50 border border-emerald-200 rounded-md px-1.5 py-0.5">
+                                      <span className="text-[10px] font-black text-emerald-800">মান:</span>
+                                      <input
+                                        type="text"
+                                        value={questionMarksMap[q.id] ?? ''}
+                                        onChange={e => setQuestionMarksMap(prev => ({ ...prev, [q.id]: e.target.value }))}
+                                        placeholder="যেমন: 0.5×10=5"
+                                        list="english-marks-presets"
+                                        className="w-24 bg-white border border-emerald-300 rounded px-1.5 py-0.5 text-[11px] font-bold text-slate-900 outline-none focus:border-emerald-500"
+                                        title="এই ইংরেজি প্রশ্নের মান সেট করুন (প্রিন্টে দেখাবে)"
+                                      />
+                                      <datalist id="english-marks-presets">
+                                        <option value="0.5 × 10 = 5" />
+                                        <option value="1 × 5 = 5" />
+                                        <option value="1 × 10 = 10" />
+                                        <option value="5" />
+                                        <option value="8" />
+                                        <option value="10" />
+                                        <option value="12" />
+                                      </datalist>
+                                    </div>
+                                  );
+                                })()}
                                 {/* Serial Number / Order Change */}
                                 {group.items.length > 1 && (
                                   <div className="flex items-center gap-1 bg-slate-100 border border-slate-200 rounded-md px-1.5 py-0.5">
