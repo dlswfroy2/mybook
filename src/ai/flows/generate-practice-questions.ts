@@ -16,6 +16,8 @@ import {
   isBiologySubject,
   sanitizeBiologySvg,
 } from '@/ai/question-standards';
+import { generateBiologyBoardDiagramImage } from '@/ai/biology-diagram-model';
+import { buildExternalDiagramImagePrompt } from '@/ai/diagram-prompt-helper';
 
 export interface GeneratedQuestionItem {
   type: 'creative' | 'short' | 'mcq';
@@ -34,6 +36,7 @@ export interface GeneratedQuestionItem {
   diagramDescription?: string;
   diagramSvg?: string;
   imageUrl?: string;
+  diagramPrompt?: string;
   answer?: string;
   formattedText: string;
 }
@@ -58,6 +61,7 @@ export interface GeneratePracticeQuestionsInput {
   institutionName?: string;
   difficulty?: 'easy' | 'medium' | 'hard' | 'mixed';
   includeDiagrams?: boolean;
+  diagramPromptOnly?: boolean;
   allQuestionsWithDiagrams?: boolean;
   diagramQuestionTypes?: Array<'creative' | 'short' | 'mcq'>;
   diagramQuestionCounts?: {
@@ -553,7 +557,7 @@ ${focusText}
 ৩. বহুনির্বাচনির ক্ষেত্রে ৪টি স্পষ্ট অপশন (ক, খ, গ, ঘ) এবং প্রয়োজনে বহুপদী (i, ii, iii) প্রশ্ন থাকবে।
 ৪. সংক্ষিপ্ত প্রশ্ন হলে অবশ্যই মূল পাঠ্যবই অনুসরণ করে সংজ্ঞা, সূত্র, একক-মাত্রা, বৈশিষ্ট্য, কারণ-ব্যাখ্যা ও অনুশীলনীর ধরণ (গণিত হলে ছোট মান নির্ণয়/সূত্র প্রয়োগ) বজায় রাখবে।
 ৫. ভাষা হবে শতভাগ নির্ভুল ও প্রমিত বাংলা।
-${shouldIncludeDiagrams && !isLangCategory ? `৬. ${input.allQuestionsWithDiagrams ? 'এই ব্যাচের সবকয়টি প্রশ্নই চিত্রভিত্তিক হতে হবে এবং প্রতিটি প্রশ্নের "diagramDescription" ফিল্ডে পাঠ্যবই/বোর্ডের আসল চিত্রটির বিস্তারিত বিবরণ (কোন অংশে A, B, C, D বসবে তা স্পষ্ট উল্লেখসহ) বাধ্যতামূলকভাবে লিখবে — একটিও খালি রাখা যাবে না!' : 'চিত্রভিত্তিক প্রশ্নগুলোতে "diagramDescription" ফিল্ডে আসল চিত্রের বিবরণ ও A, B, C, D নির্দেশনা লিখবে; বাকিগুলোতে খালি "" রাখবে।'}\n` : ''}
+${shouldIncludeDiagrams && !isLangCategory ? `৬. ${input.allQuestionsWithDiagrams ? 'এই ব্যাচের সবকয়টি প্রশ্নই চিত্রভিত্তিক হতে হবে এবং প্রতিটি প্রশ্নের "diagramDescription" ফিল্ডে কিছু প্রশ্নে একক চিত্র (শিরোনামসহ A, B, C, D চিহ্নিত অংশ) এবং তুলনামূলক প্রশ্নে **একসাথে পাশাপাশি ২-৩টি চিত্র** (যেমন: পাশাপাশি চিত্র-A: ... এবং চিত্র-B: ...) স্পষ্টভাবে লিখবে। উদ্দীপকে উত্তর বা অংশের নাম ফাঁস করবে না (শুধু লিখবে: নিচের চিত্রটি লক্ষ্য করো এবং প্রশ্নগুলোর উত্তর দাও:) এবং যেসব চিত্রে A, B, C, D-এর প্রয়োজন নেই সেখানে শুধু শিরোনাম লিখবে; আর যেখানে A, B, C, D বা চিত্র-A, চিত্র-B থাকবে সেগুলোর সবগুলোই গ ও ঘ প্রশ্নে ব্যবহার করবে!' : 'চিত্রভিত্তিক প্রশ্নগুলোতে "diagramDescription" ফিল্ডে আসল চিত্রের শিরোনাম ও A, B, C, D নির্দেশনা লিখবে এবং চিত্রে থাকা চারটি লেবেলই গ ও ঘ প্রশ্নে ব্যবহার করবে; বাকিগুলোতে খালি "" রাখবে।'}\n` : ''}
 Output strictly in JSON format (no markdown backticks):
 {
   "questions": [
@@ -796,13 +800,14 @@ Output strictly in JSON format (no markdown backticks):
           input.diagramQuestionTypes.includes(normalizedType));
 
       const extractedFromText = extractInlineSvgFromText(fText);
-      const rawInlineSvg = allowsDiagForType
+      const isPromptOnly = Boolean(input.diagramPromptOnly);
+      const rawInlineSvg = allowsDiagForType && !isPromptOnly
         ? (q.diagramSvg || (fText.match(/<svg[\s\S]*?<\/svg>/i)?.[0] || ''))
         : '';
-      const cleanedInlineSvg = allowsDiagForType && rawInlineSvg && isBiologySubject(input.subject)
+      const cleanedInlineSvg = allowsDiagForType && !isPromptOnly && rawInlineSvg && isBiologySubject(input.subject)
         ? sanitizeBiologySvg(rawInlineSvg)
         : rawInlineSvg;
-      const validInlineUri = allowsDiagForType && isDetailedDiagramSvg(cleanedInlineSvg) ? svgToDataUri(cleanedInlineSvg) : '';
+      const validInlineUri = allowsDiagForType && !isPromptOnly && isDetailedDiagramSvg(cleanedInlineSvg) ? svgToDataUri(cleanedInlineSvg) : '';
 
       const cleanAns = shouldIncludeAnswers && typeof q.answer === 'string'
         ? q.answer.replace(/```(?:html|json|markdown)?|```/gi, '').replace(/\*\*/g, '').replace(/^\s*(?:উত্তর|সমাধান|Answer)\s*[:：\-]?\s*/i, '').trim()
@@ -812,13 +817,18 @@ Output strictly in JSON format (no markdown backticks):
       const fallbackDiagDesc = allowsDiagForType && input.allQuestionsWithDiagrams && rawDiagDesc.length < 4
         ? String(q.stimulus || q.mcqQuestion || q.shortText || extractedFromText.text || '').replace(/\s+/g, ' ').trim().slice(0, 180)
         : '';
+      const finalDiagDesc = rawDiagDesc.length >= 4 ? rawDiagDesc : fallbackDiagDesc;
+      const externalPrompt = isPromptOnly && allowsDiagForType && finalDiagDesc
+        ? buildExternalDiagramImagePrompt(finalDiagDesc, input.subject || '', extractedFromText.text)
+        : undefined;
 
       return {
         ...q,
         type: normalizedType,
         correctOpt: undefined,
         imageUrl: validInlineUri,
-        diagramDescription: rawDiagDesc.length >= 4 ? rawDiagDesc : fallbackDiagDesc,
+        ...(externalPrompt ? { diagramPrompt: externalPrompt } : {}),
+        diagramDescription: finalDiagDesc,
         ...(cleanAns ? { answer: cleanAns } : {}),
         formattedText: stripAnswers(extractedFromText.text),
         stimulus: stripAnswers(q.stimulus || '').replace(/<svg[\s\S]*?<\/svg>/gi, '').trim(),
@@ -834,21 +844,40 @@ Output strictly in JSON format (no markdown backticks):
       category === 'english_2nd';
 
     // Generate authentic detailed textbook SVGs ONLY when user enabled includeDiagrams (and non-language subject)
-    const diagramIndices = (!shouldIncludeDiagrams || isLanguageSubject)
+    const diagramIndices = (!shouldIncludeDiagrams || isLanguageSubject || input.diagramPromptOnly)
       ? []
       : mappedItems
           .map((item, idx) => ({ item, idx }))
           .filter(({ item }) => !item.imageUrl && item.diagramDescription && item.diagramDescription.length >= 4);
 
     if (diagramIndices.length > 0) {
-      await Promise.all(
-        diagramIndices.map(async ({ item, idx }) => {
-          const svg = await generateAuthenticExamDiagramSvg(item.diagramDescription!, input.subject);
-          if (svg) {
-            mappedItems[idx].imageUrl = svgToDataUri(svg);
+      if (isBiologySubject(input.subject || '')) {
+        const usedIds = new Set<string>();
+        const usedUris = new Set<string>();
+        for (const { item, idx } of diagramIndices) {
+          const asset = await generateBiologyBoardDiagramImage(item.diagramDescription!, 'exam', usedIds);
+          if (asset?.dataUri && !usedUris.has(asset.dataUri)) {
+            usedUris.add(asset.dataUri);
+            mappedItems[idx].imageUrl = asset.dataUri;
+          } else {
+            const svg = await generateAuthenticExamDiagramSvg(item.diagramDescription!, input.subject);
+            if (svg) {
+              const uri = svgToDataUri(svg);
+              usedUris.add(uri);
+              mappedItems[idx].imageUrl = uri;
+            }
           }
-        })
-      );
+        }
+      } else {
+        await Promise.all(
+          diagramIndices.map(async ({ item, idx }) => {
+            const svg = await generateAuthenticExamDiagramSvg(item.diagramDescription!, input.subject);
+            if (svg) {
+              mappedItems[idx].imageUrl = svgToDataUri(svg);
+            }
+          })
+        );
+      }
     }
 
     return { questions: mappedItems };

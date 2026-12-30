@@ -50,7 +50,8 @@ import {
   ChevronLeft,
   ChevronRight,
   Award,
-  AlertTriangle
+  AlertTriangle,
+  Copy
 } from 'lucide-react';
 import { BoardQuestionSection } from '@/components/BoardQuestionSection';
 import { useToast } from '@/hooks/use-toast';
@@ -87,6 +88,7 @@ type Question = {
   content: string;
   answer?: string;
   imageUrl?: string;
+  diagramPrompt?: string;
   isFromBank?: boolean;
   section?: string;
 };
@@ -256,6 +258,7 @@ function CreateQuestionContent() {
   const [aiTopic, setAiTopic] = useState('');
   const [aiDifficulty, setAiDifficulty] = useState<'easy' | 'medium' | 'hard' | 'mixed'>('medium');
   const [aiIncludeDiagrams, setAiIncludeDiagrams] = useState<boolean>(false);
+  const [aiDiagramPromptOnly, setAiDiagramPromptOnly] = useState<boolean>(false);
   const [aiIncludeAnswers, setAiIncludeAnswers] = useState<boolean>(false);
   const [aiDiagramTypes, setAiDiagramTypes] = useState<Array<'creative' | 'short' | 'mcq'>>(['creative']);
   const [aiDiagramCounts, setAiDiagramCounts] = useState<{ creative: number; mcq: number; short: number }>({
@@ -274,6 +277,7 @@ function CreateQuestionContent() {
   const [aiAssistantDifficulty, setAiAssistantDifficulty] = useState<'easy' | 'medium' | 'hard' | 'mixed'>('mixed');
   const [aiAssistantShortStyle, setAiAssistantShortStyle] = useState<'both' | 'definition' | 'explanatory'>('both');
   const [aiAssistantIncludeDiagrams, setAiAssistantIncludeDiagrams] = useState<boolean>(false);
+  const [aiAssistantDiagramPromptOnly, setAiAssistantDiagramPromptOnly] = useState<boolean>(false);
   const [aiAssistantIncludeAnswers, setAiAssistantIncludeAnswers] = useState<boolean>(false);
   const [aiAssistantCqSubParts, setAiAssistantCqSubParts] = useState<'all' | 'g_only' | 'gh_only' | 'g_gh'>('all');
   const [aiAssistantImportantOnly, setAiAssistantImportantOnly] = useState<boolean>(true);
@@ -485,6 +489,7 @@ function CreateQuestionContent() {
         chapter: aiAssistantChapter,
         difficulty: aiAssistantDifficulty,
         includeDiagrams: totalAiDiagramQuestionsCount > 0,
+        diagramPromptOnly: totalAiDiagramQuestionsCount > 0 && aiAssistantDiagramPromptOnly,
         includeAnswers: aiAssistantIncludeAnswers,
         cqSubParts: (aiQuestionTypes.creative || (diagramCountsPayload?.creative || 0) > 0) ? aiAssistantCqSubParts : 'all',
         importantOnly: aiAssistantImportantOnly,
@@ -516,6 +521,7 @@ function CreateQuestionContent() {
             : pq.content,
           ...(pq.answer ? { answer: pq.answer } : {}),
           imageUrl: pq.imageUrl || '',
+          ...(pq.diagramPrompt ? { diagramPrompt: pq.diagramPrompt } : {}),
           section: meta.currentSection
         }));
 
@@ -550,6 +556,9 @@ function CreateQuestionContent() {
           };
           logAiGeneration({ db, userId: user.uid, classId: aiAssistantClassId, subject: aiAssistantSubject, chapters: chList, mode: 'question', breakdown, totalGenerated: newQList.length, title: 'AI অ্যাসিস্ট্যান্ট প্রশ্ন' }).then(() => emitChapterStatsUpdated());
         }
+        if (newQList.some((q) => Boolean(q.diagramPrompt))) {
+          setActiveMainTab('cards');
+        }
         toast({ title: 'AI প্রশ্ন তৈরি সম্পন্ন! ✨', description: `মোট ${toBengaliNumber(newQList.length)}টি প্রশ্ন নির্ভুল ফরম্যাটে যুক্ত হয়েছে।` });
         setAiAssistantOpen(false);
         setAiAssistantPrompt('');
@@ -566,6 +575,7 @@ function CreateQuestionContent() {
     aiAssistantChapter,
     aiAssistantDifficulty,
     aiAssistantIncludeDiagrams,
+    aiAssistantDiagramPromptOnly,
     aiAssistantIncludeAnswers,
     aiAssistantCqSubParts,
     aiAssistantImportantOnly,
@@ -751,6 +761,7 @@ function CreateQuestionContent() {
         type: q.type,
         content: q.formattedText,
         imageUrl: q.imageUrl || '',
+        ...(q.diagramPrompt ? { diagramPrompt: q.diagramPrompt } : {}),
         isFromBank: false,
         section: meta.currentSection,
       }));
@@ -881,6 +892,7 @@ function CreateQuestionContent() {
         institutionName: meta.institution,
         difficulty: aiDifficulty,
         includeDiagrams: totalPaperDiagramQuestionsCount > 0,
+        diagramPromptOnly: totalPaperDiagramQuestionsCount > 0 && aiDiagramPromptOnly,
         includeAnswers: aiIncludeAnswers,
         importantOnly: true,
         boardReferenceSamples: boardSamples,
@@ -913,6 +925,9 @@ function CreateQuestionContent() {
         const updatedA = [...questions, ...newGeneratedList];
         setQuestions(updatedA);
         syncQuestionsToContent(updatedA, questionsB);
+      }
+      if (newGeneratedList.some((q) => Boolean(q.diagramPrompt))) {
+        setActiveMainTab('cards');
       }
       setAiModalOpen(false);
       if (db && user?.uid) {
@@ -1028,6 +1043,17 @@ function CreateQuestionContent() {
         variant: 'destructive',
         title: 'কোনো প্রশ্ন নেই',
         description: 'প্রশ্ন ব্যাংকে সংরক্ষণ করার জন্য প্রথমে প্রশ্ন তৈরি বা যোগ করুন।'
+      });
+      return false;
+    }
+
+    const pendingPromptCount = list.filter((q) => Boolean(q.diagramPrompt && q.diagramPrompt.trim())).length;
+    if (pendingPromptCount > 0) {
+      setActiveMainTab('cards');
+      toast({
+        variant: 'destructive',
+        title: 'প্রম্পট থাকা অবস্থায় সেভ করা যাবে না',
+        description: `${toBengaliNumber(pendingPromptCount)}টি প্রশ্নে এখনো ছবির প্রম্পট রয়েছে। আগে ছবি সেট করুন অথবা কার্ড তালিকা থেকে প্রম্পট মুছুন।`,
       });
       return false;
     }
@@ -1212,6 +1238,41 @@ function CreateQuestionContent() {
   const subjects = useMemo(() => meta.classId ? getSubjectsForClass(meta.classId) : [], [meta.classId]);
   const chapters = useMemo(() => (meta.classId && meta.subject) ? getChaptersForSubject(meta.classId, meta.subject) : [], [meta.classId, meta.subject]);
 
+  const updateQuestionDiagramFields = (qId: string, patch: { imageUrl?: string; diagramPrompt?: string }) => {
+    const applyPatch = (list: Question[]) =>
+      list.map((item) => {
+        if (item.id !== qId) return item;
+        const next = { ...item };
+        if (patch.imageUrl !== undefined) next.imageUrl = patch.imageUrl;
+        if (patch.diagramPrompt !== undefined) {
+          if (patch.diagramPrompt) next.diagramPrompt = patch.diagramPrompt;
+          else delete next.diagramPrompt;
+        }
+        return next;
+      });
+    if (activeSet === 'A') {
+      const updated = applyPatch(questions);
+      setQuestions(updated);
+      syncQuestionsToContent(updated, questionsB);
+    } else {
+      const updated = applyPatch(questionsB);
+      setQuestionsB(updated);
+      syncQuestionsToContent(questions, updated);
+    }
+  };
+
+  const handleImageFileForQuestion = (qId: string, file: File) => {
+    if (!file || !file.type.startsWith('image/')) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUri = typeof reader.result === 'string' ? reader.result : '';
+      if (!dataUri) return;
+      updateQuestionDiagramFields(qId, { imageUrl: dataUri, diagramPrompt: '' });
+      toast({ title: 'চিত্র সেট করা হয়েছে ✓', description: 'প্রশ্নপত্রে ছবি যুক্ত হয়েছে এবং প্রম্পট মুছে দেওয়া হয়েছে।' });
+    };
+    reader.readAsDataURL(file);
+  };
+
   const handleAddQuestion = (type: 'creative' | 'short' | 'mcq') => {
     const newQ: Question = { id: Math.random().toString(36).substr(2, 9), type, content: '', imageUrl: '', section: meta.currentSection };
     if (activeSet === 'B') {
@@ -1226,7 +1287,17 @@ function CreateQuestionContent() {
   };
 
   const handleSaveToDb = () => {
-    if (!user || !db) return; 
+    if (!user || !db) return;
+    const pendingPromptCount = [...questions, ...questionsB].filter((q) => Boolean(q.diagramPrompt && q.diagramPrompt.trim())).length;
+    if (pendingPromptCount > 0) {
+      setActiveMainTab('cards');
+      toast({
+        variant: 'destructive',
+        title: 'প্রম্পট থাকা অবস্থায় সেভ করা যাবে না',
+        description: `${toBengaliNumber(pendingPromptCount)}টি প্রশ্নে এখনো ছবির প্রম্পট রয়েছে। আগে ছবি সেট করুন অথবা কার্ড তালিকা থেকে প্রম্পট মুছুন।`,
+      });
+      return;
+    }
     setSaving(true);
     const formattedQuestions = questions.map(q => {
       const parts = { main: '', k: '', kh: '', g: '', gh: '' };
@@ -2344,9 +2415,119 @@ function CreateQuestionContent() {
                                 isDuplicateCard && "text-red-700 border-red-400 bg-white focus-visible:ring-red-400"
                               )} 
                             />
-                            {q.imageUrl && (
-                              <div className="p-2 rounded-lg border border-indigo-100 bg-slate-50 flex justify-center">
+                            {q.diagramPrompt && (
+                              <div
+                                className="p-2.5 rounded-lg border-2 border-amber-300 bg-amber-50/70 space-y-2"
+                                onPaste={(e) => {
+                                  const items = e.clipboardData?.items;
+                                  if (!items) return;
+                                  for (let i = 0; i < items.length; i++) {
+                                    if (items[i].type.startsWith('image/')) {
+                                      const file = items[i].getAsFile();
+                                      if (file) {
+                                        e.preventDefault();
+                                        handleImageFileForQuestion(q.id, file);
+                                        return;
+                                      }
+                                    }
+                                  }
+                                }}
+                              >
+                                <div className="flex flex-wrap items-center justify-between gap-1.5">
+                                  <span className="text-[11px] font-black text-amber-900 flex items-center gap-1">
+                                    <Sparkles className="w-3.5 h-3.5 text-amber-600" /> Gemini / ChatGPT চিত্রের প্রম্পট:
+                                  </span>
+                                  <div className="flex flex-wrap items-center gap-1">
+                                    <Button
+                                      type="button"
+                                      size="sm"
+                                      variant="outline"
+                                      onClick={() => {
+                                        navigator.clipboard?.writeText(q.diagramPrompt || '');
+                                        toast({ title: 'চিত্রের প্রম্পট কপি হয়েছে ✓', description: 'এখন Gemini বা ChatGPT-তে পেস্ট করে ছবি বানান।' });
+                                      }}
+                                      className="h-6 px-2 text-[10px] font-black border-amber-400 bg-white text-amber-900 hover:bg-amber-100 gap-1"
+                                    >
+                                      <Copy className="w-3 h-3" /> প্রম্পট কপি
+                                    </Button>
+                                    <label className="inline-flex items-center gap-1 h-6 px-2 rounded-md border border-indigo-400 bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-black cursor-pointer">
+                                      <ImageIcon className="w-3 h-3" /> ছবি সেট করুন
+                                      <input
+                                        type="file"
+                                        accept="image/*"
+                                        className="hidden"
+                                        onChange={(e) => {
+                                          const f = e.target.files?.[0];
+                                          if (f) handleImageFileForQuestion(q.id, f);
+                                          e.target.value = '';
+                                        }}
+                                      />
+                                    </label>
+                                    <Button
+                                      type="button"
+                                      size="sm"
+                                      variant="outline"
+                                      onClick={() => updateQuestionDiagramFields(q.id, { diagramPrompt: '' })}
+                                      className="h-6 px-2 text-[10px] font-black border-rose-300 bg-white text-rose-700 hover:bg-rose-50 gap-1"
+                                    >
+                                      <Trash2 className="w-3 h-3" /> প্রম্পট মুছুন
+                                    </Button>
+                                  </div>
+                                </div>
+                                <Textarea
+                                  value={q.diagramPrompt}
+                                  onChange={(e) => updateQuestionDiagramFields(q.id, { diagramPrompt: e.target.value })}
+                                  rows={3}
+                                  className="text-[11px] font-bold bg-white border-amber-200 leading-relaxed"
+                                />
+                                <p className="text-[10px] font-bold text-amber-800">
+                                  টিপস: তৈরি করা ছবিটি কপি করে এখানে ক্লিক করে <strong>Ctrl+V</strong> দিয়ে পেস্ট করলে বা 'ছবি সেট করুন' থেকে আপলোড করলে প্রম্পট স্বয়ংক্রিয়ভাবে মুছে ছবি সেট হয়ে যাবে।
+                                </p>
+                              </div>
+                            )}
+                            {q.imageUrl ? (
+                              <div className="p-2 rounded-lg border border-indigo-100 bg-slate-50 flex flex-col items-center gap-1.5">
                                 <img src={q.imageUrl} alt="প্রশ্নের চিত্র" className="max-h-36 object-contain" />
+                                <div className="flex items-center gap-1.5">
+                                  <label className="inline-flex items-center gap-1 h-6 px-2 rounded border border-indigo-300 bg-white hover:bg-indigo-50 text-indigo-800 text-[10px] font-black cursor-pointer">
+                                    <ImageIcon className="w-3 h-3" /> ছবি বদলান
+                                    <input
+                                      type="file"
+                                      accept="image/*"
+                                      className="hidden"
+                                      onChange={(e) => {
+                                        const f = e.target.files?.[0];
+                                        if (f) handleImageFileForQuestion(q.id, f);
+                                        e.target.value = '';
+                                      }}
+                                    />
+                                  </label>
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="outline"
+                                    onClick={() => updateQuestionDiagramFields(q.id, { imageUrl: '' })}
+                                    className="h-6 px-2 text-[10px] font-black border-rose-300 text-rose-700 bg-white hover:bg-rose-50 gap-1"
+                                  >
+                                    <Trash2 className="w-3 h-3" /> চিত্র মুছুন
+                                  </Button>
+                                </div>
+                              </div>
+                            ) : !q.diagramPrompt && (
+                              <div className="flex justify-end">
+                                <label className="inline-flex items-center gap-1 h-6 px-2 rounded border border-slate-200 bg-slate-50 hover:bg-indigo-50 text-slate-600 hover:text-indigo-800 text-[10px] font-bold cursor-pointer">
+                                  <ImageIcon className="w-3 h-3" /> + ছবি যোগ করুন
+                                  <input
+                                    type="file"
+                                    accept="image/*"
+                                    className="hidden"
+                                    onChange={(e) => {
+                                      const f = e.target.files?.[0];
+                                      if (f) handleImageFileForQuestion(q.id, f);
+                                      e.target.value = '';
+                                    }}
+                                  />
+                                </label>
                               </div>
                             )}
                           </CardContent>
@@ -2669,6 +2850,16 @@ function CreateQuestionContent() {
                           </div>
                         );
                       })}
+                      <label className="flex items-start gap-2 p-2 rounded-md border border-amber-300 bg-amber-50/80 cursor-pointer select-none">
+                        <Checkbox
+                          checked={aiDiagramPromptOnly}
+                          onCheckedChange={(c) => setAiDiagramPromptOnly(!!c)}
+                          className="mt-0.5"
+                        />
+                        <span className="text-[11px] font-black text-amber-950 leading-snug">
+                          ✨ চিত্রের বদলে Gemini/ChatGPT ছবির প্রম্পট দিন (নিজে ছবি বানিয়ে সেট করার জন্য)
+                        </span>
+                      </label>
                       {totalPaperDiagramQuestionsCount > 0 && (
                         <p className="text-[11px] font-black text-indigo-800 bg-indigo-100/80 rounded-md px-2 py-1 text-center">
                           সাধারণ: {toBengaliNumber(aiCount)}টি + চিত্রসহ: {toBengaliNumber(totalPaperDiagramQuestionsCount)}টি = মোট {toBengaliNumber(aiCount + totalPaperDiagramQuestionsCount)}টি প্রশ্ন তৈরি হবে
@@ -3232,6 +3423,16 @@ function CreateQuestionContent() {
                             </div>
                           );
                         })}
+                        <label className="flex items-start gap-2 p-2 rounded-md border border-amber-300 bg-amber-50/80 cursor-pointer select-none">
+                          <Checkbox
+                            checked={aiAssistantDiagramPromptOnly}
+                            onCheckedChange={(c) => setAiAssistantDiagramPromptOnly(!!c)}
+                            className="mt-0.5"
+                          />
+                          <span className="text-[11px] font-black text-amber-950 leading-snug">
+                            ✨ চিত্রের বদলে Gemini/ChatGPT ছবির প্রম্পট দিন (নিজে ছবি বানিয়ে সেট ও প্রম্পট মুছতে পারবেন)
+                          </span>
+                        </label>
                         {totalAiDiagramQuestionsCount > 0 ? (
                           <p className="text-[11px] font-black text-indigo-800 bg-indigo-100/90 rounded-md px-2 py-1 text-center">
                             {totalAiBaseQuestionsCount > 0

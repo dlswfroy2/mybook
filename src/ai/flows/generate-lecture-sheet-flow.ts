@@ -67,6 +67,8 @@ function cleanMarkdownSymbols(text: string): string {
 
 import { createAiClient, getAvailableApiKeys, CANDIDATE_MODELS, runWithTimeout } from '@/ai/genkit';
 import { getSubjectCategory } from '@/lib/subject-utils';
+import { generateBiologyDiagramBatchWithVision, generateBiologyBoardDiagramImage } from '@/ai/biology-diagram-model';
+import { buildExternalDiagramImagePrompt } from '@/ai/diagram-prompt-helper';
 import { repairCorruptedLatex } from '@/lib/math-formatter';
 import {
   getQuestionStandardsPrompt,
@@ -551,6 +553,7 @@ export interface ExpandLectureContentInput {
     includeBoardMistakes?: boolean;
   };
   includeDiagrams?: boolean;
+  diagramPromptOnly?: boolean;
   includeAnswers?: boolean;
   cqSubParts?: 'all' | 'g_only' | 'gh_only' | 'g_gh';
   importantOnly?: boolean;
@@ -580,6 +583,7 @@ export interface AssistantQuestionItem {
   content: string;
   answer?: string;
   imageUrl?: string;
+  diagramPrompt?: string;
 }
 
 type QuestionSubCategory = 'creative' | 'descriptive' | 'short' | 'mcq' | 'knowledge' | 'fillInBlanks';
@@ -953,7 +957,7 @@ ${diffDesc}${importantDirectiveText}
 - প্রতিটি প্রশ্নের JSON অবজেক্টে অবশ্যই "topicTitle" ফিল্ড দিবে যেখানে এই প্রশ্নটি অধ্যায়ের কোন নির্দিষ্ট টপিক থেকে নেওয়া হয়েছে তার সংক্ষিপ্ত নাম থাকবে।
 - নিচের নির্দিষ্ট ধরনের প্রশ্ন **ঠিক ${batchCount}টি** তৈরি করবে (১টিও কম নয়, ১টিও বেশি নয়):
   ${formatGuideMap[subCat]}
-${diagramCount > 0 ? `- এই ব্যাচের **সবকয়টি (${diagramCount}টি) প্রশ্নই চিত্রভিত্তিক** হতে হবে এবং প্রতিটি প্রশ্নের "diagramDescription" ফিল্ডে পাঠ্যবই/বোর্ডের আসল চিত্রটির বিস্তারিত বিবরণ লিখবে (কোন অংশে A, B, C, D বসবে তা স্পষ্ট উল্লেখসহ — একটিও খালি রাখবে না)।\n` : '- কোন প্রশ্নেই চিত্র বা diagramDescription দিবে না ("diagramDescription": "" রাখবে)।\n'}- প্রতিটি প্রশ্নের "content"-এর শুরুতে কোনো ক্রমিক নম্বর ("১।", "২।") লিখবে না।
+${diagramCount > 0 ? `- এই ব্যাচের **সবকয়টি (${diagramCount}টি) প্রশ্নই চিত্রভিত্তিক** হতে হবে।\n  • "diagramDescription" ফিল্ডে বোর্ড পরীক্ষার বৈচিত্র্য অনুযায়ী কিছু প্রশ্নে **একক চিত্র** (যেমন: "চিত্র: কোষীয় অঙ্গাণু" এবং ৪টি তীরচিহ্ন A = ..., B = ..., C = ..., D = ...) এবং উল্লেখযোগ্য সংখ্যক প্রশ্নে (বিশেষত তুলনামূলক/সৃজনশীল প্রশ্নে) **একসাথে পাশাপাশি ২ বা ৩টি চিত্র** (যেমন: "পাশাপাশি দুটি চিত্র — চিত্র-A: ... এবং চিত্র-B: ..., যেখানে X = ..., Y = ...") স্পষ্টভাবে লিখবে — একটিও খালি রাখবে না।\n  • **উদ্দীপক ও প্রশ্নে লেবেল ব্যবহারের অলঙ্ঘনীয় নিয়ম**: সৃজনশীল প্রশ্নের উদ্দীপকে কখনোই অঙ্গাণু বা অংশগুলোর নাম/উত্তর বলে দেবে না (শুধু লিখবে: "নিচের চিত্রটি লক্ষ্য করো এবং প্রশ্নগুলোর উত্তর দাও:")। যেসব প্রশ্নে A, B, C, D বা X, Y-এর প্রয়োজন নেই (যেমন: কোষ চক্র, টিস্যু কালচার বা প্রক্রিয়ার চিত্র), সেখানে জোর করে A, B, C, D দেবে না — শুধু শিরোনাম লিখবে; আর যেখানে A, B, C, D বা চিত্র-A, চিত্র-B দেবে, **অবশ্যই সেগুলোর সবগুলো দিয়েই গ ও ঘ প্রশ্ন তৈরি করবে** (যেমন: গ-তে A ও B চিহ্নিত অংশের গঠন/কাজ এবং ঘ-তে C ও D চিহ্নিত অংশের ভূমিকা/তুলনা বা A, B, C, D সবগুলোর সমন্বিত বিশ্লেষণ)। চিত্রে থাকা কোনো লেবেলই যেন গ ও ঘ-তে বাদ না পড়ে!\n` : '- কোন প্রশ্নেই চিত্র বা diagramDescription দিবে না ("diagramDescription": "" রাখবে)।\n'}- প্রতিটি প্রশ্নের "content"-এর শুরুতে কোনো ক্রমিক নম্বর ("১।", "২।") লিখবে না।
 ${answerDirectiveText}${cqSubAnswerNote}
 
 ${standards}
@@ -979,8 +983,48 @@ async function generateCategoryBatch(
   avoidQuestions: string[] = [],
   assignedTopics: string[] = [],
   preResolvedRef?: { mediaParts: Array<{ media: { url: string; contentType?: string } }>; referenceNote: string },
-  diagramMode: 'none' | 'all' | 'auto' = 'auto'
+  diagramMode: 'none' | 'all' | 'auto' = 'auto',
+  sharedUsedDiagramIds?: Set<string>,
+  sharedUsedDataUris?: Set<string>
 ): Promise<AssistantQuestionItem[]> {
+  const catCheck = getSubjectCategory(input.subject || '');
+  if (
+    !input.diagramPromptOnly &&
+    diagramMode === 'all' &&
+    isBiologySubject(input.subject || '') &&
+    (subCat === 'creative' || subCat === 'mcq' || subCat === 'short')
+  ) {
+    try {
+      const bioItems = await generateBiologyDiagramBatchWithVision({
+        className: input.className || '৯ম-১০ম',
+        subject: input.subject || 'জীববিজ্ঞান',
+        chapter: input.chapter || '',
+        subCat,
+        count: batchCount,
+        difficulty: input.difficulty || 'mixed',
+        focusInstruction: input.topicPrompt || '',
+        includeAnswers: Boolean(input.includeAnswers),
+        cqSubParts: input.cqSubParts || 'all',
+        assignedTopics,
+        avoidQuestions,
+        sharedUsedDiagramIds,
+        sharedUsedDataUris,
+      });
+      if (bioItems.length > 0) {
+        return bioItems.map((item) => ({
+          type: subCat === 'creative' ? 'creative' : subCat === 'mcq' ? 'mcq' : 'short',
+          subCategory: subCat,
+          ...(item.topicTitle ? { topicTitle: item.topicTitle } : {}),
+          content: item.content,
+          ...(item.answer ? { answer: item.answer } : {}),
+          ...(item.imageUrl ? { imageUrl: item.imageUrl } : {}),
+        }));
+      }
+    } catch (err) {
+      console.warn('[BiologyDiagramModel] Fallback to standard batch:', err);
+    }
+  }
+  void catCheck;
   const prompt = buildCategoryPrompt(
     subCat,
     batchCount,
@@ -1075,13 +1119,14 @@ async function generateCategoryBatch(
   const results: Array<AssistantQuestionItem & { _diagDesc?: string }> = sliced.map((q: any) => {
     const rawContent = String(q.content || '');
     const extracted = extractInlineSvgFromText(rawContent);
-    const rawInlineSvg = shouldIncludeDiagrams
+    const isPromptOnly = Boolean(input.diagramPromptOnly);
+    const rawInlineSvg = shouldIncludeDiagrams && !isPromptOnly
       ? (typeof q.diagramSvg === 'string' ? q.diagramSvg : (rawContent.match(/<svg[\s\S]*?<\/svg>/i)?.[0] || ''))
       : '';
-    const cleanedInlineSvg = shouldIncludeDiagrams && rawInlineSvg && isBiologySubject(input.subject || '')
+    const cleanedInlineSvg = shouldIncludeDiagrams && !isPromptOnly && rawInlineSvg && isBiologySubject(input.subject || '')
       ? sanitizeBiologySvg(rawInlineSvg)
       : rawInlineSvg;
-    const validInlineUri = shouldIncludeDiagrams && isDetailedDiagramSvg(cleanedInlineSvg) ? svgToDataUri(cleanedInlineSvg) : '';
+    const validInlineUri = shouldIncludeDiagrams && !isPromptOnly && isDetailedDiagramSvg(cleanedInlineSvg) ? svgToDataUri(cleanedInlineSvg) : '';
 
     const rawAns = input.includeAnswers && typeof q.answer === 'string'
       ? cleanMarkdownSymbols(repairCorruptedLatex(q.answer.trim())).replace(/^\s*(?:উত্তর|সমাধান|Answer)\s*[:：\-]?\s*/i, '').trim()
@@ -1091,6 +1136,10 @@ async function generateCategoryBatch(
     const fallbackDiagDesc = shouldIncludeDiagrams && diagramMode === 'all' && rawDiagDesc.length < 4
       ? String(q.topicTitle || extracted.text || '').replace(/\s+/g, ' ').trim().slice(0, 180)
       : '';
+    const finalDiagDesc = rawDiagDesc.length >= 4 ? rawDiagDesc : fallbackDiagDesc;
+    const externalPrompt = isPromptOnly && shouldIncludeDiagrams && finalDiagDesc
+      ? buildExternalDiagramImagePrompt(finalDiagDesc, input.subject || '', extracted.text)
+      : undefined;
 
     return {
       type: mappedType,
@@ -1099,26 +1148,46 @@ async function generateCategoryBatch(
       content: cleanMarkdownSymbols(stripAnswersFromText(extracted.text)),
       ...(rawAns ? { answer: rawAns } : {}),
       imageUrl: validInlineUri || undefined,
-      _diagDesc: rawDiagDesc.length >= 4 ? rawDiagDesc : fallbackDiagDesc,
+      ...(externalPrompt ? { diagramPrompt: externalPrompt } : {}),
+      _diagDesc: finalDiagDesc,
     };
   });
 
-  // Generate ALL needed textbook SVGs in parallel (only when diagrams are enabled for this batch)
-  const needSvgIndices = !shouldIncludeDiagrams
+  // Generate ALL needed textbook SVGs in parallel (only when diagrams are enabled and NOT prompt-only mode)
+  const needSvgIndices = (!shouldIncludeDiagrams || input.diagramPromptOnly)
     ? []
     : results
         .map((item, idx) => ({ item, idx }))
         .filter(({ item }) => !item.imageUrl && item._diagDesc && item._diagDesc.length >= 4);
 
   if (needSvgIndices.length > 0) {
-    await Promise.all(
-      needSvgIndices.map(async ({ item, idx }) => {
-        const svg = await generateAuthenticExamDiagramSvg(item._diagDesc!, input.subject || '');
-        if (svg) {
-          results[idx].imageUrl = svgToDataUri(svg);
+    if (isBiologySubject(input.subject || '')) {
+      const usedIds = sharedUsedDiagramIds || new Set<string>();
+      const usedUris = sharedUsedDataUris || new Set<string>();
+      for (const { item, idx } of needSvgIndices) {
+        const asset = await generateBiologyBoardDiagramImage(item._diagDesc!, 'exam', usedIds);
+        if (asset?.dataUri && !usedUris.has(asset.dataUri)) {
+          usedUris.add(asset.dataUri);
+          results[idx].imageUrl = asset.dataUri;
+        } else {
+          const svg = await generateAuthenticExamDiagramSvg(item._diagDesc!, input.subject || '');
+          if (svg) {
+            const uri = svgToDataUri(svg);
+            usedUris.add(uri);
+            results[idx].imageUrl = uri;
+          }
         }
-      })
-    );
+      }
+    } else {
+      await Promise.all(
+        needSvgIndices.map(async ({ item, idx }) => {
+          const svg = await generateAuthenticExamDiagramSvg(item._diagDesc!, input.subject || '');
+          if (svg) {
+            results[idx].imageUrl = svgToDataUri(svg);
+          }
+        })
+      );
+    }
   }
 
   return results.map(({ _diagDesc, ...rest }) => rest);
@@ -1247,6 +1316,9 @@ export async function generateAssistantQuestionsStructured(
     return chunks;
   };
 
+  const requestUsedDiagramIds = new Set<string>();
+  const requestUsedDataUris = new Set<string>();
+
   // Run ALL normal & diagram categories AND their sub-chunks concurrently for massive speedup!
   const taskResults = await Promise.all(
     tasks.map(async (task, taskIdx) => {
@@ -1280,7 +1352,9 @@ export async function generateAssistantQuestionsStructured(
             priorAvoidList.slice(-25),
             getChunkTopics(cIdx, take),
             preResolvedRef,
-            task.diagramMode
+            task.diagramMode,
+            requestUsedDiagramIds,
+            requestUsedDataUris
           )
         )
       );
