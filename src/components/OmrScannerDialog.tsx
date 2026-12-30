@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import React, { useState, useRef, useMemo, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
@@ -291,7 +291,7 @@ export function OmrScannerDialog({
       try {
         const q = query(collection(db, 'omr_answer_keys'), orderBy('createdAt', 'desc'));
         const snap = await getDocs(q);
-        const keys = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+        const keys: any[] = snap.docs.map(d => ({ id: d.id, ...d.data() }));
         setSavedAnswerKeys(keys);
 
         // Auto-match for current class and subject

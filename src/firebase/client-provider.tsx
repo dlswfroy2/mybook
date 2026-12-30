@@ -126,7 +126,7 @@ export const FirebaseClientProvider: React.FC<{ children: React.ReactNode }> = (
 
   // If Firebase failed entirely, still wrap with provider using empty-ish fallback
   // (auth redirect will happen via AuthContext timeout)
-  if (!instances) {
+  if (!instances || !instances.firestore) {
     console.error('[Firebase] Critical: instances is null after initialization');
     return (
       <div className="flex h-screen w-full flex-col items-center justify-center bg-indigo-50 font-kalpurush">

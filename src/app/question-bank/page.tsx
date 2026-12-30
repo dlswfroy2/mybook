@@ -448,7 +448,7 @@ function renderMcqFormatted(
         />
         {imageUrl && (
           <div className="my-1.5 flex justify-center break-inside-avoid">
-            <img src={imageUrl} alt="প্রশ্নের চিত্র" className="max-w-full max-h-36 print:max-h-28 object-contain" />
+            <img src={imageUrl} alt="প্রশ্নের চিত্র" className="print-diagram-img max-w-full max-h-36 print:max-h-28 object-contain" />
           </div>
         )}
       </div>
@@ -2369,7 +2369,7 @@ export default function QuestionBankPage() {
         : '';
       const rawHtml = formatContentWithBoardMarks(q.content, { subject: selectedSubject });
       const imgHtml = q.imageUrl
-        ? `<div style="margin:6px 0; text-align:center;"><img src="${q.imageUrl}" alt="চিত্র" style="max-width:90%; max-height:160px; object-fit:contain;" /></div>`
+        ? `<div style="margin:6px 0; text-align:center;"><img src="${q.imageUrl}" alt="চিত্র" class="print-diagram-img" style="max-width:90%; max-height:160px; object-fit:contain; mix-blend-mode:multiply; filter:brightness(1.14) contrast(1.25);" /></div>`
         : '';
       return `<div style="margin-bottom:10px;"><p style="margin:0 0 4px 0;"><strong>${toBengaliNumber(index + 1)}।</strong>${boardBadgeHtml}</p>${rawHtml}${imgHtml}</div>`;
     };

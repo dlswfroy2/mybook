@@ -205,8 +205,9 @@ function CreateQuestionContent() {
   const paperContainerRef = useRef<HTMLDivElement>(null);
 
   // Sync questions to document content when questions change
-  const syncQuestionsToContent = useCallback((qList: Question[], qbList: Question[] = []) => {
-    const isEng = meta.subject?.toLowerCase().includes('english') || meta.subject?.toLowerCase().includes('ইংরেজি');
+  const syncQuestionsToContent = useCallback((qList: Question[], qbList: Question[] = [], overrideSubject?: string) => {
+    const effectiveSub = overrideSubject ?? meta.subject ?? '';
+    const isEng = effectiveSub.toLowerCase().includes('english') || effectiveSub.toLowerCase().includes('ইংরেজি');
     const groupOrder: Array<'creative' | 'short' | 'mcq'> = ['creative', 'short', 'mcq'];
     const orderByType = (list: Question[]) =>
       groupOrder.flatMap(t => list.filter(q => (q.type || 'creative') === t));
@@ -281,7 +282,12 @@ function CreateQuestionContent() {
   const [aiAssistantIncludeAnswers, setAiAssistantIncludeAnswers] = useState<boolean>(false);
   const [aiAssistantCqSubParts, setAiAssistantCqSubParts] = useState<'all' | 'g_only' | 'gh_only' | 'g_gh'>('all');
   const [aiAssistantImportantOnly, setAiAssistantImportantOnly] = useState<boolean>(true);
-  const [aiAssistantIncludeTopicHeaders, setAiAssistantIncludeTopicHeaders] = useState<boolean>(true);
+  const [aiAssistantIncludeTopicHeaders, aiAssistantTopicHeaderTypes, setAiAssistantIncludeTopicHeaders] = useState<boolean>(true);
+  const [aiAssistantTopicHeaderTypes, setAiAssistantTopicHeaderTypes] = useState<{ creative: boolean; short: boolean; mcq: boolean }>({
+    creative: true,
+    short: true,
+    mcq: true,
+  });
   const [aiAssistantDiagramTypes, setAiAssistantDiagramTypes] = useState<Array<'creative' | 'short' | 'mcq'>>(['creative']);
   const [aiAssistantDiagramCounts, setAiAssistantDiagramCounts] = useState<{ creative: number; mcq: number; short: number }>({
     creative: 3,
@@ -341,7 +347,7 @@ function CreateQuestionContent() {
   }, [meta.subject]);
 
   const totalAiBaseQuestionsCount = useMemo(() => {
-    if (assistantBoardSpecs && Object.keys(aiAssistantBoardSelection).length > 0) {
+    if (assistantBoardSpecs) {
       return assistantBoardSpecs.reduce((sum, spec) => {
         const cnt = aiAssistantBoardSelection[spec.id];
         return cnt ? sum + cnt : sum;
@@ -493,7 +499,7 @@ function CreateQuestionContent() {
         includeAnswers: aiAssistantIncludeAnswers,
         cqSubParts: (aiQuestionTypes.creative || (diagramCountsPayload?.creative || 0) > 0) ? aiAssistantCqSubParts : 'all',
         importantOnly: aiAssistantImportantOnly,
-        includeTopicHeaders: aiAssistantIncludeTopicHeaders,
+        includeTopicHeaders: aiAssistantIncludeTopicHeaders, aiAssistantTopicHeaderTypes,
         boardReferenceSamples,
         avoidQuestions,
         diagramQuestionTypes: totalAiDiagramQuestionsCount > 0 ? aiAssistantDiagramTypes : undefined,
@@ -513,17 +519,24 @@ function CreateQuestionContent() {
       });
 
       if (result?.questions && result.questions.length > 0) {
-        const newQList: Question[] = result.questions.map(pq => ({
-          id: Math.random().toString(36).substr(2, 9),
-          type: pq.type,
-          content: (aiAssistantIncludeTopicHeaders && pq.topicTitle)
-            ? `📌 টপিক: ${pq.topicTitle}\n${pq.content}`
-            : pq.content,
-          ...(pq.answer ? { answer: pq.answer } : {}),
-          imageUrl: pq.imageUrl || '',
-          ...(pq.diagramPrompt ? { diagramPrompt: pq.diagramPrompt } : {}),
-          section: meta.currentSection
-        }));
+        const effectiveAssistantSubject = aiAssistantSubject || meta.subject || '';
+        const isAssistantEng = effectiveAssistantSubject.toLowerCase().includes('english') || effectiveAssistantSubject.toLowerCase().includes('ইংরেজি');
+        const newQList: Question[] = result.questions.map(pq => {
+          const typeKey: 'creative' | 'short' | 'mcq' = pq.type === 'creative' ? 'creative' : pq.type === 'mcq' ? 'mcq' : 'short';
+          const shouldAddTopic = aiAssistantIncludeTopicHeaders && Boolean(pq.topicTitle) && aiAssistantTopicHeaderTypes[typeKey];
+          const topicPrefix = isAssistantEng ? '📌 Topic:' : '📌 টপিক:';
+          return {
+            id: Math.random().toString(36).substr(2, 9),
+            type: pq.type,
+            content: shouldAddTopic
+              ? `${topicPrefix} ${pq.topicTitle}\n${pq.content}`
+              : pq.content,
+            ...(pq.answer ? { answer: pq.answer } : {}),
+            imageUrl: pq.imageUrl || '',
+            ...(pq.diagramPrompt ? { diagramPrompt: pq.diagramPrompt } : {}),
+            section: meta.currentSection
+          };
+        });
 
         const syncedChList = aiAssistantChapters.length > 0 ? aiAssistantChapters : splitChapterList(aiAssistantChapter);
         const syncedChapterText = syncedChList.length > 0 ? syncedChList.join(', ') : aiAssistantChapter;
@@ -540,11 +553,11 @@ function CreateQuestionContent() {
         if (activeSet === 'B') {
           const updatedB = [...questionsB, ...newQList];
           setQuestionsB(updatedB);
-          syncQuestionsToContent(questions, updatedB);
+          syncQuestionsToContent(questions, updatedB, effectiveAssistantSubject);
         } else {
           const updatedA = [...questions, ...newQList];
           setQuestions(updatedA);
-          syncQuestionsToContent(updatedA, questionsB);
+          syncQuestionsToContent(updatedA, questionsB, effectiveAssistantSubject);
         }
 
         if (db && user?.uid) {
@@ -579,7 +592,7 @@ function CreateQuestionContent() {
     aiAssistantIncludeAnswers,
     aiAssistantCqSubParts,
     aiAssistantImportantOnly,
-    aiAssistantIncludeTopicHeaders,
+    aiAssistantIncludeTopicHeaders, aiAssistantTopicHeaderTypes,
     aiAssistantDiagramTypes,
     aiAssistantDiagramCounts,
     totalAiDiagramQuestionsCount,
@@ -3165,7 +3178,13 @@ function CreateQuestionContent() {
                   </div>
                 ) : null}
 
-                {(!assistantBoardSpecs || Object.keys(aiAssistantBoardSelection).length === 0) && (
+                {assistantBoardSpecs && Object.keys(aiAssistantBoardSelection).length === 0 && (
+                  <p className="text-[11px] font-bold text-purple-800 bg-purple-100/60 border border-purple-200 rounded-lg px-3 py-2">
+                    উপরের তালিকা থেকে যে যে আইটেম তৈরি করতে চান সেগুলোতে টিক দিন (একাধিক টিক দেওয়া যাবে) — কেবল টিক দেওয়া আইটেমের সংখ্যাই দেখানো হবে।
+                  </p>
+                )}
+
+                {!assistantBoardSpecs && (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
                   {/* সৃজনশীল */}
                   <div className={cn("flex items-center justify-between p-2.5 rounded-lg border transition-all", aiQuestionTypes.creative ? "bg-white border-purple-300 shadow-xs" : "bg-slate-50/60 border-slate-200 opacity-60")}>
@@ -3470,7 +3489,7 @@ function CreateQuestionContent() {
               </div>
 
               {/* Topic Header Toggle */}
-              <div className="p-2.5 rounded-xl border border-indigo-200 bg-indigo-50/50">
+              <div className="p-2.5 rounded-xl border border-indigo-200 bg-indigo-50/50 space-y-2">
                 <label className="flex items-start gap-2.5 cursor-pointer select-none">
                   <Checkbox
                     checked={aiAssistantIncludeTopicHeaders}
@@ -3479,13 +3498,32 @@ function CreateQuestionContent() {
                   />
                   <div>
                     <span className="text-xs font-black text-indigo-950 block">
-                      📌 প্রতিটি প্রশ্নের উপরে টপিকের নাম দেখান (সৃজনশীল / সংক্ষিপ্ত / MCQ)
+                      📌 প্রশ্নের উপরে টপিকের নাম দেখান
                     </span>
                     <span className="text-[11px] font-bold text-indigo-800">
-                      টিক দেওয়া থাকলে প্রতিটি প্রশ্নের উপরে অধ্যায়ের নির্দিষ্ট টপিকের নাম যুক্ত হবে (পরীক্ষার প্রশ্নপত্র চাইলে টিক তুলে দিন)।
+                      নিচে থেকে বেছে নিন কোন কোন ধরনের প্রশ্নের উপরে টপিকের নাম যুক্ত হবে (পরীক্ষার প্রশ্নপত্র চাইলে টিক তুলে দিন)।
                     </span>
                   </div>
                 </label>
+                {aiAssistantIncludeTopicHeaders && (
+                  <div className="flex flex-wrap items-center gap-3 pl-7 pt-0.5">
+                    {([
+                      { key: 'creative', label: 'সৃজনশীল (CQ)' },
+                      { key: 'short', label: 'সংক্ষিপ্ত প্রশ্ন' },
+                      { key: 'mcq', label: 'বহুনির্বাচনী (MCQ)' },
+                    ] as const).map(item => (
+                      <label key={item.key} className="inline-flex items-center gap-1.5 cursor-pointer select-none bg-white border border-indigo-200 rounded-md px-2 py-1 text-[11px] font-black text-indigo-900 hover:border-indigo-400">
+                        <Checkbox
+                          checked={aiAssistantTopicHeaderTypes[item.key]}
+                          onCheckedChange={(c) =>
+                            setAiAssistantTopicHeaderTypes(prev => ({ ...prev, [item.key]: !!c }))
+                          }
+                        />
+                        <span>{item.label}</span>
+                      </label>
+                    ))}
+                  </div>
+                )}
               </div>
 
               {/* Include Answers Toggle */}

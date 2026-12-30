@@ -308,7 +308,7 @@ export function formatQuestionToBoardStandardHtml(
   const clean = cleanQuestionNumbering(stripAnswers(rawText));
   const qNum = isEnglish ? `${idx + 1}.` : `${toBengaliNumber(idx + 1)}।`;
   const diagramHtml = imageUrl
-    ? `<div class="question-diagram" style="margin: 4px auto; text-align: center; page-break-inside: avoid;"><img src="${imageUrl}" alt="প্রশ্নের চিত্র" style="max-width: 240px; max-height: 150px; display: inline-block; object-fit: contain;" /></div>`
+    ? `<div class="question-diagram" style="margin: 4px auto; text-align: center; page-break-inside: avoid;"><img src="${imageUrl}" alt="প্রশ্নের চিত্র" class="print-diagram-img" style="max-width: 240px; max-height: 150px; display: inline-block; object-fit: contain; mix-blend-mode: multiply; filter: brightness(1.14) contrast(1.25);" /></div>`
     : '';
   const answerBoxHtml = answerText && answerText.trim()
     ? `<div class="question-answer-box" style="margin: 0 0 0 12px; padding: 2px 0; font-size: 0.94em; line-height: 1.55; page-break-inside: avoid;"><strong>${isEnglish ? 'Answer:' : 'উত্তর:'}</strong> ${formatMultilineText(answerText.trim())}</div>`

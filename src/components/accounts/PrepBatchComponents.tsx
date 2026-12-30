@@ -236,8 +236,8 @@ function printHtmlViaIframe(htmlContent: string, title: string) {
 }
 
 function printPrepReceipt(record: PrepBatchCollectionRecord, schoolInfo: any) {
-  const schoolName = schoolInfo?.schoolNameBn || schoolInfo?.name || 'টপ গ্রেড টিউটোরিয়ালস';
-  const schoolAddress = schoolInfo?.schoolAddressBn || schoolInfo?.address || 'বীরগঞ্জ, দিনাজপুর';
+  const schoolName = schoolInfo?.name || schoolInfo?.name || 'টপ গ্রেড টিউটোরিয়ালস';
+  const schoolAddress = schoolInfo?.address || schoolInfo?.address || 'বীরগঞ্জ, দিনাজপুর';
   const dateFormatted = format(new Date(record.paymentDate), 'PP', { locale: bn });
   const clsLabel = classNamesMap[record.className] || `${record.className} শ্রেণি`;
 
@@ -321,8 +321,8 @@ function printPrepCollectionReport({
   selectedYear: string;
   schoolInfo: any;
 }) {
-  const schoolName = schoolInfo?.schoolNameBn || schoolInfo?.name || 'টপ গ্রেড টিউটোরিয়ালস';
-  const schoolAddress = schoolInfo?.schoolAddressBn || schoolInfo?.address || 'বীরগঞ্জ, দিনাজপুর';
+  const schoolName = schoolInfo?.name || schoolInfo?.name || 'টপ গ্রেড টিউটোরিয়ালস';
+  const schoolAddress = schoolInfo?.address || schoolInfo?.address || 'বীরগঞ্জ, দিনাজপুর';
   const currentDate = format(new Date(), 'PP', { locale: bn });
   const clsLabel = filterClass === 'all' ? 'সকল শ্রেণি' : (classNamesMap[filterClass] || `${filterClass} শ্রেণি`);
 
@@ -408,8 +408,8 @@ function printPrepDefaultersList({
   selectedYear: string;
   schoolInfo: any;
 }) {
-  const schoolName = schoolInfo?.schoolNameBn || schoolInfo?.name || 'টপ গ্রেড টিউটোরিয়ালস';
-  const schoolAddress = schoolInfo?.schoolAddressBn || schoolInfo?.address || 'বীরগঞ্জ, দিনাজপুর';
+  const schoolName = schoolInfo?.name || schoolInfo?.name || 'টপ গ্রেড টিউটোরিয়ালস';
+  const schoolAddress = schoolInfo?.address || schoolInfo?.address || 'বীরগঞ্জ, দিনাজপুর';
   const currentDate = format(new Date(), 'PP', { locale: bn });
   const clsLabel = selectedClass === 'all' ? 'সকল শ্রেণি' : (classNamesMap[selectedClass] || `${selectedClass} শ্রেণি`);
   const totalDue = defaulters.reduce((sum, d) => sum + d.due, 0);
@@ -488,8 +488,8 @@ function printPrepFeeSetupList({
   selectedYear: string;
   schoolInfo: any;
 }) {
-  const schoolName = schoolInfo?.schoolNameBn || schoolInfo?.name || 'টপ গ্রেড টিউটোরিয়ালস';
-  const schoolAddress = schoolInfo?.schoolAddressBn || schoolInfo?.address || 'বীরগঞ্জ, দিনাজপুর';
+  const schoolName = schoolInfo?.name || schoolInfo?.name || 'টপ গ্রেড টিউটোরিয়ালস';
+  const schoolAddress = schoolInfo?.address || schoolInfo?.address || 'বীরগঞ্জ, দিনাজপুর';
   const currentDate = format(new Date(), 'PP', { locale: bn });
   const clsLabel = classNamesMap[selectedClass] || `${selectedClass} শ্রেণি`;
   const totalPotential = students.reduce((sum, s) => sum + (Number(s.prepBatchFee) || 0), 0);
@@ -1440,8 +1440,8 @@ export function PrepBatchCollectionTab({
             </DialogHeader>
             <div id="prep-receipt-print" className="p-4 bg-white border-2 border-dashed border-slate-300 rounded-xl space-y-3 text-xs">
               <div className="text-center border-b pb-2">
-                <h3 className="font-black text-base text-slate-900">{schoolInfo?.schoolNameBn || 'টপ গ্রেড টিউটোরিয়ালস'}</h3>
-                <p className="text-[10px] text-slate-500 font-bold">{schoolInfo?.schoolAddressBn || 'বীরগঞ্জ, দিনাজপুর'}</p>
+                <h3 className="font-black text-base text-slate-900">{schoolInfo?.name || 'টপ গ্রেড টিউটোরিয়ালস'}</h3>
+                <p className="text-[10px] text-slate-500 font-bold">{schoolInfo?.address || 'বীরগঞ্জ, দিনাজপুর'}</p>
                 <Badge className="mt-1 bg-indigo-100 text-indigo-900 border-indigo-200 text-[10px]">
                   প্রস্তুতি ফি আদায় রশিদ
                 </Badge>

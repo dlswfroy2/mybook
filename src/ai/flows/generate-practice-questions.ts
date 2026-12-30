@@ -244,9 +244,10 @@ GENERATE EXACTLY THESE SELECTED BOARD QUESTION ITEMS (Total ${totalExpectedCount
 ${itemsSpecText}
 
 STRICT RULES:
-1. 100% authentic NCTB English Board format & flawless English. Include question numbers/headers (like "1. ...", "4. ...") clearly at the top of each item's "formattedText"/"shortText".
+1. 100% authentic NCTB English Board format & flawless English. ZERO BENGALI CHARACTERS: NEVER write any Bengali words, Bengali numerals (০-৯), Bengali punctuation (।), or Bengali headers anywhere in "shortText", "formattedText", "topicTitle", or "answer". Include question numbers/headers in English digits (like "1. ...", "4. ...") only when appropriate.
 2. ${shouldIncludeAnswers ? 'For every item, include a simple, concise, full-mark `"answer"` field strictly answering that question only.' : 'NEVER write any answers, hints, or solutions!'}
 3. Produce the EXACT requested count and ONLY these JSON types: ${allowedBoardTypes.map(t => `"${t}"`).join(', ')}.
+4. STRICT BOARD STANDARD & ZERO REPETITION: Every item MUST strictly follow official NCTB Bangladesh Board exam structure, mark distribution, and difficulty. If any item has Count > 1 (or multiple items are generated), EVERY single item MUST have a 100% unique passage, topic, context, and sentences — NEVER repeat, duplicate, or slightly paraphrase the same passage or sentences!
 
 Output strictly in JSON format:
 {
@@ -714,30 +715,31 @@ Output strictly in JSON format (no markdown backticks):
       : rawItems.filter(Boolean)
     );
 
-    const normStem = (t: string) =>
-      String(t || '')
+    const normStem = (t: string) => {
+      const stripped = String(t || '')
         .replace(/📌\s*(?:টপিক|Topic)\s*[:：][^\n]*\n?/gi, '')
         .replace(/<[^>]+>/g, ' ')
+        .replace(/^\s*(?:Q\.?\s*\d+|\d+[.)])\s*/i, '')
+        .replace(/^[^\n]{10,120}(?:given in the box|without clues|from the box|root words|tag questions|narrative style|changing sentences|completing sentences|connectors|punctuation)[^\n]*\n?/i, '')
         .toLowerCase()
-        .replace(/[\s\n\r.,।?!;:'"()\[\]{}\-—–•]+/g, '')
-        .slice(0, 100);
+        .replace(/[\s\n\r.,।?!;:'"()\[\]{}\-—–•]+/g, '');
+      return stripped.slice(0, 120);
+    };
     const avoidKeySet = new Set(cleanAvoidList.map(normStem).filter(Boolean));
-    const dedupedItems = avoidKeySet.size > 0
-      ? typeFiltered.filter(q => {
-          const text = q.formattedText || q.stimulus || q.mcqQuestion || q.shortText || '';
-          const k = normStem(text);
-          if (!k) return true;
-          if (avoidKeySet.has(k)) return false;
-          const p = k.slice(0, 48);
-          if (p.length >= 28) {
-            for (const ex of avoidKeySet) {
-              if (ex.startsWith(p) || (ex.length >= 28 && k.startsWith(ex.slice(0, 48)))) return false;
-            }
-          }
-          avoidKeySet.add(k);
-          return true;
-        })
-      : typeFiltered;
+    const dedupedItems = typeFiltered.filter(q => {
+      const text = q.formattedText || q.stimulus || q.mcqQuestion || q.shortText || '';
+      const k = normStem(text);
+      if (!k) return true;
+      if (avoidKeySet.has(k)) return false;
+      const p = k.slice(0, 48);
+      if (p.length >= 28) {
+        for (const ex of avoidKeySet) {
+          if (ex.startsWith(p) || (ex.length >= 28 && k.startsWith(ex.slice(0, 48)))) return false;
+        }
+      }
+      avoidKeySet.add(k);
+      return true;
+    });
 
     const candidateItems = dedupedItems.length > 0 ? dedupedItems : typeFiltered;
     const filteredItems = boardItems && requestedBoardCounts

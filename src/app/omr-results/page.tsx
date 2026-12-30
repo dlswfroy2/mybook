@@ -196,7 +196,7 @@ function OmrResultsContent() {
               return !isNaN(omrRoll) && !isNaN(sRoll) && omrRoll === sRoll;
             });
 
-            const current = existingMap.get(st.id) || { studentId: st.id };
+            const current: StudentResult = existingMap.get(st.id) || { studentId: st.id };
             if (matchedOmr) {
               current.mcq = Number(matchedOmr.obtainedMarks) || 0;
               matchedCount++;
@@ -236,7 +236,7 @@ function OmrResultsContent() {
             return !isNaN(omrRoll) && !isNaN(sRoll) && omrRoll === sRoll;
           });
 
-          const current = existingMap.get(st.id) || { studentId: st.id };
+          const current: StudentResult = existingMap.get(st.id) || { studentId: st.id };
           if (matchedOmr) {
             current.mcq = Number(matchedOmr.obtainedMarks) || 0;
             matchedCount++;

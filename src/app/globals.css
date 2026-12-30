@@ -202,3 +202,11 @@ body[data-scroll-locked] {
     pointer-events: none !important;
   }
 }
+
+/* Make diagram off-white/gray backgrounds pure white in print and preview */
+.print-diagram-img,
+.question-diagram img {
+  mix-blend-mode: multiply;
+  filter: brightness(1.14) contrast(1.25);
+  background-color: transparent !important;
+}
