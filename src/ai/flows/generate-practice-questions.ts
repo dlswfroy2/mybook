@@ -244,8 +244,12 @@ GENERATE EXACTLY THESE SELECTED BOARD QUESTION ITEMS (Total ${totalExpectedCount
 ${itemsSpecText}
 
 STRICT RULES:
-1. 100% authentic NCTB English Board format & flawless English. ZERO BENGALI CHARACTERS: NEVER write any Bengali words, Bengali numerals (০-৯), Bengali punctuation (।), or Bengali headers anywhere in "shortText", "formattedText", "topicTitle", or "answer". Include question numbers/headers in English digits (like "1. ...", "4. ...") only when appropriate.
-2. ${shouldIncludeAnswers ? 'For every item, include a simple, concise, full-mark `"answer"` field strictly answering that question only.' : 'NEVER write any answers, hints, or solutions!'}
+1. 100% authentic NCTB English Board format & flawless English. ZERO BENGALI CHARACTERS IN QUESTIONS: NEVER write any Bengali words, Bengali numerals (০-৯), Bengali punctuation (।), or Bengali headers anywhere in "shortText", "formattedText", or "topicTitle"${category === 'english_2nd' && shouldIncludeAnswers ? ' (Bengali is ONLY allowed for grammar rules inside `"answer"`).' : ' or "answer".'} Include question numbers/headers in English digits (like "1. ...", "4. ...") only when appropriate.
+2. ${shouldIncludeAnswers
+  ? (category === 'english_2nd'
+      ? 'MANDATORY GRAMMAR ANSWERS + BENGALI RULES: In the `"answer"` field, for EVERY Grammar item and EVERY sub-question (a), (b), (c)... inside it (Suffixes/Prefixes, Articles, Prepositions, Verbs, Narration, Transformation, Completing Sentences, Tag Questions, Connectors, Punctuation, Voice, Tense, Parts of Speech, Cloze Test), you MUST write BOTH the exact English answer AND the specific grammar rule/reason in simple, clear Bengali (বাংলায় নিয়ম/রুলস) on separate lines — e.g. "(a) Globalization — নিয়ম: বাক্যের Subject হিসেবে Noun বসে, তাই Global থেকে Globalization হয়েছে।\\n(b) causes — নিয়ম: Subject Singular হওয়ায় Present Indefinite Tense-এ verb-এর সাথে s যুক্ত হয়েছে।" Never skip the Bengali rule for any grammar sub-item! For Composition items (CV, Application, Email, Paragraph, Dialogue, Composition), write a clean full-mark English model answer.'
+      : 'For every item, include a simple, concise, full-mark `"answer"` field strictly answering that question only.')
+  : 'NEVER write any answers, hints, or solutions!'}
 3. Produce the EXACT requested count and ONLY these JSON types: ${allowedBoardTypes.map(t => `"${t}"`).join(', ')}.
 4. STRICT BOARD STANDARD & ZERO REPETITION: Every item MUST strictly follow official NCTB Bangladesh Board exam structure, mark distribution, and difficulty. If any item has Count > 1 (or multiple items are generated), EVERY single item MUST have a 100% unique passage, topic, context, and sentences — NEVER repeat, duplicate, or slightly paraphrase the same passage or sentences!
 

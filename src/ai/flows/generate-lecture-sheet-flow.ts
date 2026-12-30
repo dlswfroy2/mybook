@@ -116,6 +116,7 @@ export interface GenerateLectureSheetInput {
   topic?: string;
   institutionName?: string;
   difficulty?: 'easy' | 'medium' | 'hard' | 'mixed';
+  difficultyLevels?: Array<'easy' | 'medium' | 'hard'>;
   shortStyle?: 'both' | 'definition' | 'explanatory';
   referencePdfUrls?: string[];
   referenceTitles?: string[];
@@ -532,6 +533,7 @@ export interface ExpandLectureContentInput {
   subject?: string;
   chapter?: string;
   difficulty?: 'easy' | 'medium' | 'hard' | 'mixed';
+  difficultyLevels?: Array<'easy' | 'medium' | 'hard'>;
   shortStyle?: 'both' | 'definition' | 'explanatory';
   referencePdfUrls?: string[];
   referenceTitles?: string[];
@@ -1197,43 +1199,110 @@ export async function generateAssistantQuestionsStructured(
   input: ExpandLectureContentInput
 ): Promise<{ questions: AssistantQuestionItem[] }> {
   const difficultyInstructions: Record<string, string> = {
-    easy: `[সহজ মান (Easy Level)]: সকল প্রশ্ন সরাসরি পাঠ্যবই ভিত্তিক, মৌলিক সংজ্ঞা ও সরাসরি তথ্যের ওপর হতে হবে।`,
-    medium: `[বোর্ড স্ট্যান্ডার্ড মধ্যম মান (Medium Level)]: NCTB বোর্ড ফাইনাল পরীক্ষার আদর্শ মান অনুযায়ী জ্ঞান, অনুধাবন ও প্রয়োগের সমন্বয়।`,
-    hard: `[কঠিন মান (Hard Level)]: উচ্চতর চিন্তন দক্ষতা (HOTS), জটিল ও বিশ্লেষণধর্মী প্রশ্ন।`,
-    mixed: `[বোর্ড স্ট্যান্ডার্ড মিশ্র মান (Mixed Level - কঠোরভাবে পালনীয়)]:
-• প্রশ্ন সবসময় সহজমান ২০%, মধ্যমান ৩০% এবং কঠিনমান ৫০% বজায় রাখতে হবে এবং তৈরিকৃত প্রশ্ন বোর্ড পরীক্ষায় আসার সম্ভাবনা ১০০% নিশ্চিত করতে হবে।`,
+    easy: `[১০০% বাধ্যতামূলক সহজ মান (Easy Level) — ভঙ্গ করা সম্পূর্ণ নিষিদ্ধ]:
+• সকল প্রশ্ন অবশ্যই সরাসরি পাঠ্যবই ভিত্তিক, মৌলিক সংজ্ঞা, সহজ সূত্র ও সরাসরি তথ্যের ওপর হতে হবে।
+• কোনো জটিল প্যাঁচানো ভাষা, কঠিন বিশ্লেষণ বা বহু-ধাপের কঠিন অঙ্ক রাখা যাবে না। ১০০% প্রশ্নই যেন সহজ মানের হয়।`,
+    medium: `[১০০% বাধ্যতামূলক মধ্যম মান (Medium Level) — ভঙ্গ করা সম্পূর্ণ নিষিদ্ধ]:
+• সকল প্রশ্ন অবশ্যই NCTB বোর্ড ফাইনাল পরীক্ষার স্বাভাবিক আদর্শ মান (জ্ঞান, অনুধাবন ও সাধারণ প্রয়োগের সমন্বয়) অনুযায়ী হতে হবে।
+• অতিরিক্ত সহজ সংজ্ঞা বা অযথা অতি-কঠিন অলিম্পিয়াড ধাঁচের প্রশ্ন পরিহার করে ১০০% বোর্ড স্ট্যান্ডার্ড মধ্যম মান বজায় রাখবে।`,
+    hard: `[১০০% বাধ্যতামূলক কঠিন মান (Hard Level) — ভঙ্গ করা সম্পূর্ণ নিষিদ্ধ]:
+• সকল প্রশ্ন অবশ্যই উচ্চতর চিন্তন দক্ষতা (HOTS), গভীর বিশ্লেষণধর্মী, জটিল বহু-ধাপ প্রয়োগ ও সূক্ষ্ম তুলনামূলক মূল্যায়নভিত্তিক হতে হবে।
+• কোনো সরাসরি সহজ সংজ্ঞা বা সাধারণ সহজ প্রশ্ন রাখা সম্পূর্ণ নিষিদ্ধ। বহুনির্বাচনীতে বহুপদী (i, ii, iii) ও বিশ্লেষণধর্মী প্রশ্ন প্রাধান্য পাবে।`,
+    mixed: `[১০০% বাধ্যতামূলক বোর্ড স্ট্যান্ডার্ড মিশ্র মান (Mixed Level)]:
+• প্রশ্নগুলো বোর্ড পরীক্ষার আদর্শ অনুপাত অনুযায়ী সহজ মান ২০%, মধ্যম মান ৩০% এবং কঠিন মান ৫০% বজায় রেখে তৈরি করা বাধ্যতামূলক।`,
   };
-  const diffDesc = difficultyInstructions[input.difficulty || 'mixed'] || difficultyInstructions.mixed;
+  const activeLevels = Array.isArray(input.difficultyLevels) && input.difficultyLevels.length > 0
+    ? Array.from(new Set(input.difficultyLevels))
+    : null;
+  let diffDesc = difficultyInstructions[input.difficulty || 'mixed'] || difficultyInstructions.mixed;
+  if (activeLevels && activeLevels.length > 1) {
+    const levelLabels = activeLevels.map(lv =>
+      lv === 'easy' ? 'সহজ মান (Easy)' : lv === 'medium' ? 'মধ্যম মান (Medium)' : 'কঠিন মান (Hard)'
+    );
+    const forbiddenLabels = (['easy', 'medium', 'hard'] as const)
+      .filter(lv => !activeLevels.includes(lv))
+      .map(lv => lv === 'easy' ? 'সহজ মান' : lv === 'medium' ? 'মধ্যম মান' : 'কঠিন মান');
+    diffDesc = `[১০০% বাধ্যতামূলক নির্বাচিত কাঠিন্য মান — ${levelLabels.join(' + ')}]:\n• প্রশ্নগুলো সমান অনুপাতে শুধুমাত্র ${levelLabels.join(' এবং ')} মানের সমন্বয়ে তৈরি করা বাধ্যতামূলক।${forbiddenLabels.length > 0 ? `\n• কোনো অবস্থাতেই ${forbiddenLabels.join(' বা ')} মানের প্রশ্ন যুক্ত করবে না।` : ''}`;
+  } else if (activeLevels && activeLevels.length === 1) {
+    diffDesc = difficultyInstructions[activeLevels[0]] || diffDesc;
+  }
 
   // Board-specific multi-item generation (Bangla 1st, Bangla 2nd, English 1st Q.1..11, English 2nd Q.1..14)
+  // Chunk into small parallel batches (max 3 items per LLM call) so large papers like all 11 English 1st items never hit token/timeout limits!
   if (Array.isArray(input.selectedBoardItems) && input.selectedBoardItems.length > 0) {
     const { generatePracticeQuestions } = await import('@/ai/flows/generate-practice-questions');
-    const itemsTotal = input.selectedBoardItems.reduce((s, it) => s + Math.max(1, Number(it.count) || 1), 0);
-    const uniqueBoardTypes = Array.from(new Set(input.selectedBoardItems.map(it => it.itemType)));
-    const allowedBoardTypeSet = new Set(uniqueBoardTypes);
-    const boardRes = await generatePracticeQuestions({
-      classId: input.className || '9',
-      subject: input.subject || 'বাংলা প্রথম',
-      chapter: input.chapter || '',
-      type: uniqueBoardTypes.length === 1 ? uniqueBoardTypes[0] : 'mixed',
-      count: itemsTotal,
-      difficulty: input.difficulty || 'mixed',
-      referencePdfUrls: input.referencePdfUrls,
-      referenceTitles: input.referenceTitles,
-      includeDiagrams: input.includeDiagrams,
-      includeAnswers: Boolean(input.includeAnswers),
-      diagramQuestionTypes: input.diagramQuestionTypes,
-      focusInstruction: input.topicPrompt || '',
-      importantOnly: input.importantOnly !== false,
-      boardReferenceSamples: input.boardReferenceSamples,
-      avoidQuestions: input.avoidQuestions,
-      selectedBoardItems: input.selectedBoardItems,
-    });
-    const strictQuestions = (boardRes.questions || [])
-      .filter(q => allowedBoardTypeSet.has(q.type))
-      .slice(0, itemsTotal);
+    type BoardItemT = NonNullable<typeof input.selectedBoardItems>[number];
+
+    const MAX_BOARD_BATCH = 3;
+    const expandedUnits: BoardItemT[] = [];
+    for (const it of input.selectedBoardItems) {
+      let rem = Math.max(1, Number(it.count) || 1);
+      while (rem > 0) {
+        const take = Math.min(rem, MAX_BOARD_BATCH);
+        expandedUnits.push({ ...it, count: take });
+        rem -= take;
+      }
+    }
+
+    const batches: BoardItemT[][] = [];
+    let currentBatch: BoardItemT[] = [];
+    let currentBatchCount = 0;
+    for (const unit of expandedUnits) {
+      const unitCount = Math.max(1, Number(unit.count) || 1);
+      if (currentBatch.length > 0 && currentBatchCount + unitCount > MAX_BOARD_BATCH) {
+        batches.push(currentBatch);
+        currentBatch = [];
+        currentBatchCount = 0;
+      }
+      currentBatch.push(unit);
+      currentBatchCount += unitCount;
+    }
+    if (currentBatch.length > 0) batches.push(currentBatch);
+
+    const runBoardBatch = async (batch: BoardItemT[]) => {
+      const batchTotal = batch.reduce((s, it) => s + Math.max(1, Number(it.count) || 1), 0);
+      const uniqueTypes = Array.from(new Set(batch.map(it => it.itemType)));
+      const allowedSet = new Set(uniqueTypes);
+
+      const invoke = async () => {
+        const res = await generatePracticeQuestions({
+          classId: input.className || '9',
+          subject: input.subject || 'বাংলা প্রথম',
+          chapter: input.chapter || '',
+          type: uniqueTypes.length === 1 ? uniqueTypes[0] : 'mixed',
+          count: batchTotal,
+          difficulty: input.difficulty || 'mixed',
+          referencePdfUrls: input.referencePdfUrls,
+          referenceTitles: input.referenceTitles,
+          includeDiagrams: input.includeDiagrams,
+          includeAnswers: Boolean(input.includeAnswers),
+          diagramQuestionTypes: input.diagramQuestionTypes,
+          focusInstruction: input.topicPrompt || '',
+          importantOnly: input.importantOnly !== false,
+          boardReferenceSamples: input.boardReferenceSamples,
+          avoidQuestions: input.avoidQuestions,
+          selectedBoardItems: batch,
+        });
+        return (res.questions || []).filter(q => allowedSet.has(q.type)).slice(0, batchTotal);
+      };
+
+      try {
+        const first = await invoke();
+        if (first.length > 0) return first;
+        return await invoke();
+      } catch {
+        try {
+          return await invoke();
+        } catch {
+          return [];
+        }
+      }
+    };
+
+    const batchResults = await Promise.all(batches.map(b => runBoardBatch(b)));
+    const combined = batchResults.flat();
     return {
-      questions: strictQuestions.map(q => ({
+      questions: combined.map(q => ({
         type: q.type,
         subCategory: q.type,
         content: q.formattedText,

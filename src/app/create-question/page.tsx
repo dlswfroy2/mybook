@@ -276,6 +276,7 @@ function CreateQuestionContent() {
   const [aiAssistantSubject, setAiAssistantSubject] = useState<string>('পদার্থবিজ্ঞান');
   const [aiAssistantChapter, setAiAssistantChapter] = useState<string>('');
   const [aiAssistantDifficulty, setAiAssistantDifficulty] = useState<'easy' | 'medium' | 'hard' | 'mixed'>('mixed');
+  const [aiAssistantDifficultyLevels, setAiAssistantDifficultyLevels] = useState<Array<'easy' | 'medium' | 'hard'>>([]);
   const [aiAssistantShortStyle, setAiAssistantShortStyle] = useState<'both' | 'definition' | 'explanatory'>('both');
   const [aiAssistantIncludeDiagrams, setAiAssistantIncludeDiagrams] = useState<boolean>(false);
   const [aiAssistantDiagramPromptOnly, setAiAssistantDiagramPromptOnly] = useState<boolean>(false);
@@ -295,6 +296,10 @@ function CreateQuestionContent() {
     short: 2,
   });
   const [aiAssistantBoardSelection, setAiAssistantBoardSelection] = useState<Record<string, number>>({});
+  const [eng1SeenEnabled, setEng1SeenEnabled] = useState<boolean>(false);
+  const [eng1UnseenEnabled, setEng1UnseenEnabled] = useState<boolean>(false);
+  const [eng1SelectedUnseens, setEng1SelectedUnseens] = useState<string[]>([]);
+  const [eng1SelectedTopics, setEng1SelectedTopics] = useState<Record<string, string[]>>({});
   const [isAiExpanding, setIsAiExpanding] = useState(false);
   const [clearConfirmOpen, setClearConfirmOpen] = useState(false);
   const [isClearingWithSave, setIsClearingWithSave] = useState(false);
@@ -326,7 +331,59 @@ function CreateQuestionContent() {
     fillInBlanksCount: 5,
   });
 
-  const assistantBoardSpecs = useMemo(() => getBoardItemsForSubject(aiAssistantSubject || ''), [aiAssistantSubject]);
+  const rawAssistantBoardSpecs = useMemo(() => getBoardItemsForSubject(aiAssistantSubject || ''), [aiAssistantSubject]);
+  const assistantBoardSpecs = useMemo(() => {
+    if (!rawAssistantBoardSpecs) return null;
+    if (getSubjectCategory(aiAssistantSubject || '') !== 'english_2nd') return rawAssistantBoardSpecs;
+    const activeChs = aiAssistantChapters.length > 0
+      ? aiAssistantChapters
+      : splitChapterList(aiAssistantChapter, aiAssistantClassId, aiAssistantSubject);
+    if (!activeChs || activeChs.length === 0) return rawAssistantBoardSpecs;
+
+    const matchChapterToSpecIds = (chName: string): string[] => {
+      const c = chName.toLowerCase();
+      const ids: string[] = [];
+      if (c.includes('suffix') || c.includes('prefix')) ids.push('e2_q8_suffix_prefix');
+      if (c.includes('article')) ids.push('e2_articles');
+      if (c.includes('preposition')) ids.push('e2_prepositions');
+      if (c.includes('parts of speech')) ids.push('e2_parts_of_speech');
+      if (c.includes('tense')) ids.push('e2_tense');
+      if (c.includes('voice')) ids.push('e2_voice');
+      if (c.includes('changing sentence') || c.includes('transformation')) ids.push('e2_q6_transform');
+      if (c.includes('right form')) ids.push('e2_q4_verbs');
+      if (c.includes('narrative') || c.includes('narration')) ids.push('e2_q5_narration');
+      if (c.includes('punctuation') || c.includes('capitalization')) ids.push('e2_q11_punctuation');
+      if (c.includes('completing sentence')) ids.push('e2_q7_completing');
+      if (c.includes('tag question')) ids.push('e2_q9_tags');
+      if (c.includes('connector') || c.includes('linker')) ids.push('e2_q10_connectors');
+      if (c.includes('cv')) ids.push('e2_q12_cv_app');
+      if (c.includes('formal letter') || c.includes('application')) ids.push('e2_formal_app');
+      if (c.includes('email') || c.includes('letter/email')) ids.push('e2_email');
+      if (c.includes('dialogue')) ids.push('e2_dialogue');
+      if (c.includes('paragraph')) ids.push('e2_q13_para');
+      if (c.includes('descriptive composition') || c.endsWith('composition')) ids.push('e2_q14_comp');
+      return ids;
+    };
+
+    const allowedIds = new Set<string>();
+    activeChs.forEach(ch => matchChapterToSpecIds(ch).forEach(id => allowedIds.add(id)));
+    if (allowedIds.size === 0) return rawAssistantBoardSpecs;
+    return rawAssistantBoardSpecs.filter(spec => allowedIds.has(spec.id));
+  }, [rawAssistantBoardSpecs, aiAssistantSubject, aiAssistantClassId, aiAssistantChapters, aiAssistantChapter]);
+
+  useEffect(() => {
+    if (!assistantBoardSpecs) return;
+    const validIds = new Set(assistantBoardSpecs.map(s => s.id));
+    setAiAssistantBoardSelection(prev => {
+      const keys = Object.keys(prev);
+      if (keys.every(k => validIds.has(k))) return prev;
+      const next: Record<string, number> = {};
+      keys.forEach(k => {
+        if (validIds.has(k)) next[k] = prev[k];
+      });
+      return next;
+    });
+  }, [assistantBoardSpecs]);
   const mainModalBoardSpecs = useMemo(() => getBoardItemsForSubject(meta.subject || ''), [meta.subject]);
   const isAssistantLanguageSubject = ['bangla_1st', 'bangla_2nd', 'english_1st', 'english_2nd'].includes(
     getSubjectCategory(aiAssistantSubject || '')
@@ -337,6 +394,10 @@ function CreateQuestionContent() {
 
   useEffect(() => {
     setAiAssistantBoardSelection({});
+    setEng1SeenEnabled(false);
+    setEng1UnseenEnabled(false);
+    setEng1SelectedUnseens([]);
+    setEng1SelectedTopics({});
     if (getSubjectCategory(aiAssistantSubject || '') !== 'bangla_1st') {
       setAiQuestionTypes(prev => (prev.descriptive ? { ...prev, descriptive: false } : prev));
     }
@@ -391,6 +452,10 @@ function CreateQuestionContent() {
   }, [meta.classId, meta.subject, meta.chapter]);
 
   const handleAiAssistantSubmit = useCallback(async () => {
+    if (aiAssistantDifficulty !== 'mixed' && aiAssistantDifficultyLevels.length === 0) {
+      toast({ variant: 'destructive', title: 'কাঠিন্য মান নির্বাচন করুন', description: 'অন্তত একটি প্রশ্নের কাঠিন্য মান (Difficulty) টিক দিন।' });
+      return;
+    }
     if (totalAiQuestionsCount <= 0) {
       toast({ variant: 'destructive', title: 'প্রশ্নের সংখ্যা দিন', description: 'অন্তত একটি প্রশ্নের ধরন ও সংখ্যা নির্বাচন করুন।' });
       return;
@@ -400,14 +465,24 @@ function CreateQuestionContent() {
       const chosenBoardItems = assistantBoardSpecs
         ? assistantBoardSpecs
             .filter(s => (aiAssistantBoardSelection[s.id] || 0) > 0)
-            .map(s => ({
-              id: s.id,
-              serial: s.serial,
-              label: s.label,
-              promptDirective: s.promptDirective,
-              itemType: s.itemType,
-              count: aiAssistantBoardSelection[s.id] || s.defaultCount,
-            }))
+            .map(s => {
+              let directive = s.promptDirective;
+              if ((s.id === 'e1_q4_info_table' || s.id === 'e1_q5_summary') && eng1SelectedUnseens.length > 0) {
+                directive += ` Strictly base on Unseen Passage topic(s): ${eng1SelectedUnseens.join(', ')}.`;
+              }
+              const extraTopics = eng1SelectedTopics[s.id];
+              if (extraTopics && extraTopics.length > 0) {
+                directive += ` Preferred topic(s): ${extraTopics.join(', ')}.`;
+              }
+              return {
+                id: s.id,
+                serial: s.serial,
+                label: s.label,
+                promptDirective: directive,
+                itemType: s.itemType,
+                count: aiAssistantBoardSelection[s.id] || s.defaultCount,
+              };
+            })
         : undefined;
 
       const [refs, allBank] = await Promise.all([
@@ -494,6 +569,7 @@ function CreateQuestionContent() {
         subject: aiAssistantSubject,
         chapter: aiAssistantChapter,
         difficulty: aiAssistantDifficulty,
+        difficultyLevels: aiAssistantDifficulty === 'mixed' ? undefined : aiAssistantDifficultyLevels,
         includeDiagrams: totalAiDiagramQuestionsCount > 0,
         diagramPromptOnly: totalAiDiagramQuestionsCount > 0 && aiAssistantDiagramPromptOnly,
         includeAnswers: aiAssistantIncludeAnswers,
@@ -586,7 +662,7 @@ function CreateQuestionContent() {
     aiAssistantClassId,
     aiAssistantSubject,
     aiAssistantChapter,
-    aiAssistantDifficulty,
+    aiAssistantDifficulty, aiAssistantDifficultyLevels,
     aiAssistantIncludeDiagrams,
     aiAssistantDiagramPromptOnly,
     aiAssistantIncludeAnswers,
@@ -2977,7 +3053,8 @@ function CreateQuestionContent() {
               </div>
 
               {/* Chapter & Difficulty */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className={cn("grid grid-cols-1 gap-3", getSubjectCategory(aiAssistantSubject || '') !== 'english_1st' && "sm:grid-cols-2")}>
+                {getSubjectCategory(aiAssistantSubject || '') !== 'english_1st' && (
                 <div className="space-y-1">
                   <div className="flex items-center justify-between">
                     <label className="text-xs font-black text-slate-700">📖 অধ্যায় নির্বাচন (একসাথে একাধিক সম্ভব)</label>
@@ -3040,21 +3117,73 @@ function CreateQuestionContent() {
                     compact
                   />
                 </div>
+                )}
 
-                <div className="space-y-1">
-                  <label className="text-xs font-black text-slate-700">🎯 প্রশ্নের কাঠিন্য মান (Difficulty)</label>
-                  <Select
-                    value={aiAssistantDifficulty}
-                    onValueChange={(val: any) => setAiAssistantDifficulty(val)}
-                  >
-                    <SelectTrigger className="h-9 font-bold text-xs bg-slate-50 border-purple-200"><SelectValue /></SelectTrigger>
-                    <SelectContent className="z-[160]">
-                      <SelectItem value="easy" className="font-bold text-xs">🟢 সহজ মান (Easy - মূল বই ও সংজ্ঞা)</SelectItem>
-                      <SelectItem value="medium" className="font-bold text-xs">🟡 মধ্যম মান (Medium - বোর্ড পরীক্ষার আদর্শ মান)</SelectItem>
-                      <SelectItem value="hard" className="font-bold text-xs">🔴 কঠিন মান (Hard - উচ্চতর চিন্তন ও বিশ্লেষণ)</SelectItem>
-                      <SelectItem value="mixed" className="font-bold text-xs">🟣 বোর্ড স্ট্যান্ডার্ড মিশ্র (সহজ ২০%, মধ্যম ৩০%, কঠিন ৫০%)</SelectItem>
-                    </SelectContent>
-                  </Select>
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="text-xs font-black text-slate-700">🎯 প্রশ্নের কাঠিন্য মান (Difficulty) <span className="text-rose-600">*</span></label>
+                    <span className="text-[10px] font-bold text-purple-700">বাধ্যতামূলক (টিক দিন)</span>
+                  </div>
+                  <div className="space-y-1.5">
+                    {([
+                      { key: 'easy', label: '🟢 সহজ মান (Easy - মূল বই ও সংজ্ঞা)' },
+                      { key: 'medium', label: '🟡 মধ্যম মান (Medium - বোর্ড পরীক্ষার আদর্শ মান)' },
+                      { key: 'hard', label: '🔴 কঠিন মান (Hard - উচ্চতর চিন্তন ও বিশ্লেষণ)' },
+                      { key: 'mixed', label: '🟣 বোর্ড স্ট্যান্ডার্ড মিশ্র (সহজ ২০%, মধ্যম ৩০%, কঠিন ৫০%)' },
+                    ] as const).map(opt => {
+                      const isChecked =
+                        opt.key === 'mixed'
+                          ? aiAssistantDifficulty === 'mixed' && aiAssistantDifficultyLevels.length === 0
+                          : aiAssistantDifficultyLevels.includes(opt.key);
+                      const handleToggle = () => {
+                        if (opt.key === 'mixed') {
+                          setAiAssistantDifficulty('mixed');
+                          setAiAssistantDifficultyLevels([]);
+                          return;
+                        }
+                        const lvl = opt.key;
+                        setAiAssistantDifficultyLevels(prev => {
+                          const exists = prev.includes(lvl);
+                          if (exists) {
+                            if (prev.length <= 1) {
+                              toast({ title: 'অন্তত একটি মান থাকা বাধ্যতামূলক', description: 'প্রশ্নের কাঠিন্য মান নির্বাচন করা বাধ্যতামূলক।' });
+                              return prev;
+                            }
+                            const next = prev.filter(x => x !== lvl);
+                            setAiAssistantDifficulty(next.length === 1 ? next[0] : 'mixed');
+                            return next;
+                          } else {
+                            const next = [...prev, lvl];
+                            setAiAssistantDifficulty(next.length === 1 ? next[0] : 'mixed');
+                            return next;
+                          }
+                        });
+                      };
+                      return (
+                        <div
+                          key={opt.key}
+                          role="button"
+                          tabIndex={0}
+                          onClick={handleToggle}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              handleToggle();
+                            }
+                          }}
+                          className={cn(
+                            "w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg border text-left transition-all cursor-pointer select-none",
+                            isChecked
+                              ? "bg-purple-50 border-purple-400 text-purple-950 shadow-2xs"
+                              : "bg-slate-50/70 border-slate-200 text-slate-700 hover:border-purple-300"
+                          )}
+                        >
+                          <Checkbox checked={isChecked} className="pointer-events-none" />
+                          <span className="text-[11px] font-bold leading-snug">{opt.label}</span>
+                        </div>
+                      );
+                    })}
+                  </div>
                   {aiQuestionTypes.short && (
                     <div className="pt-1.5 space-y-1">
                       <label className="text-[11px] font-black text-purple-800">✍️ সংক্ষিপ্ত প্রশ্নের ধরণ</label>
@@ -3100,7 +3229,265 @@ function CreateQuestionContent() {
                   </div>
                 </div>
 
-                {assistantBoardSpecs ? (
+                {assistantBoardSpecs && getSubjectCategory(aiAssistantSubject || '') === 'english_1st' ? (() => {
+                  const specMap = new Map(assistantBoardSpecs.map(s => [s.id, s]));
+                  const eng1UnseenCatalog = [
+                    'Nelson Mandela', 'Albert Einstein', 'Rabindranath Tagore', 'Kazi Nazrul Islam',
+                    'Begum Rokeya', 'Mother Teresa', 'Zainul Abedin', 'Abraham Lincoln',
+                    'Neil Armstrong', 'The Eiffel Tower', 'Padma Multipurpose Bridge', 'Jibanananda Das',
+                    'Stephen Hawking', 'Charles Babbage', 'Alexander Fleming', 'Louis Pasteur',
+                    'Dr. Muhammad Shahidullah', 'Sir Jagadish Chandra Bose', 'Begum Sufia Kamal', 'Sher-e-Bangla A.K. Fazlul Huq',
+                    'Florence Nightingale', 'Yuri Gagarin', 'William Shakespeare', 'John Milton',
+                    'Guglielmo Marconi', 'Wright Brothers', 'Captain Mohiuddin Jahangir', 'Munshi Abdur Rouf',
+                    'Bangabandhu Tunnel', 'Dhaka Metro Rail',
+                  ];
+                  const eng1TopicCatalog: Record<string, string[]> = {
+                    e1_q8_poems: [
+                      'O Me! O Life!', 'Books', 'Two Mothers Remembered', 'The Sands of Dee',
+                      'Time, You Old Gypsy Man', 'Stopping by Woods on a Snowy Evening', 'Solitude',
+                      'The Schoolboy', 'Holding Hands', 'The Daffodils', 'Patriotism',
+                      'The Song of the Rain', 'Under the Greenwood Tree', 'Blow, Blow, Thou Winter Wind',
+                    ],
+                    e1_q9_stories: [
+                      'The Merchant of Venice', 'The Story of Lipi', 'Mr. Moti', 'A Mother in Mannville',
+                      'Rosamond and the Purple Jar', 'The Necklace', 'The Gift of the Magi',
+                      'The Luncheon', 'Two Gentlemen of Verona', 'The Happy Prince',
+                      'The Ant and the Grasshopper', 'The Selfish Giant',
+                    ],
+                    e1_q10_story: [
+                      'Unity is Strength (Old Farmer & Sons)', 'A Thirsty Crow', 'Honesty is the Best Policy (Woodcutter)',
+                      "Sheikh Saadi's Dress", 'Who Will Bell the Cat', 'Robert Bruce (Spider)',
+                      'The Fox Without a Tail', "Bayazid Bostami's Devotion", 'Slow and Steady Wins the Race',
+                      'A Liar Shepherd', 'Grasp All, Lose All (Golden Egg)', 'The Pied Piper of Hamelin',
+                      'A Friend in Need is a Friend Indeed', 'Where There is a Will, There is a Way',
+                      'King Midas (Golden Touch)', 'The Crow and the Peacock', 'Two Rats and the Monkey',
+                      'A Scholar and a Boatman', 'The Lion and the Mouse', "King Solomon's Wisdom",
+                      'Devotion to Mother (Thomas Edison)', 'Money Cannot Bring Happiness (Cobbler)',
+                      'Failure is the Pillar of Success', "Dress Doesn't Make a Man Great",
+                    ],
+                    e1_q11_dialogue: [
+                      'Importance of Learning English', 'Early Rising', 'Uses & Abuses of Mobile Phone',
+                      'Uses & Abuses of Internet / Facebook', 'Tree Plantation', 'Road Accident & Safety',
+                      'SSC Exam Preparation', 'Future Plan After SSC', 'Importance of Reading Newspaper',
+                      'Importance of Physical Exercise', 'Benefits of Morning Walk', 'Load-Shedding Problem',
+                      'Traffic Jam Problem', 'Environment / Air Pollution', 'Deforestation & Climate Change',
+                      'Dengue Fever Awareness', 'Drug Addiction & Its Remedy', 'Eradication of Illiteracy',
+                      'Village Life vs City Life', 'Importance of Computer Learning', 'Aim in Life',
+                      'Visiting a Book Fair', 'Visiting a Historical Place', 'Water Pollution & Safe Water',
+                    ],
+                  };
+                  const renderEng1SpecRow = (specId: string, showTopics?: boolean) => {
+                    const spec = specMap.get(specId);
+                    if (!spec) return null;
+                    const isChecked = (aiAssistantBoardSelection[spec.id] || 0) > 0;
+                    const cnt = aiAssistantBoardSelection[spec.id] ?? spec.defaultCount;
+                    const topicsList = showTopics ? eng1TopicCatalog[spec.id] : undefined;
+                    const selectedForSpec = eng1SelectedTopics[spec.id] || [];
+                    return (
+                      <div key={spec.id} className={cn("p-2 rounded-lg border transition-all space-y-1.5", isChecked ? "bg-white border-purple-400 shadow-xs" : "bg-slate-50/80 border-slate-200")}>
+                        <div className="flex items-center justify-between gap-2">
+                          <label className="flex items-center gap-2 cursor-pointer select-none flex-1 min-w-0">
+                            <Checkbox
+                              checked={isChecked}
+                              onCheckedChange={(c) => {
+                                setAiAssistantBoardSelection(prev => {
+                                  const next = { ...prev };
+                                  if (c) next[spec.id] = spec.defaultCount;
+                                  else delete next[spec.id];
+                                  return next;
+                                });
+                              }}
+                            />
+                            <span className="text-[11px] font-black text-slate-800 leading-snug">{spec.label}</span>
+                          </label>
+                          {isChecked && (
+                            <div className="flex items-center gap-1 shrink-0">
+                              <Button type="button" variant="outline" size="icon" className="h-6 w-6" onClick={() => setAiAssistantBoardSelection(prev => ({ ...prev, [spec.id]: Math.max(1, (prev[spec.id] || 1) - 1) }))}>
+                                <Minus className="w-3 h-3 text-purple-700" />
+                              </Button>
+                              <Input type="number" min={1} max={30} value={cnt} onChange={(e) => setAiAssistantBoardSelection(prev => ({ ...prev, [spec.id]: Math.max(1, parseInt(e.target.value) || 1) }))} className="h-6 w-9 text-center font-bold text-xs p-0 border-purple-200" />
+                              <Button type="button" variant="outline" size="icon" className="h-6 w-6" onClick={() => setAiAssistantBoardSelection(prev => ({ ...prev, [spec.id]: Math.min(30, (prev[spec.id] || 1) + 1) }))}>
+                                <Plus className="w-3 h-3 text-purple-700" />
+                              </Button>
+                            </div>
+                          )}
+                        </div>
+                        {isChecked && topicsList && (
+                          <div className="pl-6 pt-1 flex flex-wrap gap-1.5 max-h-36 overflow-y-auto pr-1">
+                            {topicsList.map(tp => {
+                              const activeTp = selectedForSpec.includes(tp);
+                              return (
+                                <label key={tp} className={cn("inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[10px] font-bold cursor-pointer select-none", activeTp ? "bg-purple-100 border-purple-400 text-purple-900" : "bg-slate-50 border-slate-200 text-slate-700 hover:border-purple-300")}>
+                                  <Checkbox
+                                    checked={activeTp}
+                                    onCheckedChange={(c) => {
+                                      setEng1SelectedTopics(prev => {
+                                        const cur = prev[spec.id] || [];
+                                        const next = c ? [...cur, tp] : cur.filter(x => x !== tp);
+                                        return { ...prev, [spec.id]: next };
+                                      });
+                                    }}
+                                  />
+                                  <span>{tp}</span>
+                                </label>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  };
+
+                  const eng1Chapters = getChaptersForSubject(aiAssistantClassId, aiAssistantSubject);
+                  return (
+                    <div className="space-y-2.5 max-h-[340px] overflow-y-auto pr-1 pt-1">
+                      {/* Step 1: Seen Comprehension */}
+                      <div className={cn("rounded-xl border p-2.5 space-y-2 transition-all", eng1SeenEnabled ? "bg-indigo-50/50 border-indigo-300" : "bg-white border-slate-200")}>
+                        <label className="flex items-center gap-2 cursor-pointer select-none">
+                          <Checkbox
+                            checked={eng1SeenEnabled}
+                            onCheckedChange={(c) => {
+                              const on = !!c;
+                              setEng1SeenEnabled(on);
+                              if (!on) {
+                                setAiAssistantBoardSelection(prev => {
+                                  const next = { ...prev };
+                                  delete next.e1_q1_seen_mcq;
+                                  delete next.e1_q2_seen_qa;
+                                  delete next.e1_q3_gap;
+                                  return next;
+                                });
+                              }
+                            }}
+                          />
+                          <span className="text-xs font-black text-indigo-950">📘 ১. Seen Comprehension (Q.1 MCQ, Q.2 Answering Questions, Q.3 Gap Filling)</span>
+                        </label>
+                        {eng1SeenEnabled && (
+                          <div className="pl-2 space-y-2 border-l-2 border-indigo-200">
+                            <div className="bg-white rounded-lg border border-indigo-200 p-2 space-y-1.5">
+                              <div className="flex items-center justify-between">
+                                <span className="text-[11px] font-black text-indigo-900">📖 অধ্যায় নির্বাচন (একসাথে একাধিক সম্ভব)</span>
+                                {eng1Chapters.length > 0 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      if (aiAssistantChapters.length === eng1Chapters.length) {
+                                        setAiAssistantChapters([]);
+                                        setAiAssistantChapter('');
+                                      } else {
+                                        setAiAssistantChapters([...eng1Chapters]);
+                                        setAiAssistantChapter(eng1Chapters.join(', '));
+                                      }
+                                    }}
+                                    className="text-[10px] text-purple-700 hover:underline font-bold"
+                                  >
+                                    {aiAssistantChapters.length === eng1Chapters.length ? 'সব আনচেক' : 'সব অধ্যায়'}
+                                  </button>
+                                )}
+                              </div>
+                              <div className="max-h-28 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-1">
+                                {eng1Chapters.map(ch => {
+                                  const chChecked = aiAssistantChapters.includes(ch);
+                                  return (
+                                    <label key={ch} className="flex items-center gap-1.5 text-[11px] font-bold text-slate-700 cursor-pointer hover:bg-indigo-50/70 px-1 py-0.5 rounded">
+                                      <Checkbox
+                                        checked={chChecked}
+                                        onCheckedChange={() => {
+                                          const updated = chChecked ? aiAssistantChapters.filter(x => x !== ch) : [...aiAssistantChapters, ch];
+                                          setAiAssistantChapters(updated);
+                                          setAiAssistantChapter(updated.join(', '));
+                                        }}
+                                      />
+                                      <span className="truncate">{ch}</span>
+                                    </label>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                            <div className="space-y-1.5">
+                              {renderEng1SpecRow('e1_q1_seen_mcq')}
+                              {renderEng1SpecRow('e1_q2_seen_qa')}
+                              {renderEng1SpecRow('e1_q3_gap')}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Step 2: Unseen Passage */}
+                      <div className={cn("rounded-xl border p-2.5 space-y-2 transition-all", eng1UnseenEnabled ? "bg-emerald-50/50 border-emerald-300" : "bg-white border-slate-200")}>
+                        <label className="flex items-center gap-2 cursor-pointer select-none">
+                          <Checkbox
+                            checked={eng1UnseenEnabled}
+                            onCheckedChange={(c) => {
+                              const on = !!c;
+                              setEng1UnseenEnabled(on);
+                              if (!on) {
+                                setAiAssistantBoardSelection(prev => {
+                                  const next = { ...prev };
+                                  delete next.e1_q4_info_table;
+                                  delete next.e1_q5_summary;
+                                  return next;
+                                });
+                              }
+                            }}
+                          />
+                          <span className="text-xs font-black text-emerald-950">📗 ২. Unseen Passage (Q.4 Information Transfer, Q.5 Writing Summary)</span>
+                        </label>
+                        {eng1UnseenEnabled && (
+                          <div className="pl-2 space-y-2 border-l-2 border-emerald-200">
+                            <div className="bg-white rounded-lg border border-emerald-200 p-2 space-y-1.5">
+                              <div className="flex items-center justify-between">
+                                <span className="text-[11px] font-black text-emerald-900">📄 গুরুত্বপূর্ণ Unseen Passage সমূহ (একসাথে একাধিক নির্বাচন সম্ভব)</span>
+                                {eng1SelectedUnseens.length > 0 && (
+                                  <button type="button" onClick={() => setEng1SelectedUnseens([])} className="text-[10px] text-rose-600 hover:underline font-bold">সব আনচেক</button>
+                                )}
+                              </div>
+                              <div className="flex flex-wrap gap-1.5 max-h-36 overflow-y-auto pr-1">
+                                {eng1UnseenCatalog.map(up => {
+                                  const active = eng1SelectedUnseens.includes(up);
+                                  return (
+                                    <label key={up} className={cn("inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[10px] font-bold cursor-pointer select-none", active ? "bg-emerald-100 border-emerald-400 text-emerald-950" : "bg-slate-50 border-slate-200 text-slate-700 hover:border-emerald-300")}>
+                                      <Checkbox
+                                        checked={active}
+                                        onCheckedChange={(c) => setEng1SelectedUnseens(prev => c ? [...prev, up] : prev.filter(x => x !== up))}
+                                      />
+                                      <span>{up}</span>
+                                    </label>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                            <div className="space-y-1.5">
+                              {renderEng1SpecRow('e1_q4_info_table')}
+                              {renderEng1SpecRow('e1_q5_summary')}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Step 3: Matching & Re-arranging */}
+                      <div className="rounded-xl border border-slate-200 bg-white p-2.5 space-y-1.5">
+                        <div className="text-xs font-black text-slate-800">📙 ৩. Matching ও Re-arranging (Q.6, Q.7)</div>
+                        {renderEng1SpecRow('e1_q6_matching')}
+                        {renderEng1SpecRow('e1_q7_rearrange')}
+                      </div>
+
+                      {/* Step 4: Poems & Stories */}
+                      <div className="rounded-xl border border-slate-200 bg-white p-2.5 space-y-1.5">
+                        <div className="text-xs font-black text-slate-800">🎭 ৪. Poems ও Stories (Q.8, Q.9)</div>
+                        {renderEng1SpecRow('e1_q8_poems', true)}
+                        {renderEng1SpecRow('e1_q9_stories', true)}
+                      </div>
+
+                      {/* Step 5: Part B - Writing */}
+                      <div className="rounded-xl border border-slate-200 bg-white p-2.5 space-y-1.5">
+                        <div className="text-xs font-black text-slate-800">✍️ ৫. Part B — Writing (Q.10, Q.11)</div>
+                        {renderEng1SpecRow('e1_q10_story', true)}
+                        {renderEng1SpecRow('e1_q11_dialogue', true)}
+                      </div>
+                    </div>
+                  );
+                })() : assistantBoardSpecs ? (
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-60 overflow-y-auto pr-1 pt-1">
                     {assistantBoardSpecs.map(spec => {
                       const isChecked = (aiAssistantBoardSelection[spec.id] || 0) > 0;
@@ -3501,11 +3888,13 @@ function CreateQuestionContent() {
                       📌 প্রশ্নের উপরে টপিকের নাম দেখান
                     </span>
                     <span className="text-[11px] font-bold text-indigo-800">
-                      নিচে থেকে বেছে নিন কোন কোন ধরনের প্রশ্নের উপরে টপিকের নাম যুক্ত হবে (পরীক্ষার প্রশ্নপত্র চাইলে টিক তুলে দিন)।
+                      {['english_1st', 'english_2nd'].includes(getSubjectCategory(aiAssistantSubject || ''))
+                        ? 'টিক দেওয়া থাকলে প্রতিটি প্রশ্নের উপরে টপিকের নাম যুক্ত হবে (পরীক্ষার প্রশ্নপত্র চাইলে টিক তুলে দিন)।'
+                        : 'নিচে থেকে বেছে নিন কোন কোন ধরনের প্রশ্নের উপরে টপিকের নাম যুক্ত হবে (পরীক্ষার প্রশ্নপত্র চাইলে টিক তুলে দিন)।'}
                     </span>
                   </div>
                 </label>
-                {aiAssistantIncludeTopicHeaders && (
+                {aiAssistantIncludeTopicHeaders && !['english_1st', 'english_2nd'].includes(getSubjectCategory(aiAssistantSubject || '')) && (
                   <div className="flex flex-wrap items-center gap-3 pl-7 pt-0.5">
                     {([
                       { key: 'creative', label: 'সৃজনশীল (CQ)' },
