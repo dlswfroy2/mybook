@@ -204,8 +204,10 @@ export function parseGeneratedQuestions(rawText: string, defaultType?: 'creative
 export function convertMarkdownTablesToHtml(text: string): string {
   if (!text || !text.includes('|')) return text;
 
-  // Normalize inline double-pipe row breaks like "... | | (e) ..." into separate lines
-  const normalizedText = text.replace(/\|\s+\|/g, '|\n|');
+  // Clean trailing double-pipes at end of lines ("... | |" -> "... |") and split inline double-pipes ONLY when followed by text on the same line
+  const normalizedText = text
+    .replace(/\|\s*\|(?=\s*(?:<br\s*\/?>|<\/?(?:p|div)[^>]*>|\r?\n|$))/gi, '|')
+    .replace(/\|\s+\|(?=\s*[^\s|<\r\n])/g, '|\n|');
 
   // Split preserving <br/>, <p>, </p>, <div>, </div>, and newline delimiters so pipe rows inside any HTML wrapper are detected
   const tokenRegex = /(<br\s*\/?>|<\/?(?:p|div)[^>]*>|\r?\n)/gi;
@@ -213,11 +215,11 @@ export function convertMarkdownTablesToHtml(text: string): string {
 
   const stripTagsForCheck = (s: string) =>
     s.replace(/<[^>]+>/g, '').replace(/&nbsp;|\u00A0/gi, ' ').trim();
+  const isEmptyPipeLine = (s: string) => /^\|[\s|]*$/.test(stripTagsForCheck(s));
   const isPipeRow = (s: string, inTableContext = false) => {
     const plain = stripTagsForCheck(s);
-    if (!plain || !plain.includes('|')) return false;
+    if (!plain || !plain.includes('|') || isEmptyPipeLine(s)) return false;
     if (plain.startsWith('|') && plain.endsWith('|') && plain.split('|').length >= 3) return true;
-    // Handle rows missing leading or trailing pipe (e.g. "(a) ... | (i) ... | (A) ... |")
     const parts = plain.replace(/^\||\|$/g, '').split('|').map(p => p.trim()).filter(Boolean);
     if (plain.split('|').length >= 3 && parts.length >= 2) {
       if (inTableContext || plain.endsWith('|') || plain.startsWith('|')) return true;

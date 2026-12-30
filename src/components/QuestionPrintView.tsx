@@ -4886,6 +4886,29 @@ export function QuestionPrintView({
       </Dialog>
 
       <style dangerouslySetInnerHTML={{ __html: `
+        .content-area table,
+        .content-area table.question-data-table,
+        .paper table,
+        .paper table.question-data-table {
+          width: 100% !important;
+          border-collapse: collapse !important;
+          margin: 6px 0 !important;
+          font-size: 0.92em !important;
+        }
+        .content-area table th,
+        .content-area table td,
+        .paper table th,
+        .paper table td {
+          border: 1px solid #0f172a !important;
+          padding: 4px 6px !important;
+          vertical-align: middle !important;
+        }
+        .content-area table th,
+        .paper table th {
+          background-color: #f8fafc !important;
+          font-weight: bold !important;
+          text-align: center !important;
+        }
         @media screen {
           .math-frac { display: inline-flex; flex-direction: column; vertical-align: middle; text-align: center; font-size: 0.85em; margin: 0 2px; }
           .math-num { border-bottom: 0.5pt solid black; padding: 0 1px; }

@@ -1233,7 +1233,7 @@ export async function generateAssistantQuestionsStructured(
     const { generatePracticeQuestions } = await import('@/ai/flows/generate-practice-questions');
     type BoardItemT = NonNullable<typeof input.selectedBoardItems>[number];
 
-    const MAX_BOARD_BATCH = 3;
+    const MAX_BOARD_BATCH = 2;
     const expandedUnits: BoardItemT[] = [];
     for (const it of input.selectedBoardItems) {
       let rem = Math.max(1, Number(it.count) || 1);
@@ -1288,8 +1288,16 @@ export async function generateAssistantQuestionsStructured(
 
       try {
         const first = await invoke();
-        if (first.length > 0) return first;
-        return await invoke();
+        if (first.length >= batchTotal) return first;
+        // Top-up if LLM returned fewer items than requested in this batch
+        const retry = await invoke();
+        const merged = [...first];
+        for (const r of retry) {
+          if (merged.length >= batchTotal) break;
+          const isDup = merged.some(m => m.formattedText.slice(0, 60) === r.formattedText.slice(0, 60));
+          if (!isDup) merged.push(r);
+        }
+        return merged.length > 0 ? merged.slice(0, batchTotal) : retry.slice(0, batchTotal);
       } catch {
         try {
           return await invoke();
