@@ -282,7 +282,7 @@ function CreateQuestionContent() {
   const [aiAssistantIncludeAnswers, setAiAssistantIncludeAnswers] = useState<boolean>(false);
   const [aiAssistantCqSubParts, setAiAssistantCqSubParts] = useState<'all' | 'g_only' | 'gh_only' | 'g_gh'>('all');
   const [aiAssistantImportantOnly, setAiAssistantImportantOnly] = useState<boolean>(true);
-  const [aiAssistantIncludeTopicHeaders, aiAssistantTopicHeaderTypes, setAiAssistantIncludeTopicHeaders] = useState<boolean>(true);
+  const [aiAssistantIncludeTopicHeaders, setAiAssistantIncludeTopicHeaders] = useState<boolean>(true);
   const [aiAssistantTopicHeaderTypes, setAiAssistantTopicHeaderTypes] = useState<{ creative: boolean; short: boolean; mcq: boolean }>({
     creative: true,
     short: true,
@@ -499,7 +499,7 @@ function CreateQuestionContent() {
         includeAnswers: aiAssistantIncludeAnswers,
         cqSubParts: (aiQuestionTypes.creative || (diagramCountsPayload?.creative || 0) > 0) ? aiAssistantCqSubParts : 'all',
         importantOnly: aiAssistantImportantOnly,
-        includeTopicHeaders: aiAssistantIncludeTopicHeaders, aiAssistantTopicHeaderTypes,
+        includeTopicHeaders: aiAssistantIncludeTopicHeaders,
         boardReferenceSamples,
         avoidQuestions,
         diagramQuestionTypes: totalAiDiagramQuestionsCount > 0 ? aiAssistantDiagramTypes : undefined,
