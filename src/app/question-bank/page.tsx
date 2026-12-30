@@ -301,9 +301,9 @@ function formatContentWithBoardMarks(
         .replace(/\s+/g, ' ')
         .trim();
       const markText = (!shortMarkAppended && options.trailingMark && options.trailingMark.trim()) ? options.trailingMark.trim() : '';
-      const markSuffix = markText ? ` <span class="font-black text-black whitespace-nowrap ml-2">${markText}</span>` : '';
+      const markSuffix = markText ? ` <span class="float-right font-black text-black whitespace-nowrap ml-2">${markText}</span>` : '';
       if (markText) shortMarkAppended = true;
-      rendered.push(`<div class="leading-relaxed text-justify my-0.5 math-rendered">${formatMathToHtml(strippedLine)}${markSuffix}</div>`);
+      rendered.push(`<div class="leading-relaxed text-justify my-0.5 math-rendered${markText ? ' flow-root' : ''}">${formatMathToHtml(strippedLine)}${markSuffix}</div>`);
       continue;
     }
 
