@@ -2952,10 +2952,10 @@ const extractImportantChaptersFromAiText = (aiText: string): {
               </div>
             ) : (
               <div
-                className="w-full overflow-x-auto touch-auto border-2 border-black rounded-xl shadow-xl bg-white print:border-0 print:overflow-visible print:rounded-none print:shadow-none"
-                style={{ touchAction: 'pan-x pan-y' }}
+                className="w-full overflow-x-hidden sm:overflow-x-auto touch-auto border-2 border-black rounded-xl shadow-xl bg-white print:border-0 print:overflow-visible print:rounded-none print:shadow-none"
+                style={{ touchAction: 'pan-y' }}
               >
-                <table className="w-full min-w-[680px] print:min-w-full border-collapse">
+                <table className="w-full table-fixed sm:table-auto min-w-0 sm:min-w-[680px] print:table-auto print:min-w-full border-collapse">
                   <thead>
                     <tr className="hidden print:table-row diary-print-brand-row">
                       <th colSpan={5} className="diary-print-brand-cell w-full">
@@ -2992,18 +2992,21 @@ const extractImportantChaptersFromAiText = (aiText: string): {
                       </th>
                     </tr>
                     <tr className="bg-indigo-600 text-white border-b-2 border-black">
-                      <th className="p-4 print:px-1 print:py-1 border-r-2 border-black text-sm print:text-[10px] font-black text-center w-16 print:w-10">ক্রমিক</th>
-                      <th className="p-4 print:px-1.5 print:py-1 border-r-2 border-black text-sm print:text-[10px] font-black w-28 print:w-16">তারিখ ও বার</th>
-                      <th className="p-4 print:px-1.5 print:py-1 border-r-2 border-black text-sm print:text-[10px] font-black w-32 print:w-16">শ্রেণি</th>
-                      <th className="p-4 print:px-1.5 print:py-1 border-r-2 border-black text-sm print:text-[10px] font-black w-40 print:w-24">বিষয়</th>
-                      <th className="p-4 print:px-1.5 print:py-1 text-sm print:text-[10px] font-black">প্রতিদিনের ক্লাস রেকর্ড (টপিক ও বিস্তারিত)</th>
-                      <th className="p-4 border-l-2 border-black text-sm font-black w-24 no-print">অ্যাকশন</th>
+                      <th className="px-0.5 py-1.5 sm:p-4 print:px-1 print:py-1 border-r sm:border-r-2 border-black text-[8.5px] sm:text-sm print:text-[10px] font-black text-center leading-tight w-[9%] sm:w-16 print:w-10">
+                        <span className="sm:hidden">ক্রম</span>
+                        <span className="hidden sm:inline">ক্রমিক</span>
+                      </th>
+                      <th className="px-0.5 py-1.5 sm:p-4 print:px-1.5 print:py-1 border-r sm:border-r-2 border-black text-[8.5px] sm:text-sm print:text-[10px] font-black text-center sm:text-left leading-tight break-words w-[16%] sm:w-28 print:w-16">তারিখ ও বার</th>
+                      <th className="px-0.5 py-1.5 sm:p-4 print:px-1.5 print:py-1 border-r sm:border-r-2 border-black text-[8.5px] sm:text-sm print:text-[10px] font-black text-center sm:text-left leading-tight break-words w-[13%] sm:w-32 print:w-16">শ্রেণি</th>
+                      <th className="px-0.5 py-1.5 sm:p-4 print:px-1.5 print:py-1 border-r sm:border-r-2 border-black text-[8.5px] sm:text-sm print:text-[10px] font-black leading-tight break-words w-[16%] sm:w-40 print:w-24">বিষয়</th>
+                      <th className="px-1 py-1.5 sm:p-4 print:px-1.5 print:py-1 text-[8.5px] sm:text-sm print:text-[10px] font-black leading-tight break-words w-[34%] sm:w-auto">প্রতিদিনের ক্লাস রেকর্ড (টপিক ও বিস্তারিত)</th>
+                      <th className="px-0.5 py-1.5 sm:p-4 border-l sm:border-l-2 border-black text-[8.5px] sm:text-sm font-black text-center sm:text-left leading-tight break-words w-[12%] sm:w-24 no-print">অ্যাকশন</th>
                     </tr>
                   </thead>
                   <tbody>
                     {filteredEntries.length === 0 ? (
                       <tr>
-                        <td colSpan={5} className="p-20 text-center text-muted-foreground font-bold italic border-b-2 border-black">
+                        <td colSpan={6} className="p-8 sm:p-20 text-center text-muted-foreground font-bold italic text-xs sm:text-sm border-b-2 border-black">
                           এই মাসে কোনো ডায়েরি রেকর্ড পাওয়া যায়নি।
                         </td>
                       </tr>
@@ -3018,7 +3021,7 @@ const extractImportantChaptersFromAiText = (aiText: string): {
                         <tr
                           key={entry.id}
                           className={cn(
-                            "border-b-2 border-black transition-colors print:break-inside-avoid",
+                            "border-b sm:border-b-2 border-black transition-colors print:break-inside-avoid",
                             isWeeklyExamRow
                               ? "bg-emerald-100/80 hover:bg-emerald-100 print:bg-emerald-50"
                               : index % 2 === 0
@@ -3026,22 +3029,22 @@ const extractImportantChaptersFromAiText = (aiText: string): {
                                 : "bg-slate-50/50 hover:bg-slate-100/60"
                           )}
                         >
-                          <td className="p-3 sm:p-4 print:px-1 print:py-1 border-r-2 border-black text-center font-black text-sm print:text-[10px] print:align-middle">
+                          <td className="px-0.5 py-1.5 sm:p-4 print:px-1 print:py-1 border-r sm:border-r-2 border-black text-center font-black text-[10px] sm:text-sm print:text-[10px] align-top sm:align-middle">
                             {toBengaliNumber(index + 1)}
                           </td>
-                          <td className="p-3 sm:p-4 print:px-1 print:py-1 border-r-2 border-black text-center print:align-middle">
+                          <td className="px-0.5 py-1.5 sm:p-4 print:px-1 print:py-1 border-r sm:border-r-2 border-black text-center align-top sm:align-middle break-words">
                             {(() => {
                               const d = new Date(String(entry.date || '').replace(/-/g, '/'));
                               const dayName = !isNaN(d.getTime())
                                 ? (Object.keys(DAY_INDEX_MAP).find(k => DAY_INDEX_MAP[k] === d.getDay()) || '')
                                 : '';
                               return (
-                                <div className="flex flex-col items-center gap-1 print:gap-0">
-                                  <span className="text-xs print:text-[9.5px] font-black bg-indigo-100 text-indigo-800 px-2 py-1 print:px-0.5 print:py-0 rounded border border-indigo-200 print:border-0 print:bg-transparent">
+                                <div className="flex flex-col items-center gap-0.5 sm:gap-1 print:gap-0">
+                                  <span className="text-[9.5px] sm:text-xs print:text-[9.5px] font-black bg-indigo-100 text-indigo-800 px-1 py-0.5 sm:px-2 sm:py-1 print:px-0.5 print:py-0 rounded border border-indigo-200 print:border-0 print:bg-transparent whitespace-nowrap">
                                     {!isNaN(d.getTime()) ? toBengaliNumber(format(d, 'dd/MM')) : entry.date}
                                   </span>
                                   {dayName && (
-                                    <span className="text-[11px] print:text-[8.5px] font-bold text-slate-700 print:text-black leading-tight">
+                                    <span className="text-[8.5px] sm:text-[11px] print:text-[8.5px] font-bold text-slate-700 print:text-black leading-tight break-words">
                                       {dayName}
                                     </span>
                                   )}
@@ -3049,48 +3052,48 @@ const extractImportantChaptersFromAiText = (aiText: string): {
                               );
                             })()}
                           </td>
-                          <td className="p-4 print:px-1 print:py-1 border-r-2 border-black text-center font-black text-sm print:text-[10px] print:leading-tight print:align-middle">
+                          <td className="px-0.5 py-1.5 sm:p-4 print:px-1 print:py-1 border-r sm:border-r-2 border-black text-center font-black text-[9.5px] sm:text-sm print:text-[10px] leading-tight align-top sm:align-middle break-words">
                             {CLASSES.find(c => c.id === entry.classId)?.label} শ্রেণি
                           </td>
-                          <td className={cn("p-4 print:px-1.5 print:py-1 border-r-2 border-black font-bold text-sm print:text-[10px] print:leading-tight print:align-middle", isWeeklyExamRow ? "text-emerald-900" : "text-indigo-700")}>
+                          <td className={cn("px-1 py-1.5 sm:p-4 print:px-1.5 print:py-1 border-r sm:border-r-2 border-black font-bold text-[9.5px] sm:text-sm print:text-[10px] leading-tight align-top sm:align-middle break-words", isWeeklyExamRow ? "text-emerald-900" : "text-indigo-700")}>
                             {entry.subject}
                           </td>
-                          <td className="p-4 print:px-1.5 print:py-1 align-top print:align-middle">
-                            <div className="space-y-2 print:space-y-0.5">
-                              <div className="flex flex-wrap items-center gap-2 print:gap-1">
-                                <h4 className="font-black text-base print:text-[10.5px] text-foreground leading-tight">{entry.topic}</h4>
+                          <td className="px-1.5 py-1.5 sm:p-4 print:px-1.5 print:py-1 align-top print:align-middle break-words">
+                            <div className="space-y-1 sm:space-y-2 print:space-y-0.5 min-w-0">
+                              <div className="flex flex-wrap items-center gap-1 sm:gap-2 print:gap-1">
+                                <h4 className="font-black text-[10px] sm:text-base print:text-[10.5px] text-foreground leading-tight break-words">{entry.topic}</h4>
                                 {entry.entryType && ENTRY_TYPE_META[entry.entryType as EntryType] && (
-                                  <Badge className={cn("text-[10px] font-black px-1.5 py-0.5 print:hidden", ENTRY_TYPE_META[entry.entryType as EntryType].badgeClass)}>
+                                  <Badge className={cn("text-[8px] sm:text-[10px] font-black px-1 py-0 sm:px-1.5 sm:py-0.5 leading-tight print:hidden", ENTRY_TYPE_META[entry.entryType as EntryType].badgeClass)}>
                                     {ENTRY_TYPE_META[entry.entryType as EntryType].label}
                                   </Badge>
                                 )}
                                 {entry.chapterStatus && CHAPTER_STATUS_META[entry.chapterStatus as ChapterStatus] && (
-                                  <Badge variant="outline" className={cn("text-[10px] font-black print:hidden", CHAPTER_STATUS_META[entry.chapterStatus as ChapterStatus].badgeClass)}>
+                                  <Badge variant="outline" className={cn("text-[8px] sm:text-[10px] font-black px-1 py-0 sm:px-2.5 sm:py-0.5 leading-tight print:hidden", CHAPTER_STATUS_META[entry.chapterStatus as ChapterStatus].badgeClass)}>
                                     {CHAPTER_STATUS_META[entry.chapterStatus as ChapterStatus].label}
                                   </Badge>
                                 )}
                               </div>
                               {entry.coveredPortion && (
-                                <p className={cn("text-xs print:text-[9px] font-black inline-block px-2 py-0.5 print:px-1 print:py-0 rounded print:leading-tight border", isWeeklyExamRow ? "text-emerald-950 bg-emerald-200/70 border-emerald-400" : "text-indigo-800 bg-indigo-50 border-indigo-200")}>
+                                <p className={cn("text-[8.5px] sm:text-xs print:text-[9px] font-black inline-block px-1 py-0 sm:px-2 sm:py-0.5 print:px-1 print:py-0 rounded print:leading-tight border break-words max-w-full", isWeeklyExamRow ? "text-emerald-950 bg-emerald-200/70 border-emerald-400" : "text-indigo-800 bg-indigo-50 border-indigo-200")}>
                                   পড়ানো অংশ: {entry.coveredPortion}
                                 </p>
                               )}
                               {Array.isArray(entry.lessonTypes) && entry.lessonTypes.length > 0 && (
-                                <div className="flex flex-wrap gap-1 print:gap-0.5">
+                                <div className="flex flex-wrap gap-0.5 sm:gap-1 print:gap-0.5">
                                   {Array.from(new Set(entry.lessonTypes as string[])).map((lt: string, ltIdx: number) => (
-                                    <span key={`${lt}-${ltIdx}`} className="text-[10px] print:text-[8.5px] font-black px-2 py-0.5 print:px-1 print:py-0 rounded bg-slate-100 text-slate-800 border border-slate-300 print:leading-tight">
+                                    <span key={`${lt}-${ltIdx}`} className="text-[8px] sm:text-[10px] print:text-[8.5px] font-black px-1 py-0 sm:px-2 sm:py-0.5 print:px-1 print:py-0 rounded bg-slate-100 text-slate-800 border border-slate-300 leading-tight print:leading-tight break-words max-w-full">
                                       {lt}
                                     </span>
                                   ))}
                                 </div>
                               )}
                               {entry.notes && (
-                                <p className="text-sm print:text-[9.5px] font-bold text-muted-foreground whitespace-pre-wrap leading-relaxed print:leading-tight">{entry.notes}</p>
+                                <p className="text-[9px] sm:text-sm print:text-[9.5px] font-bold text-muted-foreground whitespace-pre-wrap break-words leading-snug sm:leading-relaxed print:leading-tight">{entry.notes}</p>
                               )}
                             </div>
                           </td>
-                          <td className="p-4 text-center space-x-2 no-print border-l-2 border-black">
-                            <div className="flex items-center justify-center gap-2">
+                          <td className="px-0.5 py-1.5 sm:p-4 text-center align-top sm:align-middle no-print border-l sm:border-l-2 border-black">
+                            <div className="flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-2">
                               {canManageDiary && (
                                 <>
                                   <Button
@@ -3098,15 +3101,15 @@ const extractImportantChaptersFromAiText = (aiText: string): {
                                     size="icon"
                                     onClick={() => handleToggleEntryStatus(entry)}
                                     title={entry.chapterStatus === 'completed' ? 'চলমান হিসেবে চিহ্নিত করুন' : 'সম্পন্ন হিসেবে মার্ক করুন'}
-                                    className={cn("h-8 w-8", entry.chapterStatus === 'completed' ? "text-emerald-600 bg-emerald-50" : "text-slate-500 hover:bg-emerald-50 hover:text-emerald-600")}
+                                    className={cn("h-6 w-6 sm:h-8 sm:w-8", entry.chapterStatus === 'completed' ? "text-emerald-600 bg-emerald-50" : "text-slate-500 hover:bg-emerald-50 hover:text-emerald-600")}
                                   >
-                                    <CheckCircle2 className="w-4 h-4" />
+                                    <CheckCircle2 className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
                                   </Button>
-                                  <Button variant="ghost" size="icon" onClick={() => handleEdit(entry)} title="এডিট করুন" className="h-8 w-8 text-indigo-600 hover:bg-indigo-100">
-                                    <Edit className="w-4 h-4" />
+                                  <Button variant="ghost" size="icon" onClick={() => handleEdit(entry)} title="এডিট করুন" className="h-6 w-6 sm:h-8 sm:w-8 text-indigo-600 hover:bg-indigo-100">
+                                    <Edit className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
                                   </Button>
-                                  <Button variant="ghost" size="icon" onClick={() => handleDelete(entry.id)} className="h-8 w-8 text-destructive hover:bg-red-100">
-                                    <Trash2 className="w-4 h-4" />
+                                  <Button variant="ghost" size="icon" onClick={() => handleDelete(entry.id)} className="h-6 w-6 sm:h-8 sm:w-8 text-destructive hover:bg-red-100">
+                                    <Trash2 className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
                                   </Button>
                                 </>
                               )}
