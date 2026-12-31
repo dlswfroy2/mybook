@@ -1521,7 +1521,7 @@ const extractImportantChaptersFromAiText = (aiText: string): {
               </div>
 
               {formData.classId && (
-                <div className="p-3 sm:px-4 bg-slate-50 border-b-2 border-black flex flex-wrap items-center gap-2.5">
+                <div className="p-3 sm:px-4 bg-slate-50 border-b-2 border-black grid grid-cols-1 sm:flex sm:flex-wrap sm:items-center gap-2 sm:gap-2.5 w-full min-w-0 overflow-hidden">
                   {subjectsList.length > 0 && (() => {
                     const plannedCount = subjectsList.filter(s => (formClassSubjectCounts[s] || 0) > 0).length;
                     return (
@@ -1529,13 +1529,15 @@ const extractImportantChaptersFromAiText = (aiText: string): {
                         type="button"
                         variant="outline"
                         onClick={() => setClassSubjectsPopupOpen(true)}
-                        className="h-9 px-3 rounded-lg border-2 border-emerald-600 bg-emerald-50 hover:bg-emerald-100 text-emerald-950 font-black text-xs gap-1.5 shadow-2xs"
+                        className="w-full sm:w-auto min-h-10 h-auto sm:h-9 py-2 sm:py-0 px-3 rounded-xl sm:rounded-lg border-2 border-emerald-600 bg-emerald-50 hover:bg-emerald-100 text-emerald-950 font-black text-xs gap-2 sm:gap-1.5 shadow-2xs whitespace-normal text-left justify-between sm:justify-center max-w-full"
                       >
-                        <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
-                        <span>
-                          {CLASSES.find(c => c.id === formData.classId)?.label} শ্রেণির বিষয়ের অবস্থা ({routineMonthFilter === 'all' ? 'সকল মাস' : (MONTHS_BN.find(m => m.id === routineMonthFilter)?.name || '')})
+                        <span className="flex items-center gap-1.5 min-w-0 flex-1 sm:flex-initial">
+                          <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
+                          <span className="leading-snug break-words">
+                            {CLASSES.find(c => c.id === formData.classId)?.label} শ্রেণির বিষয়ের অবস্থা ({routineMonthFilter === 'all' ? 'সকল মাস' : (MONTHS_BN.find(m => m.id === routineMonthFilter)?.name || '')})
+                          </span>
                         </span>
-                        <Badge className="bg-emerald-700 text-white text-[10px] font-black ml-1">
+                        <Badge className="bg-emerald-700 text-white text-[10px] font-black shrink-0 whitespace-nowrap">
                           {toBengaliNumber(plannedCount)}/{toBengaliNumber(subjectsList.length)}
                         </Badge>
                       </Button>
@@ -1547,12 +1549,14 @@ const extractImportantChaptersFromAiText = (aiText: string): {
                       type="button"
                       variant="outline"
                       onClick={() => setRoutineDatesPopupOpen(true)}
-                      className="h-9 px-3 rounded-lg border-2 border-indigo-600 bg-indigo-50 hover:bg-indigo-100 text-indigo-950 font-black text-xs gap-1.5 shadow-2xs"
+                      className="w-full sm:w-auto min-h-10 h-auto sm:h-9 py-2 sm:py-0 px-3 rounded-xl sm:rounded-lg border-2 border-indigo-600 bg-indigo-50 hover:bg-indigo-100 text-indigo-950 font-black text-xs gap-2 sm:gap-1.5 shadow-2xs whitespace-normal text-left justify-between sm:justify-center max-w-full"
                     >
-                      <Calendar className="w-4 h-4 text-indigo-700 shrink-0" />
-                      <span>রুটিন অনুযায়ী বার ও তারিখ</span>
+                      <span className="flex items-center gap-1.5 min-w-0 flex-1 sm:flex-initial">
+                        <Calendar className="w-4 h-4 text-indigo-700 shrink-0" />
+                        <span className="leading-snug break-words">রুটিন অনুযায়ী বার ও তারিখ</span>
+                      </span>
                       {routineMonthFilter !== 'all' && (
-                        <Badge className="bg-indigo-700 text-white text-[10px] font-black ml-1">
+                        <Badge className="bg-indigo-700 text-white text-[10px] font-black shrink-0 whitespace-nowrap">
                           {toBengaliNumber(selectedMonthRoutineDates.length)}টি
                         </Badge>
                       )}
@@ -1567,11 +1571,13 @@ const extractImportantChaptersFromAiText = (aiText: string): {
                         type="button"
                         variant="outline"
                         onClick={() => setChapterProgressPopupOpen(true)}
-                        className="h-9 px-3 rounded-lg border-2 border-purple-600 bg-purple-50 hover:bg-purple-100 text-purple-950 font-black text-xs gap-1.5 shadow-2xs"
+                        className="w-full sm:w-auto min-h-10 h-auto sm:h-9 py-2 sm:py-0 px-3 rounded-xl sm:rounded-lg border-2 border-purple-600 bg-purple-50 hover:bg-purple-100 text-purple-950 font-black text-xs gap-2 sm:gap-1.5 shadow-2xs whitespace-normal text-left justify-between sm:justify-center max-w-full"
                       >
-                        <BookOpen className="w-4 h-4 text-purple-700 shrink-0" />
-                        <span>অধ্যায়ভিত্তিক পাঠ ও পরীক্ষার অগ্রগতি ({formData.subject})</span>
-                        <Badge className="bg-purple-700 text-white text-[10px] font-black ml-1">
+                        <span className="flex items-center gap-1.5 min-w-0 flex-1 sm:flex-initial">
+                          <BookOpen className="w-4 h-4 text-purple-700 shrink-0" />
+                          <span className="leading-snug break-words">অধ্যায়ভিত্তিক পাঠ ও পরীক্ষার অগ্রগতি ({formData.subject})</span>
+                        </span>
+                        <Badge className="bg-purple-700 text-white text-[10px] font-black shrink-0 whitespace-nowrap">
                           {toBengaliNumber(completedCount)}/{toBengaliNumber(chaptersList.length)} • পরীক্ষা {toBengaliNumber(testedCount)}
                         </Badge>
                       </Button>
@@ -1583,10 +1589,10 @@ const extractImportantChaptersFromAiText = (aiText: string): {
                       type="button"
                       variant="outline"
                       onClick={() => fetchImportantChaptersAi(false)}
-                      className="h-9 px-3 rounded-lg border-2 border-amber-500 bg-amber-50 hover:bg-amber-100 text-amber-950 font-black text-xs gap-1.5 shadow-2xs"
+                      className="w-full sm:w-auto min-h-10 h-auto sm:h-9 py-2 sm:py-0 px-3 rounded-xl sm:rounded-lg border-2 border-amber-500 bg-amber-50 hover:bg-amber-100 text-amber-950 font-black text-xs gap-2 sm:gap-1.5 shadow-2xs whitespace-normal text-left justify-start sm:justify-center max-w-full"
                     >
                       <Sparkles className="w-4 h-4 text-amber-600 shrink-0" />
-                      <span>গুরুত্বপূর্ণ অধ্যায় (AI)</span>
+                      <span className="leading-snug break-words">গুরুত্বপূর্ণ অধ্যায় (AI)</span>
                     </Button>
                   )}
                 </div>
