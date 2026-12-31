@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, Suspense } from 'react';
+import { useMemo, useState, useEffect, Suspense } from 'react';
 import { usePathname, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { 
@@ -64,6 +64,7 @@ import { doc, updateDoc, serverTimestamp } from 'firebase/firestore';
 import { cn } from '@/lib/utils';
 import { useAcademicYear } from '@/context/AcademicYearContext';
 import { useSchoolInfo } from '@/context/SchoolInfoContext';
+import { APP_ICON_URL, defaultSchoolInfo } from '@/lib/school-info';
 import { ThemeToggle } from '@/components/ThemeToggle';
 
 const toBengaliNumber = (str: string | number | undefined | null) => {
@@ -96,8 +97,15 @@ function NavbarContent() {
   const userProfileRef = useMemo(() => user ? doc(db, 'users', user.uid) : null, [db, user]);
   const { data: userProfile } = useDoc(userProfileRef);
 
-  const appName = schoolInfo?.name || '';
-  const appLogoUrl = schoolInfo?.logoUrl || '';
+  const appName = schoolInfo?.name?.trim() || defaultSchoolInfo.name;
+  const rawLogoUrl = schoolInfo?.logoUrl?.trim() || APP_ICON_URL;
+  const [logoFailed, setLogoFailed] = useState(false);
+
+  useEffect(() => {
+    setLogoFailed(false);
+  }, [rawLogoUrl]);
+
+  const appLogoUrl = logoFailed ? APP_ICON_URL : rawLogoUrl;
 
   const userName = userProfile?.displayName || user?.displayName || 'ব্যবহারকারী';
   const userPhoto = userProfile?.photoURL || user?.photoURL || '';
@@ -150,11 +158,11 @@ function NavbarContent() {
   }, [hasAnyPermission]);
 
   return (
-    <nav className="fixed top-0 left-0 right-0 h-14 md:h-[78px] bg-primary text-primary-foreground z-[100] shadow-xl flex items-center px-4 md:px-6 no-print border-b border-white/10 font-kalpurush">
+    <nav className="fixed top-0 left-0 right-0 h-14 md:h-[78px] bg-primary text-primary-foreground z-[100] shadow-xl flex items-center px-2.5 sm:px-4 md:px-6 no-print border-b border-white/10 font-kalpurush">
       {/* Sidebar Menu Trigger */}
       <Sheet>
         <SheetTrigger asChild>
-          <Button variant="ghost" size="icon" className="mr-2 text-white hover:bg-white/10 shrink-0">
+          <Button variant="ghost" size="icon" className="mr-1.5 sm:mr-2 h-9 w-9 sm:h-10 sm:w-10 text-white hover:bg-white/10 shrink-0">
             <Menu className="w-6 h-6" />
           </Button>
         </SheetTrigger>
@@ -162,9 +170,16 @@ function NavbarContent() {
           <SheetHeader className="p-3.5 bg-gradient-to-b from-primary to-primary/80 text-white border-b border-white/10 shrink-0 relative overflow-hidden">
             <div className="absolute inset-0 bg-white/5 backdrop-blur-[2px] pointer-events-none" />
             <div className="flex items-center gap-3 relative z-10">
-              <div className="bg-white p-2 rounded-2xl text-primary shadow-[0_4px_15px_rgba(255,255,255,0.3)] shrink-0 border-2 border-white/50">
+              <div className="bg-white p-1.5 rounded-2xl text-primary shadow-[0_4px_15px_rgba(255,255,255,0.3)] shrink-0 border-2 border-white/50">
                 {appLogoUrl ? (
-                  <img src={appLogoUrl} alt="Logo" className="w-6 h-6 object-contain" />
+                  <img
+                    src={appLogoUrl}
+                    alt={appName}
+                    className="w-7 h-7 object-contain rounded-lg"
+                    onError={() => {
+                      if (!logoFailed) setLogoFailed(true);
+                    }}
+                  />
                 ) : (
                   <BookOpenText className="w-6 h-6" />
                 )}
@@ -240,19 +255,26 @@ function NavbarContent() {
         </SheetContent>
       </Sheet>
 
-      <Link href="/" className="flex items-center gap-2 sm:gap-3 group shrink min-w-0">
-        <div className="hidden sm:flex bg-white p-1 rounded-xl text-primary group-hover:scale-105 transition-transform items-center justify-center shadow-lg shrink-0">
+      <Link href="/" className="flex items-center gap-1.5 sm:gap-3 group shrink min-w-0 mr-1.5 sm:mr-3">
+        <div className="flex bg-white p-0.5 sm:p-1 rounded-lg sm:rounded-xl text-primary group-hover:scale-105 transition-transform items-center justify-center shadow-lg shrink-0 overflow-hidden">
           {appLogoUrl ? (
-            <img src={appLogoUrl} alt="Logo" className="w-10 h-10 object-contain" />
+            <img
+              src={appLogoUrl}
+              alt={appName}
+              className="w-8 h-8 sm:w-10 sm:h-10 object-contain rounded-md sm:rounded-lg"
+              onError={() => {
+                if (!logoFailed) setLogoFailed(true);
+              }}
+            />
           ) : (
-            <BookOpenText className="w-10 h-10" />
+            <BookOpenText className="w-7 h-7 sm:w-10 sm:h-10" />
           )}
         </div>
         <div className="flex flex-col min-w-0">
-          <h1 className="text-[15px] sm:text-[22px] md:text-[35px] font-black font-headline tracking-tighter drop-shadow-[0_4px_4px_rgba(0,0,0,1)] leading-tight text-white uppercase whitespace-nowrap">
+          <h1 className="text-[14px] sm:text-[22px] md:text-[32px] lg:text-[35px] font-black font-headline tracking-tight sm:tracking-tighter drop-shadow-[0_2px_3px_rgba(0,0,0,0.85)] sm:drop-shadow-[0_4px_4px_rgba(0,0,0,1)] leading-tight text-white uppercase whitespace-nowrap truncate">
             {appName}
           </h1>
-          <p className="text-[9px] md:text-xs font-bold text-yellow-400 italic leading-none mt-0.5 drop-shadow-[0_1px_1px_rgba(0,0,0,0.5)] whitespace-nowrap">
+          <p className="text-[8.5px] sm:text-[9px] md:text-xs font-bold text-yellow-400 italic leading-none mt-0.5 drop-shadow-[0_1px_1px_rgba(0,0,0,0.5)] whitespace-nowrap truncate">
             Smart learning, Bright Future.
           </p>
         </div>

@@ -1,13 +1,25 @@
 'use client';
 
 import React, { createContext, useContext, useState, ReactNode, useMemo, useEffect, useCallback } from 'react';
-import { getSchoolInfo, saveSchoolInfo, SchoolInfo, defaultSchoolInfo } from '@/lib/school-info';
+import { getSchoolInfo, saveSchoolInfo, SchoolInfo, defaultSchoolInfo, mergeSchoolInfo, APP_ICON_URL } from '@/lib/school-info';
 import { useFirestore } from '@/firebase';
 import { doc, onSnapshot, FirestoreError } from 'firebase/firestore';
 import { errorEmitter } from '@/firebase/error-emitter';
 import { FirestorePermissionError } from '@/firebase/errors';
-import { useAuth } from '@/hooks/useAuth';
 import { useLanguage } from '@/components/GoogleTranslateProvider';
+
+const cacheSchoolInfo = (info: SchoolInfo) => {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem('cached_school_info', JSON.stringify(info));
+  } catch {
+    // Huge base64 logoUrl can hit localStorage quota; still cache text fields with default logo fallback
+    try {
+      const compactInfo: SchoolInfo = { ...info, logoUrl: APP_ICON_URL };
+      localStorage.setItem('cached_school_info', JSON.stringify(compactInfo));
+    } catch {}
+  }
+};
 
 type SchoolInfoContextType = {
   schoolInfo: SchoolInfo;
@@ -19,64 +31,52 @@ const SchoolInfoContext = createContext<SchoolInfoContextType | undefined>(undef
 
 export function SchoolInfoProvider({ children }: { children: ReactNode }) {
   const db = useFirestore();
-  const { user } = useAuth();
   const { currentLang } = useLanguage();
   const [schoolInfo, setSchoolInfo] = useState<SchoolInfo>(defaultSchoolInfo);
   const [isLoading, setIsLoading] = useState(true);
 
   useEffect(() => {
-    if (!db) {
-        setIsLoading(false);
-        return;
-    };
-
     // 1. Initial load from localStorage cache if available
     if (typeof window !== 'undefined') {
       try {
         const cached = localStorage.getItem('cached_school_info');
         if (cached) {
-          const parsed = JSON.parse(cached);
-          if (parsed && (parsed.name || parsed.logoUrl)) {
-            if (!parsed.phone || parsed.phone.includes('01717576') || parsed.phone.includes('০১৭১৭৫৭৬')) {
-              parsed.phone = '০১৭৪০০৮৪১৫৪, ০১৫১৬৩২১৭২৫';
-            }
-            setSchoolInfo(prev => ({ ...prev, ...parsed }));
+          const parsed = JSON.parse(cached) as Partial<SchoolInfo>;
+          if (parsed && (parsed.name || parsed.logoUrl || parsed.address || parsed.eiin)) {
+            setSchoolInfo(prev => mergeSchoolInfo(prev, parsed));
             setIsLoading(false);
           }
         }
       } catch (e) {}
     }
 
+    if (!db) {
+        setIsLoading(false);
+        return;
+    };
+
     const docRef = doc(db, 'school', 'info');
     const unsubscribe = onSnapshot(docRef, (docSnap) => {
         if (docSnap.exists()) {
-            const data = docSnap.data();
+            const data = docSnap.data() as Partial<SchoolInfo>;
             // Only update if there is actual meaningful data so we never overwrite with blanks
             if (data && (data.name || data.logoUrl || data.address || data.eiin)) {
-              const fullInfo = { ...defaultSchoolInfo, ...data } as SchoolInfo;
-              if (!fullInfo.phone || fullInfo.phone.includes('01717576') || fullInfo.phone.includes('০১৭১৭৫৭৬')) {
-                fullInfo.phone = '০১৭৪০০৮৪১৫৪, ০১৫১৬৩২১৭২৫';
-              }
+              const fullInfo = mergeSchoolInfo(defaultSchoolInfo, data);
               setSchoolInfo(fullInfo);
-              if (typeof window !== 'undefined') {
-                try { localStorage.setItem('cached_school_info', JSON.stringify(fullInfo)); } catch (e) {}
-              }
+              cacheSchoolInfo(fullInfo);
             }
         }
         setIsLoading(false);
     }, async (error: FirestoreError) => {
-        // Fallback to cache on quota/network error, never clear out logo or name!
+        // Fallback to cache/defaults on quota/network error, never clear out logo or name!
         console.warn("School info snapshot warning:", error.message || error.code);
         if (typeof window !== 'undefined') {
           try {
             const cached = localStorage.getItem('cached_school_info');
             if (cached) {
-              const parsed = JSON.parse(cached);
-              if (parsed && (parsed.name || parsed.logoUrl)) {
-                if (!parsed.phone || parsed.phone.includes('01717576') || parsed.phone.includes('০১৭১৭৫৭৬')) {
-                  parsed.phone = '০১৭৪০০৮৪১৫৪, ০১৫১৬৩২১৭২৫';
-                }
-                setSchoolInfo(prev => ({ ...prev, ...parsed }));
+              const parsed = JSON.parse(cached) as Partial<SchoolInfo>;
+              if (parsed && (parsed.name || parsed.logoUrl || parsed.address || parsed.eiin)) {
+                setSchoolInfo(prev => mergeSchoolInfo(prev, parsed));
               }
             }
           } catch (e) {}
@@ -85,13 +85,11 @@ export function SchoolInfoProvider({ children }: { children: ReactNode }) {
     });
 
     return () => unsubscribe();
-  }, [db, user]);
+  }, [db]);
 
   const updateSchoolInfo = useCallback(async (newInfo: Partial<SchoolInfo>) => {
     const updatedInfo = { ...schoolInfo, ...newInfo };
-    if (typeof window !== 'undefined') {
-      try { localStorage.setItem('cached_school_info', JSON.stringify(updatedInfo)); } catch (e) {}
-    }
+    cacheSchoolInfo(updatedInfo);
     setSchoolInfo(updatedInfo);
     if (!db) return Promise.reject("Firestore not initialized");
     return saveSchoolInfo(db, updatedInfo);

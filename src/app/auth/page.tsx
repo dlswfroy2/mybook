@@ -74,6 +74,7 @@ import {
 import Image from 'next/image';
 import { cn } from '@/lib/utils';
 import { useSchoolInfo } from '@/context/SchoolInfoContext';
+import { APP_ICON_URL, defaultSchoolInfo } from '@/lib/school-info';
 import { availablePermissions, defaultPermissions } from '@/lib/permissions';
 import { studentFromDoc, getStudentPlaceholderImage, sanitizePhotoUrl } from '@/lib/student-data';
 import { getExams, Exam } from '@/lib/exam-data';
@@ -390,8 +391,8 @@ export default function AuthPage() {
     getResultPublicationConfig(db).then(setPubConfig).catch(console.error);
   }, [db]);
 
-  const appName = schoolInfo?.name || '';
-  const appLogoUrl = schoolInfo?.logoUrl || '';
+  const appName = schoolInfo?.name?.trim() || defaultSchoolInfo.name;
+  const appLogoUrl = schoolInfo?.logoUrl?.trim() || APP_ICON_URL;
 
   const [scrollingNotices, setScrollingNotices] = useState<any[]>([]);
 
