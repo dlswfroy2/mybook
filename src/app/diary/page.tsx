@@ -1311,6 +1311,20 @@ export default function TeacherDiaryPage() {
                     </SelectContent>
                   </Select>
                 </div>
+                <div className="p-4 bg-slate-50 border-t-2 border-black sm:hidden">
+                  <label className="block text-xs font-black text-indigo-700 uppercase mb-2 tracking-wider">মাস</label>
+                  <Select value={routineMonthFilter} onValueChange={setRoutineMonthFilter}>
+                    <SelectTrigger className="font-bold h-12 border-2 border-black bg-white ring-offset-0 focus:ring-0">
+                      <SelectValue placeholder="সব মাস" />
+                    </SelectTrigger>
+                    <SelectContent className="border-2 border-black font-kalpurush">
+                      <SelectItem value="all" className="font-bold">সব মাস</SelectItem>
+                      {MONTHS_BN.map(m => (
+                        <SelectItem key={m.id} value={m.id} className="font-bold">{m.name}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
               </div>
 
               {formData.classId && subjectsList.length > 0 && (() => {
@@ -1437,7 +1451,7 @@ export default function TeacherDiaryPage() {
                     </div>
                     <div className="flex flex-col sm:flex-row sm:items-center gap-2 w-full sm:w-auto">
                       <Select value={routineMonthFilter} onValueChange={setRoutineMonthFilter}>
-                        <SelectTrigger className="w-full sm:w-40 h-9 sm:h-8 rounded-lg text-xs font-bold bg-white border-2 border-indigo-400">
+                        <SelectTrigger className="hidden sm:flex w-full sm:w-40 h-9 sm:h-8 rounded-lg text-xs font-bold bg-white border-2 border-indigo-400">
                           <SelectValue placeholder="সব মাস" />
                         </SelectTrigger>
                         <SelectContent className="font-kalpurush border-2 border-black">
