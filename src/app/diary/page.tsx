@@ -3062,16 +3062,6 @@ const extractImportantChaptersFromAiText = (aiText: string): {
                             <div className="space-y-1 sm:space-y-2 print:space-y-0.5 min-w-0">
                               <div className="flex flex-wrap items-center gap-1 sm:gap-2 print:gap-1">
                                 <h4 className="font-black text-[10px] sm:text-base print:text-[10.5px] text-foreground leading-tight break-words">{entry.topic}</h4>
-                                {entry.entryType && ENTRY_TYPE_META[entry.entryType as EntryType] && (
-                                  <Badge className={cn("text-[8px] sm:text-[10px] font-black px-1 py-0 sm:px-1.5 sm:py-0.5 leading-tight print:hidden", ENTRY_TYPE_META[entry.entryType as EntryType].badgeClass)}>
-                                    {ENTRY_TYPE_META[entry.entryType as EntryType].label}
-                                  </Badge>
-                                )}
-                                {entry.chapterStatus && CHAPTER_STATUS_META[entry.chapterStatus as ChapterStatus] && (
-                                  <Badge variant="outline" className={cn("text-[8px] sm:text-[10px] font-black px-1 py-0 sm:px-2.5 sm:py-0.5 leading-tight print:hidden", CHAPTER_STATUS_META[entry.chapterStatus as ChapterStatus].badgeClass)}>
-                                    {CHAPTER_STATUS_META[entry.chapterStatus as ChapterStatus].label}
-                                  </Badge>
-                                )}
                               </div>
                               {entry.coveredPortion && (
                                 <p className={cn("text-[8.5px] sm:text-xs print:text-[9px] font-black inline-block px-1 py-0 sm:px-2 sm:py-0.5 print:px-1 print:py-0 rounded print:leading-tight border break-words max-w-full", isWeeklyExamRow ? "text-emerald-950 bg-emerald-200/70 border-emerald-400" : "text-indigo-800 bg-indigo-50 border-indigo-200")}>
