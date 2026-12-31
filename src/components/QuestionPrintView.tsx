@@ -4556,7 +4556,7 @@ export function QuestionPrintView({
 
       {/* ── Save & PDF Settings Dialog ── */}
       <Dialog open={saveModalOpen} onOpenChange={setSaveModalOpen}>
-        <DialogContent className="font-kalpurush max-w-lg flex flex-col overflow-hidden bg-white border-2 border-indigo-200 shadow-2xl p-4 sm:p-5 z-[120]" style={{ maxHeight: 'calc(100vh - 96px)' }}>
+        <DialogContent className="font-kalpurush max-w-lg flex flex-col overflow-hidden bg-white border-2 border-indigo-200 shadow-2xl p-4 sm:p-5 z-[160]" style={{ maxHeight: 'calc(100vh - 96px)' }}>
           <DialogHeader className="shrink-0 pb-2 border-b">
             <DialogTitle className="text-base sm:text-lg font-black flex items-center gap-2 text-indigo-950">
               <Save className="w-5 h-5 text-indigo-600" /> প্রশ্নপত্র সংরক্ষণ ও PDF তৈরি

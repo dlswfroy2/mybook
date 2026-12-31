@@ -273,7 +273,7 @@ function CreateQuestionContent() {
   const [aiAssistantOpen, setAiAssistantOpen] = useState(false);
   const [aiAssistantPrompt, setAiAssistantPrompt] = useState('');
   const [aiAssistantClassId, setAiAssistantClassId] = useState<string>('9');
-  const [aiAssistantSubject, setAiAssistantSubject] = useState<string>('পদার্থবিজ্ঞান');
+  const [aiAssistantSubject, setAiAssistantSubject] = useState<string>('পদার্থ');
   const [aiAssistantChapter, setAiAssistantChapter] = useState<string>('');
   const [aiAssistantDifficulty, setAiAssistantDifficulty] = useState<'easy' | 'medium' | 'hard' | 'mixed'>('mixed');
   const [aiAssistantDifficultyLevels, setAiAssistantDifficultyLevels] = useState<Array<'easy' | 'medium' | 'hard'>>([]);
@@ -445,8 +445,23 @@ function CreateQuestionContent() {
   }, [aiIncludeDiagrams, isPaperLanguageSubject, aiDiagramTypes, aiDiagramCounts]);
 
   const handleOpenAiAssistant = useCallback(() => {
-    setAiAssistantClassId(meta.classId || '9');
-    setAiAssistantSubject(meta.subject || 'পদার্থবিজ্ঞান');
+    const targetClassId = meta.classId || '9';
+    const availableSubjects = getSubjectsForClass(targetClassId);
+    const rawSubject = (meta.subject || '').trim();
+    let resolvedSubject = rawSubject;
+    if (!availableSubjects.includes(resolvedSubject)) {
+      if (resolvedSubject === 'পদার্থবিজ্ঞান' && availableSubjects.includes('পদার্থ')) {
+        resolvedSubject = 'পদার্থ';
+      } else if (resolvedSubject === 'জীববিজ্ঞান' && availableSubjects.includes('জীব বিজ্ঞান')) {
+        resolvedSubject = 'জীব বিজ্ঞান';
+      } else {
+        resolvedSubject = availableSubjects.includes('পদার্থ')
+          ? 'পদার্থ'
+          : (availableSubjects[0] || '');
+      }
+    }
+    setAiAssistantClassId(targetClassId);
+    setAiAssistantSubject(resolvedSubject);
     setAiAssistantChapter(meta.chapter || '');
     setAiAssistantOpen(true);
   }, [meta.classId, meta.subject, meta.chapter]);
@@ -2997,7 +3012,7 @@ function CreateQuestionContent() {
 
         {/* ── Dialog 2: AI Multi-type & Difficulty Assistant Modal ── */}
         <Dialog open={aiAssistantOpen} onOpenChange={setAiAssistantOpen}>
-          <DialogContent className="font-kalpurush max-w-2xl flex flex-col overflow-hidden bg-white border-2 border-purple-200 p-4 sm:p-5 z-[120]" style={{ maxHeight: 'calc(100vh - 110px)' }}>
+          <DialogContent className="font-kalpurush max-w-2xl flex flex-col overflow-hidden bg-white border-2 border-purple-200 p-4 sm:p-5 z-[160]" style={{ maxHeight: 'calc(100vh - 110px)' }}>
             <DialogHeader className="shrink-0 border-b pb-2.5">
               <DialogTitle className="text-lg font-black flex items-center gap-2 text-purple-950">
                 <Sparkles className="h-5 w-5 text-amber-500 animate-spin" /> AI সহকারী — উন্নত প্রশ্নমালা ও মান নিয়ন্ত্রণ
@@ -3025,7 +3040,7 @@ function CreateQuestionContent() {
                     }}
                   >
                     <SelectTrigger className="h-9 font-bold text-xs bg-slate-50 border-purple-200"><SelectValue /></SelectTrigger>
-                    <SelectContent className="z-[160]">
+                    <SelectContent className="z-[200]">
                       {CLASSES.map((c) => (
                         <SelectItem key={c.id} value={c.id} className="font-bold text-xs">{c.label} শ্রেণি</SelectItem>
                       ))}
@@ -3043,7 +3058,7 @@ function CreateQuestionContent() {
                     }}
                   >
                     <SelectTrigger className="h-9 font-bold text-xs bg-slate-50 border-purple-200"><SelectValue /></SelectTrigger>
-                    <SelectContent className="z-[160]">
+                    <SelectContent className="z-[200]">
                       {getSubjectsForClass(aiAssistantClassId).map((s) => (
                         <SelectItem key={s} value={s} className="font-bold text-xs">{s}</SelectItem>
                       ))}
@@ -3192,7 +3207,7 @@ function CreateQuestionContent() {
                         onValueChange={(val: any) => setAiAssistantShortStyle(val)}
                       >
                         <SelectTrigger className="h-8 font-bold text-xs bg-purple-50 border-purple-300"><SelectValue /></SelectTrigger>
-                        <SelectContent className="z-[160]">
+                        <SelectContent className="z-[200]">
                           <SelectItem value="definition" className="font-bold text-xs">📘 শুধু সংজ্ঞামূলক (সংজ্ঞা / কী / কাকে বলে)</SelectItem>
                           <SelectItem value="explanatory" className="font-bold text-xs">📙 শুধু ব্যাখ্যামূলক (কেন / কীভাবে / ব্যাখ্যা কর)</SelectItem>
                           <SelectItem value="both" className="font-bold text-xs">📗 উভয় (সংজ্ঞামূলক ও ব্যাখ্যামূলক মিশ্র)</SelectItem>
@@ -4273,7 +4288,7 @@ function CreateQuestionContent() {
 
       {/* Canvas Clear Confirmation Dialog (asks whether to save before clearing) */}
       <Dialog open={clearConfirmOpen} onOpenChange={setClearConfirmOpen}>
-        <DialogContent className="font-kalpurush max-w-md bg-white border-2 border-rose-200 z-[110]">
+        <DialogContent className="font-kalpurush max-w-md bg-white border-2 border-rose-200 z-[160]">
           <DialogHeader>
             <DialogTitle className="text-base font-black text-rose-900 flex items-center gap-2">
               <Trash2 className="w-5 h-5 text-rose-600" /> ক্যানভাসের লেখা ক্লিয়ার করবেন?

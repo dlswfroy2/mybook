@@ -3023,7 +3023,7 @@ export default function QuestionBankPage() {
 
         {/* Save Final PDF to Library Dialog (never opens in editor) */}
         <Dialog open={savePdfModalOpen} onOpenChange={setSavePdfModalOpen}>
-          <DialogContent className="max-w-md font-kalpurush bg-white border-2 border-amber-200 z-[110]">
+          <DialogContent className="max-w-md font-kalpurush bg-white border-2 border-amber-200 z-[160]">
             <DialogHeader>
               <DialogTitle className="text-base font-black flex items-center gap-2 text-amber-950">
                 <Save className="w-5 h-5 text-amber-600" /> লাইব্রেরিতে PDF ফাইল হিসেবে সেভ করুন
@@ -3877,7 +3877,7 @@ export default function QuestionBankPage() {
 
       {/* ── POPUP MODAL: BOARD EXAM CONFIGURATION (বোর্ড সেটআপ ও বিভাগ নির্ধারণ) ── */}
       <Dialog open={setupModalOpen} onOpenChange={setSetupModalOpen}>
-        <DialogContent className="max-w-xl font-kalpurush bg-white border-2 border-indigo-200 max-h-[calc(100vh-150px)] top-[calc(50%+12px)] z-[110] overflow-y-auto">
+        <DialogContent className="max-w-xl font-kalpurush bg-white border-2 border-indigo-200 max-h-[calc(100vh-150px)] top-[calc(50%+12px)] z-[160] overflow-y-auto">
           <DialogHeader>
             <DialogTitle className="text-base font-black flex items-center gap-2 text-indigo-950 border-b pb-2">
               <Settings2 className="w-5 h-5 text-indigo-600" /> বোর্ড প্রশ্নপত্র প্রস্তুত ও বিভাগীয় সেটআপ
@@ -4542,7 +4542,7 @@ export default function QuestionBankPage() {
 
       {/* ── POPUP MODAL: PREPARED QUESTIONS PREVIEW, SINGLE-QUESTION EDIT & ADD NEW ── */}
       <Dialog open={preparedModalOpen} onOpenChange={(v) => { setPreparedModalOpen(v); if (!v) setEditingPreparedId(null); }}>
-        <DialogContent className="max-w-5xl font-kalpurush bg-white border-2 border-emerald-200 max-h-[calc(100vh-150px)] top-[calc(50%+12px)] z-[110] flex flex-col p-0 overflow-hidden">
+        <DialogContent className="max-w-5xl font-kalpurush bg-white border-2 border-emerald-200 max-h-[calc(100vh-150px)] top-[calc(50%+12px)] z-[160] flex flex-col p-0 overflow-hidden">
           <DialogHeader className="px-5 py-3.5 bg-gradient-to-r from-emerald-50 to-indigo-50 border-b border-emerald-200 shrink-0">
             <div className="flex flex-wrap items-center justify-between gap-2 pr-6">
               <div>

@@ -1676,7 +1676,7 @@ export function AnswerSheetAiDialog({
   return (
     <>
       <Dialog open={open} onOpenChange={(v) => { if (!isSolving) onOpenChange(v); }}>
-        <DialogContent className="w-[calc(100vw-16px)] sm:w-[94vw] max-w-4xl top-[54%] sm:top-[calc(50%+34px)] max-h-[82vh] sm:max-h-[calc(100vh-105px)] overflow-y-auto overflow-x-hidden font-kalpurush bg-white p-3 sm:p-6 z-[110]">
+        <DialogContent className="w-[calc(100vw-16px)] sm:w-[94vw] max-w-4xl top-[54%] sm:top-[calc(50%+34px)] max-h-[82vh] sm:max-h-[calc(100vh-105px)] overflow-y-auto overflow-x-hidden font-kalpurush bg-white p-3 sm:p-6 z-[160]">
           <DialogHeader className="border-b pb-3 min-w-0">
             <DialogTitle className="text-sm sm:text-lg font-black flex items-center gap-2 text-indigo-950 pr-6 leading-snug">
               <Sparkles className="w-4 h-4 sm:w-5 sm:h-5 text-amber-500 shrink-0" />
