@@ -171,6 +171,9 @@ export default function TeacherDiaryPage() {
   const [classSubjectsPopupOpen, setClassSubjectsPopupOpen] = useState(false);
   const [routineDatesPopupOpen, setRoutineDatesPopupOpen] = useState(false);
   const [chapterProgressPopupOpen, setChapterProgressPopupOpen] = useState(false);
+  const [importantChaptersPopupOpen, setImportantChaptersPopupOpen] = useState(false);
+  const [importantChaptersLoading, setImportantChaptersLoading] = useState(false);
+  const [importantChaptersCache, setImportantChaptersCache] = useState<Record<string, string>>({});
 
   const [formData, setFormData] = useState<{
     date: string;
@@ -944,6 +947,154 @@ export default function TeacherDiaryPage() {
     });
   };
 
+const fetchImportantChaptersAi = async (forceRefresh = false) => {
+    if (!formData.classId || !formData.subject) return;
+    const cacheKey = `${formData.classId}::${formData.subject}`;
+    setImportantChaptersPopupOpen(true);
+    if (!forceRefresh && importantChaptersCache[cacheKey]) return;
+
+    setImportantChaptersLoading(true);
+    try {
+      const classLabel = CLASSES.find(c => c.id === formData.classId)?.label || formData.classId;
+      const chapText = chaptersList.length > 0 ? `\nপাঠ্যবইয়ের অধ্যায় তালিকা: ${chaptersList.join(', ')}` : '';
+      const res = await runUniversalAi({
+        query: `বাংলাদেশ NCTB বোর্ড পরীক্ষার বিগত বছরের প্রশ্ন বিশ্লেষণের ভিত্তিতে ${classLabel} শ্রেণির "${formData.subject}" বিষয়ের সবচেয়ে গুরুত্বপূর্ণ অধ্যায়গুলোর তালিকা তৈরি করে দাও।${chapText}\n\nনির্দেশনা:\n১. গুরুত্ব অনুযায়ী অধ্যায়গুলোকে (★★★ অতি গুরুত্বপূর্ণ / বোর্ডে কমন, ★★ গুরুত্বপূর্ণ, ★ সহায়ক) ভাগ করে ক্রমানুসারে সাজাও।\n২. প্রতিটি গুরুত্বপূর্ণ অধ্যায়ের পাশে কেন গুরুত্বপূর্ণ এবং কোন টপিক থেকে সৃজনশীল (CQ) ও বহুনির্বাচনি (MCQ) প্রশ্ন বেশি আসে তা সংক্ষেপে ১-২ লাইনে লেখো।\n৩. সহজ, পরিষ্কার বাংলায় পয়েন্ট আকারে দাও।`,
+        academicYear: routineYearFilter !== 'all' ? routineYearFilter : (academicYear || '2026'),
+        institutionName: 'টপ গ্রেড টিউটোরিয়ালস',
+      });
+      const replyText = (res?.response || '').trim();
+      if (replyText) {
+        setImportantChaptersCache(prev => ({ ...prev, [cacheKey]: replyText }));
+      } else {
+        toast({ variant: 'destructive', title: 'তথ্য পাওয়া যায়নি', description: 'AI থেকে উত্তর পাওয়া যায়নি। আবার চেষ্টা করুন।' });
+      }
+    } catch {
+      toast({ variant: 'destructive', title: 'ত্রুটি', description: 'গুরুত্বপূর্ণ অধ্যায় বিশ্লেষণে সমস্যা হয়েছে।' });
+    } finally {
+      setImportantChaptersLoading(false);
+    }
+  };
+
+const extractImportantChaptersFromAiText = (aiText: string): {
+    veryImportant: string[];
+    important: string[];
+    rest: string[];
+    orderedAll: string[];
+  } => {
+    if (!aiText || chaptersList.length === 0) {
+      return { veryImportant: [], important: [], rest: [], orderedAll: [] };
+    }
+
+    const genericPrefixes = new Set(['গদ্য', 'কবিতা', 'সহপাঠ', 'উপন্যাস', 'নাটক', 'grammar', 'composition', 'reading', 'writing']);
+    const findChaptersInSegment = (seg: string): string[] => {
+      if (!seg) return [];
+      const found: Array<{ ch: string; idx: number }> = [];
+      chaptersList.forEach(ch => {
+        const idxFull = seg.indexOf(ch);
+        if (idxFull >= 0) {
+          found.push({ ch, idx: idxFull });
+          return;
+        }
+        const colonIdx = ch.indexOf(':');
+        if (colonIdx > 0) {
+          const titlePart = ch.slice(colonIdx + 1).trim();
+          if (titlePart.length >= 3) {
+            const idxTitle = seg.indexOf(titlePart);
+            if (idxTitle >= 0) {
+              found.push({ ch, idx: idxTitle });
+              return;
+            }
+          }
+          const prefix = ch.slice(0, colonIdx).trim();
+          if (prefix.length >= 4 && !genericPrefixes.has(prefix.toLowerCase())) {
+            const idxPrefix = seg.indexOf(prefix);
+            if (idxPrefix >= 0) found.push({ ch, idx: idxPrefix });
+          }
+        }
+      });
+      return found.sort((a, b) => a.idx - b.idx).map(item => item.ch);
+    };
+
+    const idxVery = aiText.search(/(?:★★★|অতি\s*গুরুত্বপূর্ণ)/);
+    const idxImp = aiText.search(/(?:(?<!★)★★(?!★)|(?<!অতি\s)গুরুত্বপূর্ণ\s*অধ্যায়\s*\(★★|\*\*গুরুত্বপূর্ণ\s*\(★★)/);
+    const idxHelper = aiText.search(/(?:(?<!★)★(?!★)|সহায়ক\s*অধ্যায়)/);
+
+    const cutPoints = [
+      idxVery >= 0 ? { tier: 'very' as const, idx: idxVery } : null,
+      idxImp >= 0 ? { tier: 'imp' as const, idx: idxImp } : null,
+      idxHelper >= 0 ? { tier: 'helper' as const, idx: idxHelper } : null,
+    ]
+      .filter((x): x is { tier: 'very' | 'imp' | 'helper'; idx: number } => Boolean(x))
+      .sort((a, b) => a.idx - b.idx);
+
+    const used = new Set<string>();
+    const veryImportant: string[] = [];
+    const important: string[] = [];
+    const helperList: string[] = [];
+
+    if (cutPoints.length > 0) {
+      cutPoints.forEach((pt, i) => {
+        const nextIdx = i + 1 < cutPoints.length ? cutPoints[i + 1].idx : aiText.length;
+        const segment = aiText.slice(pt.idx, nextIdx);
+        const matches = findChaptersInSegment(segment);
+        matches.forEach(ch => {
+          if (used.has(ch)) return;
+          used.add(ch);
+          if (pt.tier === 'very') veryImportant.push(ch);
+          else if (pt.tier === 'imp') important.push(ch);
+          else helperList.push(ch);
+        });
+      });
+    } else {
+      findChaptersInSegment(aiText).forEach(ch => {
+        if (!used.has(ch)) {
+          used.add(ch);
+          veryImportant.push(ch);
+        }
+      });
+    }
+
+    const remainingTextbook = chaptersList.filter(ch => !used.has(ch));
+    const rest = [...helperList, ...remainingTextbook];
+    const orderedAll = [...veryImportant, ...important, ...rest];
+    return { veryImportant, important, rest, orderedAll };
+  };
+
+  const applyImportantChaptersToPlan = (chosenChapters: string[]) => {
+    if (chosenChapters.length === 0) {
+      toast({ variant: 'destructive', title: 'অধ্যায় পাওয়া যায়নি', description: 'অন্তত একটি গুরুত্বপূর্ণ অধ্যায় নির্বাচন করুন।' });
+      return;
+    }
+    if (visiblePlanRows.length === 0) {
+      toast({ variant: 'destructive', title: 'কোনো ক্লাস সারি নেই', description: 'আগে রুটিন অনুযায়ী মাস ও সাল নির্বাচন করে তারিখগুলো আনুন।' });
+      return;
+    }
+    const targetIds = new Map<string, string>();
+    const totalRows = visiblePlanRows.length;
+    const totalCh = chosenChapters.length;
+    visiblePlanRows.forEach((r, idx) => {
+      const chIdx = totalRows >= totalCh
+        ? Math.min(totalCh - 1, Math.floor((idx * totalCh) / totalRows))
+        : idx % totalCh;
+      targetIds.set(r.id, chosenChapters[chIdx]);
+    });
+
+    setPlanRows(prev => prev.map(r => {
+      const assignedCh = targetIds.get(r.id);
+      if (!assignedCh) return r;
+      return {
+        ...r,
+        topic: assignedCh,
+        lessonTypes: r.lessonTypes && r.lessonTypes.length > 0 ? r.lessonTypes : ['সম্পূর্ণ অধ্যায় আলোচনা'],
+      };
+    }));
+    setImportantChaptersPopupOpen(false);
+    toast({
+      title: 'অটো পরিকল্পনা সেট হয়েছে ✓',
+      description: `${toBengaliNumber(totalRows)}টি ক্লাসে ${toBengaliNumber(Math.min(totalRows, totalCh))}টি গুরুত্বপূর্ণ অধ্যায় বণ্টন করা হয়েছে।`,
+    });
+  };
+
   const visiblePlanRows = useMemo(() => {
     const monthRoutineDateSet = routineMonthFilter !== 'all'
       ? new Set(selectedMonthRoutineDates.map(d => d.date))
@@ -1426,12 +1577,24 @@ export default function TeacherDiaryPage() {
                       </Button>
                     );
                   })()}
+
+                  {formData.subject && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => fetchImportantChaptersAi(false)}
+                      className="h-9 px-3 rounded-lg border-2 border-amber-500 bg-amber-50 hover:bg-amber-100 text-amber-950 font-black text-xs gap-1.5 shadow-2xs"
+                    >
+                      <Sparkles className="w-4 h-4 text-amber-600 shrink-0" />
+                      <span>গুরুত্বপূর্ণ অধ্যায় (AI)</span>
+                    </Button>
+                  )}
                 </div>
               )}
 
               {/* Popup 1: Class Subject Status */}
               <Dialog open={classSubjectsPopupOpen} onOpenChange={setClassSubjectsPopupOpen}>
-                <DialogContent className="max-w-3xl max-h-[85vh] overflow-y-auto font-kalpurush border-2 border-black">
+                <DialogContent className="max-w-3xl max-h-[78vh] overflow-y-auto font-kalpurush border-2 border-black z-[160]">
                   <DialogHeader className="border-b pb-2">
                     <DialogTitle className="text-base font-black text-slate-900">
                       {CLASSES.find(c => c.id === formData.classId)?.label} শ্রেণির বিষয়ের অবস্থা ({routineMonthFilter === 'all' ? 'সকল মাস' : (MONTHS_BN.find(m => m.id === routineMonthFilter)?.name || '')})
@@ -1527,7 +1690,7 @@ export default function TeacherDiaryPage() {
 
               {/* Popup 2: Routine Dates */}
               <Dialog open={routineDatesPopupOpen} onOpenChange={setRoutineDatesPopupOpen}>
-                <DialogContent className="max-w-3xl max-h-[85vh] overflow-y-auto font-kalpurush border-2 border-black">
+                <DialogContent className="max-w-3xl max-h-[78vh] overflow-y-auto font-kalpurush border-2 border-black z-[160]">
                   <DialogHeader className="border-b pb-2">
                     <DialogTitle className="text-base font-black text-indigo-900 flex items-center justify-between gap-2 flex-wrap pr-6">
                       <span className="flex items-center gap-2">
@@ -1617,9 +1780,98 @@ export default function TeacherDiaryPage() {
                 </DialogContent>
               </Dialog>
 
+{/* Popup 4: AI Important Chapters */}
+              <Dialog open={importantChaptersPopupOpen} onOpenChange={setImportantChaptersPopupOpen}>
+                <DialogContent className="max-w-2xl max-h-[78vh] overflow-y-auto font-kalpurush border-2 border-black z-[160]">
+                  <DialogHeader className="border-b pb-2">
+                    <DialogTitle className="text-base font-black text-amber-950 flex items-center justify-between gap-2 flex-wrap pr-6">
+                      <span className="flex items-center gap-2">
+                        <Sparkles className="w-4 h-4 text-amber-600" />
+                        গুরুত্বপূর্ণ অধ্যায়ের তালিকা — {CLASSES.find(c => c.id === formData.classId)?.label} শ্রেণি ({formData.subject})
+                      </span>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={importantChaptersLoading}
+                        onClick={() => fetchImportantChaptersAi(true)}
+                        className="h-7 px-2.5 text-[11px] font-black border-amber-400 bg-amber-50 hover:bg-amber-100 text-amber-900"
+                      >
+                        {importantChaptersLoading ? 'বিশ্লেষণ চলছে...' : '🔄 পুনরায় বিশ্লেষণ'}
+                      </Button>
+                    </DialogTitle>
+                  </DialogHeader>
+                  <div className="pt-2">
+                    {importantChaptersLoading ? (
+                      <div className="py-10 flex flex-col items-center justify-center gap-3 text-amber-900">
+                        <Loader2 className="w-8 h-8 animate-spin text-amber-600" />
+                        <p className="text-xs font-black">AI বোর্ড প্রশ্ন বিশ্লেষণ করে গুরুত্বপূর্ণ অধ্যায়গুলোর তালিকা তৈরি করছে...</p>
+                      </div>
+                    ) : importantChaptersCache[`${formData.classId}::${formData.subject}`] ? (() => {
+                      const aiRaw = importantChaptersCache[`${formData.classId}::${formData.subject}`];
+                      const { veryImportant, important, rest, orderedAll } = extractImportantChaptersFromAiText(aiRaw);
+                      const cleanDisplay = aiRaw.replace(/\*\*/g, '');
+                      return (
+                        <div className="space-y-3">
+                          {orderedAll.length > 0 && (
+                            <div className="p-3 rounded-xl bg-indigo-50 border-2 border-indigo-300 space-y-2.5">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <span className="text-xs font-black text-indigo-950">
+                                  🎯 অগ্রাধিকার ক্রম অনুযায়ী ({toBengaliNumber(orderedAll.length)}টি অধ্যায়)
+                                </span>
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  onClick={() => applyImportantChaptersToPlan(orderedAll)}
+                                  className="h-8 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-black text-xs border-2 border-indigo-900 shadow-xs gap-1.5"
+                                >
+                                  <Sparkles className="w-3.5 h-3.5" />
+                                  এগুলো দিয়ে অটো পরিকল্পনা সেট করুন
+                                </Button>
+                              </div>
+                              <div className="space-y-1.5 text-[11px] max-h-48 overflow-y-auto pr-1">
+                                {veryImportant.length > 0 && (
+                                  <div className="flex flex-wrap items-center gap-1">
+                                    <span className="font-black text-rose-800 mr-1">১. অতি গুরুত্বপূর্ণ:</span>
+                                    {veryImportant.map(ch => (
+                                      <span key={ch} className="px-2 py-0.5 rounded-md bg-rose-50 border border-rose-300 font-bold text-rose-900">★★★ {ch}</span>
+                                    ))}
+                                  </div>
+                                )}
+                                {important.length > 0 && (
+                                  <div className="flex flex-wrap items-center gap-1">
+                                    <span className="font-black text-amber-800 mr-1">২. গুরুত্বপূর্ণ:</span>
+                                    {important.map(ch => (
+                                      <span key={ch} className="px-2 py-0.5 rounded-md bg-amber-50 border border-amber-300 font-bold text-amber-900">★★ {ch}</span>
+                                    ))}
+                                  </div>
+                                )}
+                                {rest.length > 0 && (
+                                  <div className="flex flex-wrap items-center gap-1">
+                                    <span className="font-black text-slate-700 mr-1">৩. বাকিগুলো:</span>
+                                    {rest.map(ch => (
+                                      <span key={ch} className="px-2 py-0.5 rounded-md bg-white border border-slate-300 font-bold text-slate-800">• {ch}</span>
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                          )}
+                          <div className="p-3.5 rounded-xl bg-amber-50/50 border border-amber-200 text-xs sm:text-[13px] font-medium text-slate-900 leading-relaxed whitespace-pre-wrap">
+                            {cleanDisplay}
+                          </div>
+                        </div>
+                      );
+                    })() : (
+                      <p className="text-xs font-bold text-slate-500 text-center py-6">তালিকা লোড করতে "পুনরায় বিশ্লেষণ" বাটনে ক্লিক করুন।</p>
+                    )}
+                  </div>
+                </DialogContent>
+              </Dialog>
+
               {/* Popup 3: Chapter Lesson & Exam Progress */}
               <Dialog open={chapterProgressPopupOpen} onOpenChange={setChapterProgressPopupOpen}>
-                <DialogContent className="max-w-3xl max-h-[85vh] overflow-y-auto font-kalpurush border-2 border-black">
+                <DialogContent className="max-w-3xl max-h-[78vh] overflow-y-auto font-kalpurush border-2 border-black z-[160]">
                   <DialogHeader className="border-b pb-2">
                     <DialogTitle className="text-base font-black text-slate-900 flex items-center gap-2">
                       <BookOpen className="w-4 h-4 text-indigo-600" />
@@ -2674,8 +2926,8 @@ export default function TeacherDiaryPage() {
                               )}
                               {Array.isArray(entry.lessonTypes) && entry.lessonTypes.length > 0 && (
                                 <div className="flex flex-wrap gap-1 print:gap-0.5">
-                                  {entry.lessonTypes.map((lt: string) => (
-                                    <span key={lt} className="text-[10px] print:text-[8.5px] font-black px-2 py-0.5 print:px-1 print:py-0 rounded bg-slate-100 text-slate-800 border border-slate-300 print:leading-tight">
+                                  {Array.from(new Set(entry.lessonTypes as string[])).map((lt: string, ltIdx: number) => (
+                                    <span key={`${lt}-${ltIdx}`} className="text-[10px] print:text-[8.5px] font-black px-2 py-0.5 print:px-1 print:py-0 rounded bg-slate-100 text-slate-800 border border-slate-300 print:leading-tight">
                                       {lt}
                                     </span>
                                   ))}
