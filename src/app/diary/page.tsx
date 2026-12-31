@@ -165,6 +165,7 @@ export default function TeacherDiaryPage() {
   const [allStandaloneRoutines, setAllStandaloneRoutines] = useState<Record<string, StandaloneClassRoutine>>({});
   const [routineSourceFilter, setRoutineSourceFilter] = useState<'main' | 'standalone' | 'both'>('both');
   const [routineMonthFilter, setRoutineMonthFilter] = useState<string>('all');
+  const [routineYearFilter, setRoutineYearFilter] = useState<string>(() => academicYear || format(new Date(), 'yyyy'));
   const [chapterExamFilter, setChapterExamFilter] = useState<'all' | 'tested' | 'untested'>('all');
 
   const [formData, setFormData] = useState<{
@@ -441,16 +442,18 @@ export default function TeacherDiaryPage() {
       if (entry.classId !== formData.classId) return;
       if (entry.entryType === 'exam-suggestion') return;
       if (isWeeklyExamDiaryEntry(entry)) return;
-      if (routineMonthFilter !== 'all' && entry.date) {
+      if ((routineMonthFilter !== 'all' || routineYearFilter !== 'all') && entry.date) {
         const dt = new Date(String(entry.date).replace(/-/g, '/'));
-        if (isNaN(dt.getTime()) || format(dt, 'MM') !== routineMonthFilter) return;
+        if (isNaN(dt.getTime())) return;
+        if (routineMonthFilter !== 'all' && format(dt, 'MM') !== routineMonthFilter) return;
+        if (routineYearFilter !== 'all' && format(dt, 'yyyy') !== routineYearFilter) return;
       }
       const sub = String(entry.subject || '').trim();
       if (!sub) return;
       counts[sub] = (counts[sub] || 0) + 1;
     });
     return counts;
-  }, [diaryEntries, formData.classId, routineMonthFilter]);
+  }, [diaryEntries, formData.classId, routineMonthFilter, routineYearFilter]);
 
   const formClassWeeklyExamCounts = useMemo(() => {
     const counts: Record<string, number> = {};
@@ -459,16 +462,18 @@ export default function TeacherDiaryPage() {
       if (entry.classId !== formData.classId) return;
       if (entry.entryType === 'exam-suggestion') return;
       if (!isWeeklyExamDiaryEntry(entry)) return;
-      if (routineMonthFilter !== 'all' && entry.date) {
+      if ((routineMonthFilter !== 'all' || routineYearFilter !== 'all') && entry.date) {
         const dt = new Date(String(entry.date).replace(/-/g, '/'));
-        if (isNaN(dt.getTime()) || format(dt, 'MM') !== routineMonthFilter) return;
+        if (isNaN(dt.getTime())) return;
+        if (routineMonthFilter !== 'all' && format(dt, 'MM') !== routineMonthFilter) return;
+        if (routineYearFilter !== 'all' && format(dt, 'yyyy') !== routineYearFilter) return;
       }
       const sub = String(entry.subject || '').trim();
       if (!sub) return;
       counts[sub] = (counts[sub] || 0) + 1;
     });
     return counts;
-  }, [diaryEntries, formData.classId, routineMonthFilter]);
+  }, [diaryEntries, formData.classId, routineMonthFilter, routineYearFilter]);
 
   const subjectsList = useMemo(() => formData.classId ? getSubjectsForClass(formData.classId) : [], [formData.classId]);
   const chaptersList = useMemo(() => (formData.classId && formData.subject) ? getChaptersForSubject(formData.classId, formData.subject) : [], [formData.classId, formData.subject]);
@@ -718,13 +723,18 @@ export default function TeacherDiaryPage() {
     const monthNum = parseInt(routineMonthFilter, 10);
     if (isNaN(monthNum) || monthNum < 1 || monthNum > 12) return [];
 
+    const explicitYear = routineYearFilter !== 'all' ? parseInt(routineYearFilter, 10) : NaN;
     const matchingDateItem = linkedRoutineSchedule.dates.find((d) => {
       const dt = new Date(d.date.replace(/-/g, '/'));
-      return !isNaN(dt.getTime()) && dt.getMonth() + 1 === monthNum;
+      if (isNaN(dt.getTime()) || dt.getMonth() + 1 !== monthNum) return false;
+      if (!isNaN(explicitYear) && dt.getFullYear() !== explicitYear) return false;
+      return true;
     });
-    const yearNum = matchingDateItem
-      ? new Date(matchingDateItem.date.replace(/-/g, '/')).getFullYear()
-      : parseInt(academicYear || selectedYear || format(new Date(), 'yyyy'), 10);
+    const yearNum = !isNaN(explicitYear)
+      ? explicitYear
+      : matchingDateItem
+        ? new Date(matchingDateItem.date.replace(/-/g, '/')).getFullYear()
+        : parseInt(academicYear || selectedYear || format(new Date(), 'yyyy'), 10);
 
     const daysInMonth = new Date(yearNum, monthNum, 0).getDate();
     const results: { date: string; dayName: string; period: number; teacher: string; source: string }[] = [];
@@ -734,6 +744,7 @@ export default function TeacherDiaryPage() {
       const dt = new Date(item.date.replace(/-/g, '/'));
       if (isNaN(dt.getTime())) return;
       if (dt.getMonth() + 1 !== monthNum) return;
+      if (!isNaN(explicitYear) && dt.getFullYear() !== explicitYear) return;
       const dateStr = format(dt, 'yyyy-MM-dd');
       const dayName = Object.keys(DAY_INDEX_MAP).find(k => DAY_INDEX_MAP[k] === dt.getDay()) || '';
       const key = `${dateStr}::${item.period}`;
@@ -760,7 +771,7 @@ export default function TeacherDiaryPage() {
     }
 
     return results.sort((a, b) => a.date.localeCompare(b.date) || a.period - b.period);
-  }, [routineMonthFilter, formData.classId, formData.subject, linkedRoutineSchedule, academicYear, selectedYear]);
+  }, [routineMonthFilter, routineYearFilter, formData.classId, formData.subject, linkedRoutineSchedule, academicYear, selectedYear]);
 
   // Auto-populate planRows with all routine dates of the selected month
   useEffect(() => {
@@ -930,13 +941,26 @@ export default function TeacherDiaryPage() {
   };
 
   const visiblePlanRows = useMemo(() => {
-    if (routineMonthFilter === 'all') return planRows;
+    const monthRoutineDateSet = routineMonthFilter !== 'all'
+      ? new Set(selectedMonthRoutineDates.map(d => d.date))
+      : null;
+
     return planRows.filter((row) => {
       if (!row.date) return false;
       const dt = new Date(row.date.replace(/-/g, '/'));
-      return !isNaN(dt.getTime()) && format(dt, 'MM') === routineMonthFilter;
+      if (isNaN(dt.getTime())) return false;
+      if (routineMonthFilter !== 'all' && format(dt, 'MM') !== routineMonthFilter) return false;
+      if (routineYearFilter !== 'all' && format(dt, 'yyyy') !== routineYearFilter) return false;
+      if (formData.classId && formData.subject) {
+        if (monthRoutineDateSet) {
+          return monthRoutineDateSet.has(row.date);
+        }
+        const rInfo = getRoutineForDate(row.date);
+        return Boolean(rInfo && rInfo.matchedPeriods.length > 0);
+      }
+      return true;
     });
-  }, [planRows, routineMonthFilter]);
+  }, [planRows, routineMonthFilter, routineYearFilter, selectedMonthRoutineDates, formData.classId, formData.subject, routineSourceFilter, routineRecords, dateRoutineRows, standaloneRoutine]);
 
   const monthlyChapterCounts = useMemo(() => {
     const counts: Record<string, number> = {};
@@ -1262,7 +1286,7 @@ export default function TeacherDiaryPage() {
           </CardHeader>
           <CardContent className="p-0">
             <form onSubmit={handleSave}>
-              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 border-b-2 border-black">
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-6 border-b-2 border-black">
                 <div className="p-4 border-r-0 md:border-r-2 border-b-2 md:border-b-0 border-black bg-slate-50">
                   <label className="block text-xs font-black text-indigo-700 uppercase mb-2 tracking-wider">শ্রেণির ড্রপডাউন</label>
                   <Select onValueChange={v => setFormData(p => ({...p, classId: v}))} value={formData.classId}>
@@ -1298,7 +1322,7 @@ export default function TeacherDiaryPage() {
                     </SelectContent>
                   </Select>
                 </div>
-                <div className="p-4 bg-slate-50">
+                <div className="p-4 border-r-0 md:border-r-2 border-b-2 md:border-b-0 border-black bg-slate-50">
                   <label className="block text-xs font-black text-indigo-700 uppercase mb-2 tracking-wider">রুটিনের ধরন</label>
                   <Select value={routineSourceFilter} onValueChange={(v: 'main' | 'standalone' | 'both') => setRoutineSourceFilter(v)}>
                     <SelectTrigger className="font-bold h-12 border-2 border-black bg-white ring-offset-0 focus:ring-0">
@@ -1311,7 +1335,21 @@ export default function TeacherDiaryPage() {
                     </SelectContent>
                   </Select>
                 </div>
-                <div className="p-4 bg-slate-50 border-t-2 border-black sm:hidden">
+                <div className="p-4 border-r-0 md:border-r-2 border-b-2 md:border-b-0 border-black bg-slate-50">
+                  <label className="block text-xs font-black text-indigo-700 uppercase mb-2 tracking-wider">সাল</label>
+                  <Select value={routineYearFilter} onValueChange={setRoutineYearFilter}>
+                    <SelectTrigger className="font-bold h-12 border-2 border-black bg-white ring-offset-0 focus:ring-0">
+                      <SelectValue placeholder="সব সাল" />
+                    </SelectTrigger>
+                    <SelectContent className="border-2 border-black font-kalpurush">
+                      <SelectItem value="all" className="font-bold">সব সাল</SelectItem>
+                      {['2024', '2025', '2026', '2027', '2028', '2029', '2030'].map(yr => (
+                        <SelectItem key={yr} value={yr} className="font-bold">{toBengaliNumber(yr)}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="p-4 bg-slate-50">
                   <label className="block text-xs font-black text-indigo-700 uppercase mb-2 tracking-wider">মাস</label>
                   <Select value={routineMonthFilter} onValueChange={setRoutineMonthFilter}>
                     <SelectTrigger className="font-bold h-12 border-2 border-black bg-white ring-offset-0 focus:ring-0">
@@ -1449,18 +1487,7 @@ export default function TeacherDiaryPage() {
                       <Calendar className="w-4 h-4 text-indigo-600 shrink-0 mt-0.5 sm:mt-0" />
                       <span>রুটিন অনুযায়ী নির্ধারিত বার ও তারিখ (ক্লিক করলে তারিখ অটো সেট হবে):</span>
                     </div>
-                    <div className="flex flex-col sm:flex-row sm:items-center gap-2 w-full sm:w-auto">
-                      <Select value={routineMonthFilter} onValueChange={setRoutineMonthFilter}>
-                        <SelectTrigger className="hidden sm:flex w-full sm:w-40 h-9 sm:h-8 rounded-lg text-xs font-bold bg-white border-2 border-indigo-400">
-                          <SelectValue placeholder="সব মাস" />
-                        </SelectTrigger>
-                        <SelectContent className="font-kalpurush border-2 border-black">
-                          <SelectItem value="all" className="font-bold text-xs">সব মাস</SelectItem>
-                          {MONTHS_BN.map(m => (
-                            <SelectItem key={m.id} value={m.id} className="font-bold text-xs">{m.name}</SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
+                                        <div className="flex flex-col sm:flex-row sm:items-center gap-2 w-full sm:w-auto">
                       {routineMonthFilter !== 'all' && selectedMonthRoutineDates.length > 0 && (
                         <Button
                           type="button"
