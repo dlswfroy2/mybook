@@ -153,6 +153,7 @@ export default function TeacherDiaryPage() {
   const [searchQuery, setSearchQuery] = useState('');
   const [aiGeneratingRowId, setAiGeneratingRowId] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [unlockedSavedRowIds, setUnlockedSavedRowIds] = useState<Set<string>>(() => new Set());
   
   const [selectedMonth, setSelectedMonth] = useState(format(new Date(), 'MM'));
   const [selectedYear, setSelectedYear] = useState(format(new Date(), 'yyyy'));
@@ -167,6 +168,7 @@ export default function TeacherDiaryPage() {
   const [routineSourceFilter, setRoutineSourceFilter] = useState<'main' | 'standalone' | 'both'>('both');
   const [routineMonthFilter, setRoutineMonthFilter] = useState<string>('all');
   const [routineYearFilter, setRoutineYearFilter] = useState<string>(() => academicYear || format(new Date(), 'yyyy'));
+  const prevAcademicYearRef = useRef<string>(academicYear);
   const [chapterExamFilter, setChapterExamFilter] = useState<'all' | 'tested' | 'untested'>('all');
   const [classSubjectsPopupOpen, setClassSubjectsPopupOpen] = useState(false);
   const [routineDatesPopupOpen, setRoutineDatesPopupOpen] = useState(false);
@@ -203,7 +205,20 @@ export default function TeacherDiaryPage() {
   }, [user, userLoading]);
 
   useEffect(() => {
-    const yr = selectedYear || academicYear;
+    if (academicYear && academicYear !== prevAcademicYearRef.current) {
+      prevAcademicYearRef.current = academicYear;
+      setSelectedYear(academicYear);
+      setRoutineYearFilter(academicYear);
+      setUnlockedSavedRowIds(new Set());
+    }
+  }, [academicYear]);
+
+  const effectiveRoutineYear = isAdding && routineYearFilter !== 'all'
+    ? routineYearFilter
+    : (selectedYear || academicYear);
+
+  useEffect(() => {
+    const yr = effectiveRoutineYear;
     if (!db || !yr) return;
     const allCls = ['6', '7', '8', '9', '10'];
     Promise.all([
@@ -217,15 +232,16 @@ export default function TeacherDiaryPage() {
       stEntries.forEach(([c, res]) => { stMap[c] = res; });
       setAllStandaloneRoutines(stMap);
     });
-  }, [db, selectedYear, academicYear]);
+  }, [db, effectiveRoutineYear]);
 
   useEffect(() => {
-    if (!db || !academicYear || !formData.classId) {
+    const yr = effectiveRoutineYear;
+    if (!db || !yr || !formData.classId) {
       setStandaloneRoutine(null);
       return;
     }
-    getStandaloneRoutine(db, academicYear, formData.classId).then(setStandaloneRoutine);
-  }, [db, academicYear, formData.classId]);
+    getStandaloneRoutine(db, yr, formData.classId).then(setStandaloneRoutine);
+  }, [db, effectiveRoutineYear, formData.classId]);
 
   const diaryQuery = useMemo(() => {
     if (!db || !user) return null;
@@ -449,7 +465,8 @@ export default function TeacherDiaryPage() {
       if (entry.classId !== formData.classId) return;
       if (entry.entryType === 'exam-suggestion') return;
       if (isWeeklyExamDiaryEntry(entry)) return;
-      if ((routineMonthFilter !== 'all' || routineYearFilter !== 'all') && entry.date) {
+      if (routineMonthFilter !== 'all' || routineYearFilter !== 'all') {
+        if (!entry.date) return;
         const dt = new Date(String(entry.date).replace(/-/g, '/'));
         if (isNaN(dt.getTime())) return;
         if (routineMonthFilter !== 'all' && format(dt, 'MM') !== routineMonthFilter) return;
@@ -469,7 +486,8 @@ export default function TeacherDiaryPage() {
       if (entry.classId !== formData.classId) return;
       if (entry.entryType === 'exam-suggestion') return;
       if (!isWeeklyExamDiaryEntry(entry)) return;
-      if ((routineMonthFilter !== 'all' || routineYearFilter !== 'all') && entry.date) {
+      if (routineMonthFilter !== 'all' || routineYearFilter !== 'all') {
+        if (!entry.date) return;
         const dt = new Date(String(entry.date).replace(/-/g, '/'));
         if (isNaN(dt.getTime())) return;
         if (routineMonthFilter !== 'all' && format(dt, 'MM') !== routineMonthFilter) return;
@@ -537,9 +555,20 @@ export default function TeacherDiaryPage() {
   const existingPlansForSubject = useMemo(() => {
     if (!diaryEntries || !formData.classId || !formData.subject) return [];
     return diaryEntries
-      .filter(e => e.classId === formData.classId && isSameDiarySubject(e.subject, formData.subject) && e.entryType !== 'exam-suggestion' && !isWeeklyExamDiaryEntry(e))
+      .filter((e) => {
+        if (e.classId !== formData.classId) return false;
+        if (!isSameDiarySubject(e.subject, formData.subject)) return false;
+        if (e.entryType === 'exam-suggestion') return false;
+        if (isWeeklyExamDiaryEntry(e)) return false;
+        if (routineYearFilter !== 'all') {
+          if (!e.date) return false;
+          const dt = new Date(String(e.date).replace(/-/g, '/'));
+          if (isNaN(dt.getTime()) || format(dt, 'yyyy') !== routineYearFilter) return false;
+        }
+        return true;
+      })
       .sort((a, b) => (a.date || '').localeCompare(b.date || ''));
-  }, [diaryEntries, formData.classId, formData.subject]);
+  }, [diaryEntries, formData.classId, formData.subject, routineYearFilter]);
 
   const chapterProgressMap = useMemo(() => {
     const map: Record<string, { status: 'pending' | ChapterStatus; coveredTypes: string[]; lastPortion: string; lastDate: string; count: number }> = {};
@@ -618,56 +647,74 @@ export default function TeacherDiaryPage() {
   useEffect(() => {
     if (!isAdding) {
       lastLoadedKeyRef.current = '';
+      setUnlockedSavedRowIds(new Set());
       return;
     }
     if (editingId) return;
     if (!formData.classId || !formData.subject) return;
-    const key = `${formData.classId}__${formData.subject}`;
+    const key = `${formData.classId}__${formData.subject}__${routineYearFilter}`;
     if (lastLoadedKeyRef.current === key) return;
     lastLoadedKeyRef.current = key;
+    setUnlockedSavedRowIds(new Set());
 
-    if (existingPlansForSubject.length > 0) {
-      setPlanRows(
-        existingPlansForSubject.map(p => ({
-          id: `saved_${p.id}`,
-          existingId: p.id,
-          date: p.date,
-          topic: p.topic || '',
-          notes: p.notes || '',
-          lessonTypes: Array.isArray(p.lessonTypes) ? p.lessonTypes : [],
-          chapterStatus: (p.chapterStatus || 'running') as ChapterStatus,
-          coveredPortion: p.coveredPortion || '',
-        }))
-      );
-    } else {
-      setPlanRows([{ id: 'row_1', date: format(new Date(), 'yyyy-MM-dd'), topic: '', notes: '', lessonTypes: [], chapterStatus: 'running', coveredPortion: '' }]);
-    }
-  }, [isAdding, editingId, formData.classId, formData.subject, existingPlansForSubject]);
+    const defaultYear = routineYearFilter !== 'all' ? routineYearFilter : format(new Date(), 'yyyy');
+    const defaultMonth = routineMonthFilter !== 'all' ? routineMonthFilter : format(new Date(), 'MM');
+    const baseSavedRows: PlanRow[] = existingPlansForSubject.map(p => ({
+      id: `saved_${p.id}`,
+      existingId: p.id,
+      date: p.date,
+      topic: p.topic || '',
+      notes: p.notes || '',
+      lessonTypes: Array.isArray(p.lessonTypes) ? p.lessonTypes : [],
+      chapterStatus: (p.chapterStatus || 'running') as ChapterStatus,
+      coveredPortion: p.coveredPortion || '',
+    }));
 
-  useEffect(() => {
-    if (!isAdding || editingId || !formData.classId || !formData.subject) return;
-    const draftKey = `diary_draft_v1_${formData.classId}_${formData.subject}`;
+    const savedDates = new Set(baseSavedRows.map(r => r.date));
+    const draftKey = `diary_draft_v1_${formData.classId}_${formData.subject}_${routineYearFilter}`;
+    let unsavedDraftRows: PlanRow[] = [];
     try {
       const raw = localStorage.getItem(draftKey);
       if (raw) {
         const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          const nonExamRows = parsed.filter((r: any) => !isWeeklyExamDiaryEntry(r));
-          if (nonExamRows.length > 0) setPlanRows(nonExamRows);
+        if (Array.isArray(parsed)) {
+          unsavedDraftRows = parsed.filter((r: any) => {
+            if (!r || r.existingId || isWeeklyExamDiaryEntry(r)) return false;
+            if (!r.date || savedDates.has(r.date)) return false;
+            if (routineYearFilter !== 'all') {
+              const dt = new Date(String(r.date).replace(/-/g, '/'));
+              if (isNaN(dt.getTime()) || format(dt, 'yyyy') !== routineYearFilter) return false;
+            }
+            return Boolean(r.topic || r.notes || r.coveredPortion || (Array.isArray(r.lessonTypes) && r.lessonTypes.length > 0));
+          });
         }
       }
     } catch {}
-  }, [isAdding, editingId, formData.classId, formData.subject]);
+
+    const combined = [...baseSavedRows, ...unsavedDraftRows].sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+    if (combined.length > 0) {
+      setPlanRows(combined);
+    } else {
+      setPlanRows([{ id: 'row_1', date: `${defaultYear}-${defaultMonth}-01`, topic: '', notes: '', lessonTypes: [], chapterStatus: 'running', coveredPortion: '' }]);
+    }
+  }, [isAdding, editingId, formData.classId, formData.subject, routineYearFilter, routineMonthFilter, existingPlansForSubject]);
 
   useEffect(() => {
     if (!isAdding || editingId || !formData.classId || !formData.subject) return;
-    const draftKey = `diary_draft_v1_${formData.classId}_${formData.subject}`;
-    const hasUnsavedContent = planRows.some(r => !r.existingId && (r.topic || r.notes || r.coveredPortion || r.lessonTypes.length > 0));
-    if (!hasUnsavedContent) return;
+    const draftKey = `diary_draft_v1_${formData.classId}_${formData.subject}_${routineYearFilter}`;
+    const unsavedRows = planRows.filter(r => {
+      if (r.existingId) return false;
+      if (routineYearFilter !== 'all' && r.date) {
+        const dt = new Date(String(r.date).replace(/-/g, '/'));
+        if (isNaN(dt.getTime()) || format(dt, 'yyyy') !== routineYearFilter) return false;
+      }
+      return Boolean(r.topic || r.notes || r.coveredPortion || r.lessonTypes.length > 0);
+    });
+    if (unsavedRows.length === 0) return;
     try {
-      localStorage.setItem(draftKey, JSON.stringify(planRows));
+      localStorage.setItem(draftKey, JSON.stringify(unsavedRows));
     } catch {}
-  }, [isAdding, editingId, formData.classId, formData.subject, planRows]);
+  }, [isAdding, editingId, formData.classId, formData.subject, routineYearFilter, planRows]);
 
   const linkedRoutineSchedule = useMemo(() => {
     if (!formData.classId || !formData.subject) return { days: [] as { day: string; period: number; teacher: string; source: string }[], dates: [] as { date: string; period: number; teacher: string; source: string }[] };
@@ -791,9 +838,13 @@ export default function TeacherDiaryPage() {
     if (uniqueDates.length === 0) return;
 
     setPlanRows((prev) => {
-      const next = prev.filter(
-        (r) => r.existingId || r.topic || r.notes || r.lessonTypes.length > 0 || r.coveredPortion
-      );
+      const next = prev.filter((r) => {
+        if (routineYearFilter !== 'all' && r.date) {
+          const dt = new Date(String(r.date).replace(/-/g, '/'));
+          if (!isNaN(dt.getTime()) && format(dt, 'yyyy') !== routineYearFilter) return false;
+        }
+        return Boolean(r.existingId || r.topic || r.notes || r.lessonTypes.length > 0 || r.coveredPortion);
+      });
       const existingDates = new Set(next.map((r) => r.date));
       let added = false;
 
@@ -816,7 +867,7 @@ export default function TeacherDiaryPage() {
       if (!added && next.length === prev.length) return prev;
       return next.sort((a, b) => a.date.localeCompare(b.date));
     });
-  }, [isAdding, editingId, routineMonthFilter, formData.classId, formData.subject, selectedMonthRoutineDates, existingPlansForSubject]);
+  }, [isAdding, editingId, routineMonthFilter, routineYearFilter, formData.classId, formData.subject, selectedMonthRoutineDates, existingPlansForSubject]);
 
   const getNearestDateForDay = (dayName: string) => {
     const targetDayIdx = DAY_INDEX_MAP[dayName];
@@ -1069,10 +1120,18 @@ const extractImportantChaptersFromAiText = (aiText: string): {
       toast({ variant: 'destructive', title: 'কোনো ক্লাস সারি নেই', description: 'আগে রুটিন অনুযায়ী মাস ও সাল নির্বাচন করে তারিখগুলো আনুন।' });
       return;
     }
+    const editableRows = visiblePlanRows.filter((r) => {
+      const hasSaved = existingPlansForSubject.some(p => p.id === r.existingId || p.date === r.date);
+      return !hasSaved || Boolean(editingId) || unlockedSavedRowIds.has(r.id);
+    });
+    if (editableRows.length === 0) {
+      toast({ variant: 'destructive', title: 'সম্পাদনাযোগ্য সারি নেই', description: 'সংরক্ষিত পরিকল্পনাগুলো শুধু দেখার জন্য লক করা আছে। পরিবর্তন করতে আগে "এডিট" বাটনে ক্লিক করুন।' });
+      return;
+    }
     const targetIds = new Map<string, string>();
-    const totalRows = visiblePlanRows.length;
+    const totalRows = editableRows.length;
     const totalCh = chosenChapters.length;
-    visiblePlanRows.forEach((r, idx) => {
+    editableRows.forEach((r, idx) => {
       const chIdx = totalRows >= totalCh
         ? Math.min(totalCh - 1, Math.floor((idx * totalCh) / totalRows))
         : idx % totalCh;
@@ -1268,6 +1327,7 @@ const extractImportantChaptersFromAiText = (aiText: string): {
             : diaryEntries?.find(e => e.classId === formData.classId && e.subject === formData.subject && e.date === row.date && !isWeeklyExamDiaryEntry(e));
 
           if (existingEntry) {
+            if (!unlockedSavedRowIds.has(row.id)) continue;
             const prevTypes = Array.isArray(existingEntry.lessonTypes) ? existingEntry.lessonTypes : [];
             const typesChanged = JSON.stringify(prevTypes) !== JSON.stringify(row.lessonTypes);
             const typeChanged = (existingEntry.entryType || 'class-record') !== (formData.entryType || 'class-record');
@@ -1331,6 +1391,7 @@ const extractImportantChaptersFromAiText = (aiText: string): {
         toast({ title: "সফল", description: `ডায়েরি/পরিকল্পনা সংরক্ষণ করা হয়েছে (${parts.join(', ')})।` });
       }
       lastLoadedKeyRef.current = '';
+      setUnlockedSavedRowIds(new Set());
       const wasEditing = Boolean(editingId);
       setFormData({
         date: format(new Date(), 'yyyy-MM-dd'),
@@ -1341,7 +1402,7 @@ const extractImportantChaptersFromAiText = (aiText: string): {
         entryType: wasEditing ? 'class-record' : formData.entryType,
       });
       setPlanRows([{ id: 'row_1', date: format(new Date(), 'yyyy-MM-dd'), topic: '', notes: '', lessonTypes: [], chapterStatus: 'running', coveredPortion: '' }]);
-      if (formData.classId && formData.subject) { try { localStorage.removeItem(`diary_draft_v1_${formData.classId}_${formData.subject}`); } catch {} }
+      if (formData.classId && formData.subject) { try { localStorage.removeItem(`diary_draft_v1_${formData.classId}_${formData.subject}_${routineYearFilter}`); } catch {} }
       if (wasEditing) {
         setIsAdding(false);
       } else if (typeof window !== 'undefined') {
@@ -1356,6 +1417,11 @@ const extractImportantChaptersFromAiText = (aiText: string): {
   };
 
   const handleEdit = (entry: any) => {
+    const entryYear = String(entry.date || '').split('-')[0];
+    if (/^\d{4}$/.test(entryYear)) {
+      setRoutineYearFilter(entryYear);
+    }
+    setUnlockedSavedRowIds(new Set());
     setFormData({
       date: entry.date,
       classId: entry.classId || '',
@@ -1418,8 +1484,11 @@ const extractImportantChaptersFromAiText = (aiText: string): {
           onClick={() => {
             setIsAdding(!isAdding);
             setEditingId(null);
+            setUnlockedSavedRowIds(new Set());
             if (!isAdding) {
               lastLoadedKeyRef.current = '';
+              const initYr = academicYear || selectedYear || format(new Date(), 'yyyy');
+              setRoutineYearFilter(initYr);
               setFormData({ date: format(new Date(), 'yyyy-MM-dd'), classId: '', subject: '', topic: '', notes: '', entryType: 'class-record' });
               setPlanRows([{ id: 'row_1', date: format(new Date(), 'yyyy-MM-dd'), topic: '', notes: '', lessonTypes: [], chapterStatus: 'running', coveredPortion: '' }]);
             }
@@ -1534,7 +1603,7 @@ const extractImportantChaptersFromAiText = (aiText: string): {
                         <span className="flex items-center gap-1.5 min-w-0 flex-1 sm:flex-initial">
                           <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
                           <span className="leading-snug break-words">
-                            {CLASSES.find(c => c.id === formData.classId)?.label} শ্রেণির বিষয়ের অবস্থা ({routineMonthFilter === 'all' ? 'সকল মাস' : (MONTHS_BN.find(m => m.id === routineMonthFilter)?.name || '')})
+                            {CLASSES.find(c => c.id === formData.classId)?.label} শ্রেণির বিষয়ের অবস্থা ({routineMonthFilter === 'all' ? 'সকল মাস' : (MONTHS_BN.find(m => m.id === routineMonthFilter)?.name || '')}{routineYearFilter === 'all' ? ' • সব সাল' : ` ${toBengaliNumber(routineYearFilter)}`})
                           </span>
                         </span>
                         <Badge className="bg-emerald-700 text-white text-[10px] font-black shrink-0 whitespace-nowrap">
@@ -1603,7 +1672,7 @@ const extractImportantChaptersFromAiText = (aiText: string): {
                 <DialogContent className="max-w-3xl max-h-[78vh] overflow-y-auto font-kalpurush border-2 border-black z-[160]">
                   <DialogHeader className="border-b pb-2">
                     <DialogTitle className="text-base font-black text-slate-900">
-                      {CLASSES.find(c => c.id === formData.classId)?.label} শ্রেণির বিষয়ের অবস্থা ({routineMonthFilter === 'all' ? 'সকল মাস' : (MONTHS_BN.find(m => m.id === routineMonthFilter)?.name || '')})
+                      {CLASSES.find(c => c.id === formData.classId)?.label} শ্রেণির বিষয়ের অবস্থা ({routineMonthFilter === 'all' ? 'সকল মাস' : (MONTHS_BN.find(m => m.id === routineMonthFilter)?.name || '')}{routineYearFilter === 'all' ? ' • সব সাল' : ` ${toBengaliNumber(routineYearFilter)}`})
                     </DialogTitle>
                   </DialogHeader>
                   {formData.classId && subjectsList.length > 0 && (() => {
@@ -1983,7 +2052,7 @@ const extractImportantChaptersFromAiText = (aiText: string): {
                 <>
                 <div className="p-3 lg:px-4 lg:py-2 bg-indigo-50/80 border-b-2 border-black flex flex-col lg:flex-row lg:flex-wrap lg:items-center lg:justify-between gap-2 text-xs font-black text-indigo-950">
                   <span className="flex items-center gap-1.5 leading-snug lg:leading-normal">
-                    📚 {formData.subject} — {routineMonthFilter === 'all' ? 'সকল মাস' : (MONTHS_BN.find(m => m.id === routineMonthFilter)?.name || '')}
+                    📚 {formData.subject} — {routineMonthFilter === 'all' ? 'সকল মাস' : (MONTHS_BN.find(m => m.id === routineMonthFilter)?.name || '')}{routineYearFilter === 'all' ? ' • সব সাল' : ` ${toBengaliNumber(routineYearFilter)}`}
                   </span>
                   <div className="flex flex-wrap items-center gap-2">
                     <Badge className="bg-indigo-600 hover:bg-indigo-600 text-white font-black text-xs px-2.5 py-0.5 rounded-md lg:rounded-full whitespace-nowrap lg:whitespace-normal">
@@ -2035,6 +2104,8 @@ const extractImportantChaptersFromAiText = (aiText: string): {
                       ) : visiblePlanRows.map((row, rowIdx) => {
                         const dateRoutineInfo = getRoutineForDate(row.date);
                         const savedMatch = existingPlansForSubject.find(p => p.id === row.existingId || p.date === row.date);
+                        const isSavedUnlocked = Boolean(savedMatch) && (Boolean(editingId) || unlockedSavedRowIds.has(row.id));
+                        const isSavedLocked = Boolean(savedMatch) && !isSavedUnlocked;
                         const isDuplicateDate = Boolean(row.date && visiblePlanRows.filter(r => r.date === row.date).length > 1);
                         const isWeeklyExamPlanRow = isWeeklyExamDiaryEntry(row);
 
@@ -2072,8 +2143,51 @@ const extractImportantChaptersFromAiText = (aiText: string): {
                                 <div className="flex flex-wrap items-center gap-1.5 lg:gap-1">
                                   {savedMatch && (
                                     <Badge className="bg-emerald-100 hover:bg-emerald-100 text-emerald-900 border border-emerald-400 text-[10px] font-black px-2 py-0.5 lg:px-1.5 lg:py-0 rounded-full whitespace-nowrap lg:whitespace-normal">
-                                      ✓ সংরক্ষিত
+                                      {isSavedLocked ? '✓ সংরক্ষিত (শুধু দেখা)' : '✎ এডিট মোড'}
                                     </Badge>
+                                  )}
+                                  {savedMatch && !editingId && canManageDiary && (
+                                    isSavedLocked ? (
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setUnlockedSavedRowIds(prev => {
+                                            const next = new Set(prev);
+                                            next.add(row.id);
+                                            return next;
+                                          });
+                                        }}
+                                        className="h-6 text-[10px] font-black text-indigo-700 bg-white hover:bg-indigo-50 px-2 rounded-full border border-indigo-400 inline-flex items-center gap-1 cursor-pointer"
+                                        title="এই সংরক্ষিত পরিকল্পনা এডিট করুন"
+                                      >
+                                        <Edit className="w-2.5 h-2.5" /> এডিট
+                                      </button>
+                                    ) : (
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setPlanRows(prev => prev.map(r => r.id === row.id ? {
+                                            ...r,
+                                            existingId: savedMatch.id,
+                                            date: savedMatch.date,
+                                            topic: savedMatch.topic || '',
+                                            notes: savedMatch.notes || '',
+                                            lessonTypes: Array.isArray(savedMatch.lessonTypes) ? savedMatch.lessonTypes : [],
+                                            chapterStatus: (savedMatch.chapterStatus || 'running') as ChapterStatus,
+                                            coveredPortion: savedMatch.coveredPortion || '',
+                                          } : r));
+                                          setUnlockedSavedRowIds(prev => {
+                                            const next = new Set(prev);
+                                            next.delete(row.id);
+                                            return next;
+                                          });
+                                        }}
+                                        className="h-6 text-[10px] font-black text-slate-700 bg-white hover:bg-slate-100 px-2 rounded-full border border-slate-400 inline-flex items-center gap-1 cursor-pointer"
+                                        title="পরিবর্তন বাতিল করে আবার লক করুন"
+                                      >
+                                        <X className="w-2.5 h-2.5" /> বাতিল
+                                      </button>
+                                    )
                                   )}
                                   {isWeeklyExamPlanRow && (
                                     <Badge variant="destructive" className="text-[10px] font-black px-2 py-0.5 lg:px-1.5 lg:py-0 rounded-full whitespace-nowrap lg:whitespace-normal">
@@ -2089,8 +2203,10 @@ const extractImportantChaptersFromAiText = (aiText: string): {
                               </div>
                               <Input 
                                 type="date" 
-                                value={row.date} 
+                                value={row.date}
+                                disabled={isSavedLocked}
                                 onChange={e => {
+                                  if (isSavedLocked) return;
                                   const newDate = e.target.value;
                                   setPlanRows(prev => prev.map(r => {
                                     if (r.id !== row.id) return r;
@@ -2116,7 +2232,10 @@ const extractImportantChaptersFromAiText = (aiText: string): {
                                     };
                                   }));
                                 }} 
-                                className="w-full min-w-0 font-bold h-10 lg:h-9 rounded-xl lg:rounded-md border border-slate-300 focus-visible:border-indigo-500 focus-visible:ring-2 focus-visible:ring-indigo-100 lg:border-2 lg:border-black bg-white lg:ring-offset-0 lg:focus-visible:ring-0 text-sm lg:text-xs"
+                                className={cn(
+                                  "w-full min-w-0 font-bold h-10 lg:h-9 rounded-xl lg:rounded-md border border-slate-300 focus-visible:border-indigo-500 focus-visible:ring-2 focus-visible:ring-indigo-100 lg:border-2 lg:border-black bg-white lg:ring-offset-0 lg:focus-visible:ring-0 text-sm lg:text-xs",
+                                  isSavedLocked && "opacity-100 bg-slate-100 text-slate-800 cursor-default"
+                                )}
                               />
 
                               {dateRoutineInfo && (
@@ -2164,7 +2283,11 @@ const extractImportantChaptersFromAiText = (aiText: string): {
                                             <Button
                                               type="button"
                                               variant="outline"
-                                              className="w-full justify-between font-bold h-10 lg:h-9 rounded-xl lg:rounded-md border border-slate-300 hover:border-indigo-400 hover:bg-slate-50 lg:border-2 lg:border-black lg:hover:border-black lg:hover:bg-accent bg-white text-xs px-3 lg:px-2.5"
+                                              disabled={isSavedLocked}
+                                              className={cn(
+                                                "w-full justify-between font-bold h-10 lg:h-9 rounded-xl lg:rounded-md border border-slate-300 hover:border-indigo-400 hover:bg-slate-50 lg:border-2 lg:border-black lg:hover:border-black lg:hover:bg-accent bg-white text-xs px-3 lg:px-2.5",
+                                                isSavedLocked && "opacity-100 bg-slate-100 text-slate-800 cursor-default"
+                                              )}
                                             >
                                               <span className="truncate text-left">
                                                 {selectedChaps.length === 0
@@ -2228,10 +2351,15 @@ const extractImportantChaptersFromAiText = (aiText: string): {
                                         </Popover>
                                       ) : (
                                         <Input 
-                                          value={row.topic} 
+                                          value={row.topic}
+                                          disabled={isSavedLocked}
+                                          readOnly={isSavedLocked}
                                           onChange={e => setPlanRows(prev => prev.map(r => r.id === row.id ? { ...r, topic: e.target.value } : r))} 
                                           placeholder="টপিক বা শিরোনাম..." 
-                                          className="font-bold h-10 lg:h-9 rounded-xl lg:rounded-md border border-slate-300 focus-visible:border-indigo-500 lg:border-2 lg:border-black bg-white ring-offset-0 focus-visible:ring-2 focus-visible:ring-indigo-100 lg:focus-visible:ring-0 text-xs"
+                                          className={cn(
+                                            "font-bold h-10 lg:h-9 rounded-xl lg:rounded-md border border-slate-300 focus-visible:border-indigo-500 lg:border-2 lg:border-black bg-white ring-offset-0 focus-visible:ring-2 focus-visible:ring-indigo-100 lg:focus-visible:ring-0 text-xs",
+                                            isSavedLocked && "opacity-100 bg-slate-100 text-slate-800 cursor-default"
+                                          )}
                                         />
                                       )}
                                       {selectedChaps.length > 0 && (
@@ -2243,17 +2371,19 @@ const extractImportantChaptersFromAiText = (aiText: string): {
                                               className="bg-indigo-50 border border-indigo-200 lg:border-indigo-300 text-indigo-950 font-bold text-[11px] lg:text-[10px] px-2.5 lg:px-1.5 py-1 lg:py-0.5 rounded-lg lg:rounded-full gap-1.5 lg:gap-1 max-w-full"
                                             >
                                               <span className="break-words lg:truncate lg:max-w-[160px] text-left lg:text-inherit">{ch}</span>
-                                              <button
-                                                type="button"
-                                                onClick={() => {
-                                                  const nextList = selectedChaps.filter(item => item !== ch);
-                                                  setPlanRows(prev => prev.map(r => r.id === row.id ? { ...r, topic: nextList.join(', ') } : r));
-                                                }}
-                                                className="text-indigo-500 lg:text-indigo-600 hover:text-rose-600 shrink-0"
-                                                title="সরান"
-                                              >
-                                                <X className="w-3 h-3 lg:w-2.5 lg:h-2.5" />
-                                              </button>
+                                              {!isSavedLocked && (
+                                                <button
+                                                  type="button"
+                                                  onClick={() => {
+                                                    const nextList = selectedChaps.filter(item => item !== ch);
+                                                    setPlanRows(prev => prev.map(r => r.id === row.id ? { ...r, topic: nextList.join(', ') } : r));
+                                                  }}
+                                                  className="text-indigo-500 lg:text-indigo-600 hover:text-rose-600 shrink-0"
+                                                  title="সরান"
+                                                >
+                                                  <X className="w-3 h-3 lg:w-2.5 lg:h-2.5" />
+                                                </button>
+                                              )}
                                             </Badge>
                                           ))}
                                         </div>
@@ -2274,7 +2404,11 @@ const extractImportantChaptersFromAiText = (aiText: string): {
                                     <Button
                                       type="button"
                                       variant="outline"
-                                      className="w-full justify-between font-bold h-10 lg:h-9 rounded-xl lg:rounded-md border border-slate-300 hover:border-indigo-400 hover:bg-slate-50 lg:border-2 lg:border-black lg:hover:border-black lg:hover:bg-accent bg-white text-xs px-3 lg:px-2.5"
+                                      disabled={isSavedLocked}
+                                      className={cn(
+                                        "w-full justify-between font-bold h-10 lg:h-9 rounded-xl lg:rounded-md border border-slate-300 hover:border-indigo-400 hover:bg-slate-50 lg:border-2 lg:border-black lg:hover:border-black lg:hover:bg-accent bg-white text-xs px-3 lg:px-2.5",
+                                        isSavedLocked && "opacity-100 bg-slate-100 text-slate-800 cursor-default"
+                                      )}
                                     >
                                       <span className="truncate text-left">
                                         {(!row.lessonTypes || row.lessonTypes.length === 0)
@@ -2336,17 +2470,19 @@ const extractImportantChaptersFromAiText = (aiText: string): {
                                       className="bg-indigo-600 hover:bg-indigo-700 text-white font-bold lg:font-black text-[11px] lg:text-[10px] px-2.5 lg:px-2 py-1 lg:py-0.5 rounded-lg lg:rounded-full gap-1.5 lg:gap-1"
                                     >
                                       <span>✓ {lt}</span>
-                                      <button
-                                        type="button"
-                                        onClick={() => {
-                                          const next = (row.lessonTypes || []).filter(item => item !== lt);
-                                          setPlanRows(prev => prev.map(r => r.id === row.id ? { ...r, lessonTypes: next } : r));
-                                        }}
-                                        className="hover:text-amber-200"
-                                        title="সরান"
-                                      >
-                                        <X className="w-3 h-3 lg:w-2.5 lg:h-2.5" />
-                                      </button>
+                                      {!isSavedLocked && (
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            const next = (row.lessonTypes || []).filter(item => item !== lt);
+                                            setPlanRows(prev => prev.map(r => r.id === row.id ? { ...r, lessonTypes: next } : r));
+                                          }}
+                                          className="hover:text-amber-200"
+                                          title="সরান"
+                                        >
+                                          <X className="w-3 h-3 lg:w-2.5 lg:h-2.5" />
+                                        </button>
+                                      )}
                                     </Badge>
                                   ))}
                                 </div>
@@ -2360,7 +2496,7 @@ const extractImportantChaptersFromAiText = (aiText: string): {
                                   {formData.entryType === 'exam-suggestion' ? 'সাজেশন প্রশ্ন / বিশেষ দিকনির্দেশনা:' : formData.entryType === 'lesson-plan' ? 'পাঠপরিকল্পনা ও বাড়ির কাজ:' : 'ক্লাস রেকর্ড / বাড়ির কাজ:'}
                                 </label>
                                 <div className="flex flex-wrap items-center gap-1.5 lg:gap-1">
-                                  {rowIdx > 0 && (
+                                  {!isSavedLocked && rowIdx > 0 && (
                                     <button
                                       type="button"
                                       onClick={() => {
@@ -2381,15 +2517,17 @@ const extractImportantChaptersFromAiText = (aiText: string): {
                                       <Copy className="w-3 h-3 lg:w-2.5 lg:h-2.5" /> আগের মতোই
                                     </button>
                                   )}
-                                  <button
-                                    type="button"
-                                    onClick={() => handleAiSuggestRow(row)}
-                                    disabled={aiGeneratingRowId === row.id}
-                                    className="h-8 lg:h-auto text-[11px] lg:text-[10px] font-black text-purple-700 bg-white lg:bg-transparent hover:bg-purple-50 px-2.5 py-1 lg:px-1.5 lg:py-0.5 rounded-lg lg:rounded border border-purple-300 inline-flex lg:flex items-center gap-1 lg:gap-0.5"
-                                    title="AI দিয়ে পাঠপরিকল্পনা ও বাড়ির কাজ সাজান"
-                                  >
-                                    {aiGeneratingRowId === row.id ? <Loader2 className="w-3 h-3 lg:w-2.5 lg:h-2.5 animate-spin" /> : <Sparkles className="w-3 h-3 lg:w-2.5 lg:h-2.5" />} AI সাজান
-                                  </button>
+                                  {!isSavedLocked && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleAiSuggestRow(row)}
+                                      disabled={aiGeneratingRowId === row.id}
+                                      className="h-8 lg:h-auto text-[11px] lg:text-[10px] font-black text-purple-700 bg-white lg:bg-transparent hover:bg-purple-50 px-2.5 py-1 lg:px-1.5 lg:py-0.5 rounded-lg lg:rounded border border-purple-300 inline-flex lg:flex items-center gap-1 lg:gap-0.5"
+                                      title="AI দিয়ে পাঠপরিকল্পনা ও বাড়ির কাজ সাজান"
+                                    >
+                                      {aiGeneratingRowId === row.id ? <Loader2 className="w-3 h-3 lg:w-2.5 lg:h-2.5 animate-spin" /> : <Sparkles className="w-3 h-3 lg:w-2.5 lg:h-2.5" />} AI সাজান
+                                    </button>
+                                  )}
                                   <Link
                                     href={`/create-question?classId=${encodeURIComponent(formData.classId)}&subject=${encodeURIComponent(formData.subject)}&chapter=${encodeURIComponent(row.topic || '')}`}
                                     target="_blank"
@@ -2419,16 +2557,23 @@ const extractImportantChaptersFromAiText = (aiText: string): {
                                 </div>
                               </div>
                               <Textarea 
-                                value={row.notes} 
+                                value={row.notes}
+                                readOnly={isSavedLocked}
+                                disabled={isSavedLocked}
                                 onChange={e => setPlanRows(prev => prev.map(r => r.id === row.id ? { ...r, notes: e.target.value } : r))} 
                                 placeholder={
-                                  formData.entryType === 'exam-suggestion'
-                                    ? "আসন্ন পরীক্ষার জন্য গুরুত্বপূর্ণ প্রশ্ন (CQ/MCQ), অধ্যায়ের মূল ফোকাস বা বিশেষ দিকনির্দেশনা লিখুন..."
-                                    : formData.entryType === 'lesson-plan'
-                                      ? "আগামী ক্লাসে যা পড়ানো হবে ও বাড়ির কাজ লিখুন..."
-                                      : "ক্লাসের বিস্তারিত বিষয়বস্তু বা বাড়ির কাজ লিখুন..."
+                                  isSavedLocked
+                                    ? "কোনো বিবরণ সংরক্ষিত নেই।"
+                                    : formData.entryType === 'exam-suggestion'
+                                      ? "আসন্ন পরীক্ষার জন্য গুরুত্বপূর্ণ প্রশ্ন (CQ/MCQ), অধ্যায়ের মূল ফোকাস বা বিশেষ দিকনির্দেশনা লিখুন..."
+                                      : formData.entryType === 'lesson-plan'
+                                        ? "আগামী ক্লাসে যা পড়ানো হবে ও বাড়ির কাজ লিখুন..."
+                                        : "ক্লাসের বিস্তারিত বিষয়বস্তু বা বাড়ির কাজ লিখুন..."
                                 } 
-                                className="min-h-[90px] lg:min-h-[85px] rounded-xl lg:rounded-md font-bold text-xs leading-relaxed border border-slate-300 focus-visible:border-indigo-500 focus-visible:ring-2 focus-visible:ring-indigo-100 lg:border-2 lg:border-black bg-white lg:ring-offset-0 lg:focus-visible:ring-0"
+                                className={cn(
+                                  "min-h-[90px] lg:min-h-[85px] rounded-xl lg:rounded-md font-bold text-xs leading-relaxed border border-slate-300 focus-visible:border-indigo-500 focus-visible:ring-2 focus-visible:ring-indigo-100 lg:border-2 lg:border-black bg-white lg:ring-offset-0 lg:focus-visible:ring-0",
+                                  isSavedLocked && "opacity-100 bg-slate-100 text-slate-800 cursor-default resize-none"
+                                )}
                               />
                             </td>
                           </tr>
@@ -2957,7 +3102,7 @@ const extractImportantChaptersFromAiText = (aiText: string): {
                                   >
                                     <CheckCircle2 className="w-4 h-4" />
                                   </Button>
-                                  <Button variant="ghost" size="icon" onClick={() => handleEdit(entry)} className="h-8 w-8 text-indigo-600 hover:bg-indigo-100">
+                                  <Button variant="ghost" size="icon" onClick={() => handleEdit(entry)} title="এডিট করুন" className="h-8 w-8 text-indigo-600 hover:bg-indigo-100">
                                     <Edit className="w-4 h-4" />
                                   </Button>
                                   <Button variant="ghost" size="icon" onClick={() => handleDelete(entry.id)} className="h-8 w-8 text-destructive hover:bg-red-100">
