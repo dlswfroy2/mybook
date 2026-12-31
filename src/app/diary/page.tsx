@@ -1722,18 +1722,17 @@ export default function TeacherDiaryPage() {
                         <th className="p-3 border-r-2 border-black w-[20%] min-w-[180px]">
                           {formData.entryType === 'exam-suggestion' ? '১ম কলাম: তারিখ / প্রস্তুতি' : formData.entryType === 'lesson-plan' ? '১ম কলাম: পরিকল্পিত তারিখ/বার' : '১ম কলাম: তারিখ বা বার'}
                         </th>
-                        <th className="p-3 border-r-2 border-black w-[22%] min-w-[200px]">২য় কলাম: অধ্যায়ের ড্রপডাউন বাটন</th>
-                        <th className="p-3 border-r-2 border-black w-[18%] min-w-[170px]">৩য় কলাম: আজকের পাঠের ধরন ড্রপ বাটন</th>
-                        <th className="p-3 border-r-2 border-black w-[20%] min-w-[190px]">৪র্থ কলাম: আজকের পাঠের ধরন ড্রপ বাটন</th>
-                        <th className="p-3 w-[20%] min-w-[200px]">
-                          {formData.entryType === 'exam-suggestion' ? '৫ম কলাম: সাজেশন প্রশ্ন / দিকনির্দেশনা' : formData.entryType === 'lesson-plan' ? '৫ম কলাম: পাঠপরিকল্পনা ও বাড়ির কাজ' : '৫ম কলাম: বিস্তারিত রেকর্ড / বাড়ির কাজ'}
+                        <th className="p-3 border-r-2 border-black w-[25%] min-w-[210px]">২য় কলাম: অধ্যায়ের ড্রপডাউন বাটন</th>
+                        <th className="p-3 border-r-2 border-black w-[22%] min-w-[190px]">৩য় কলাম: আজকের পাঠের ধরন ড্রপ বাটন</th>
+                        <th className="p-3 w-[26%] min-w-[220px]">
+                          {formData.entryType === 'exam-suggestion' ? '৪র্থ কলাম: সাজেশন প্রশ্ন / দিকনির্দেশনা' : formData.entryType === 'lesson-plan' ? '৪র্থ কলাম: পাঠপরিকল্পনা ও বাড়ির কাজ' : '৪র্থ কলাম: বিস্তারিত রেকর্ড / বাড়ির কাজ'}
                         </th>
                       </tr>
                     </thead>
                     <tbody className="block lg:table-row-group p-3 lg:p-0 space-y-3.5 lg:space-y-0 divide-y-0 lg:divide-y-2 lg:divide-black bg-transparent lg:bg-white">
                       {visiblePlanRows.length === 0 ? (
                         <tr className="block lg:table-row bg-white lg:bg-transparent rounded-2xl lg:rounded-none border border-dashed border-slate-300 lg:border-0">
-                          <td colSpan={6} className="block lg:table-cell p-6 text-center text-xs font-bold text-slate-500 bg-slate-50/40 rounded-2xl lg:rounded-none">
+                          <td colSpan={5} className="block lg:table-cell p-6 text-center text-xs font-bold text-slate-500 bg-slate-50/40 rounded-2xl lg:rounded-none">
                             এই মাসে এখনো কোনো পরিকল্পনা তৈরি করা হয়নি। উপরের <span className="text-indigo-700 font-black">"+ সবগুলো পরিকল্পনায় যোগ করুন"</span> বা নিচের <span className="text-indigo-700 font-black">"আরও একটি তারিখ / পরিকল্পনা যোগ করুন"</span> বাটনে ক্লিক করে নতুন পরিকল্পনা তৈরি করুন।
                           </td>
                         </tr>
@@ -1967,38 +1966,7 @@ export default function TeacherDiaryPage() {
                                   );
                                 })()}
                               </div>
-                              <div className="lg:pt-1">
-                                <label
-                                  className={cn(
-                                    "flex items-center gap-2.5 lg:gap-2 px-3 py-2.5 lg:p-2 rounded-xl lg:rounded-lg border lg:border-2 cursor-pointer transition-all select-none",
-                                    row.chapterStatus === 'completed'
-                                      ? "bg-emerald-50 border-emerald-400 lg:border-emerald-500 text-emerald-900"
-                                      : "bg-amber-50/70 border-amber-300 text-amber-900 hover:bg-amber-100/50"
-                                  )}
-                                >
-                                  <input
-                                    type="checkbox"
-                                    checked={row.chapterStatus === 'completed'}
-                                    onChange={e => {
-                                      const isDone = e.target.checked;
-                                      setPlanRows(prev => prev.map(r => r.id === row.id ? { ...r, chapterStatus: isDone ? 'completed' : 'running' } : r));
-                                    }}
-                                    className="w-4 h-4 rounded text-emerald-600 focus:ring-emerald-500 cursor-pointer accent-emerald-600 shrink-0 lg:shrink"
-                                  />
-                                  <div className="flex flex-col leading-tight">
-                                    <span className="text-xs lg:text-[11px] font-black flex items-center gap-1">
-                                      {row.chapterStatus === 'completed' ? (
-                                        <><span>✅ অধ্যায় সম্পন্ন</span></>
-                                      ) : (
-                                        <><span>⏳ চলমান অধ্যায়</span></>
-                                      )}
-                                    </span>
-                                    <span className="text-[10px] lg:text-[9px] font-bold text-slate-500 mt-0.5 lg:mt-0">
-                                      {row.chapterStatus === 'completed' ? 'আজকে এই অধ্যায় শেষ হয়েছে' : 'পড়া শেষ হলে টিক দিন'}
-                                    </span>
-                                  </div>
-                                </label>
-                              </div>
+                              
                             </td>
 
                             {/* ৩য় কলাম: আজকের পাঠের ধরন ড্রপ বাটন (একাধিক নির্বাচন) */}
@@ -2087,45 +2055,6 @@ export default function TeacherDiaryPage() {
                                   ))}
                                 </div>
                               )}
-                            </td>
-
-                            {/* ৪র্থ কলাম: আজকের পাঠের ধরন ড্রপ বাটন (২য়) ও পড়ানো অংশ */}
-                            <td className="block lg:table-cell p-3.5 lg:p-3 align-top border-b border-slate-200 lg:border-b-0 lg:border-r-2 lg:border-black">
-                              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-2.5 lg:gap-2">
-                                <div className="space-y-1.5 lg:space-y-1">
-                                  <label className="text-[11px] lg:text-[10px] font-black text-slate-600 lg:text-slate-500 lg:uppercase block">পাঠের ধরন (২য় / অতিরিক্ত):</label>
-                                  <Select
-                                    value={row.lessonTypes?.[1] || 'none'}
-                                    onValueChange={v => {
-                                      const t1 = row.lessonTypes?.[0] || '';
-                                      const t2 = v === 'none' ? '' : v;
-                                      const next = [t1, t2].filter(Boolean);
-                                      setPlanRows(prev => prev.map(r => r.id === row.id ? { ...r, lessonTypes: next } : r));
-                                    }}
-                                  >
-                                    <SelectTrigger className="font-bold h-10 lg:h-9 rounded-xl lg:rounded-md border border-slate-300 focus:border-indigo-500 lg:border-2 lg:border-black bg-white ring-offset-0 focus:ring-2 focus:ring-indigo-100 lg:focus:ring-0 text-xs">
-                                      <SelectValue placeholder="২য় ধরন (ঐচ্ছিক)..." />
-                                    </SelectTrigger>
-                                    <SelectContent className="border border-slate-300 lg:border-2 lg:border-black font-kalpurush max-h-56">
-                                      <SelectItem value="none" className="text-slate-400 font-bold text-xs">-- প্রয়োজন নেই / খালি --</SelectItem>
-                                      {lessonTypeOptions.map(opt => (
-                                        <SelectItem key={opt} value={opt} className="font-bold text-xs">
-                                          {opt}
-                                        </SelectItem>
-                                      ))}
-                                    </SelectContent>
-                                  </Select>
-                                </div>
-                                <div className="space-y-1.5 lg:space-y-1">
-                                  <label className="text-[11px] lg:text-[10px] font-black text-slate-600 lg:text-slate-500 lg:uppercase block">পড়ানো অংশ / পৃষ্ঠা সীমা:</label>
-                                  <Input
-                                    value={row.coveredPortion}
-                                    onChange={e => setPlanRows(prev => prev.map(r => r.id === row.id ? { ...r, coveredPortion: e.target.value } : r))}
-                                    placeholder="যেমন: পৃ: ৪২-৪৫, অনু: ১.২..."
-                                    className="font-bold h-10 lg:h-9 rounded-xl lg:rounded-md text-xs border border-slate-300 focus-visible:border-indigo-500 focus-visible:ring-2 focus-visible:ring-indigo-100 lg:border-2 lg:border-slate-300 lg:focus-visible:border-black lg:focus-visible:ring-0 bg-white lg:bg-slate-50/50"
-                                  />
-                                </div>
-                              </div>
                             </td>
 
                             {/* ৫ম কলাম: বিস্তারিত রেকর্ড / বাড়ির কাজ ও অ্যাকশন বাটন */}
@@ -2633,7 +2562,7 @@ export default function TeacherDiaryPage() {
                   <tbody>
                     {filteredEntries.length === 0 ? (
                       <tr>
-                        <td colSpan={6} className="p-20 text-center text-muted-foreground font-bold italic border-b-2 border-black">
+                        <td colSpan={5} className="p-20 text-center text-muted-foreground font-bold italic border-b-2 border-black">
                           এই মাসে কোনো ডায়েরি রেকর্ড পাওয়া যায়নি।
                         </td>
                       </tr>
