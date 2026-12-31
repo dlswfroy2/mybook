@@ -2072,9 +2072,9 @@ export default function TeacherDiaryPage() {
                               </div>
                               {row.lessonTypes && row.lessonTypes.length > 0 && (
                                 <div className="flex flex-wrap gap-1.5 lg:gap-1 pt-0.5">
-                                  {row.lessonTypes.map(lt => (
+                                  {Array.from(new Set(row.lessonTypes)).map((lt, ltIdx) => (
                                     <Badge
-                                      key={lt}
+                                      key={`${lt}-${ltIdx}`}
                                       className="bg-indigo-600 hover:bg-indigo-700 text-white font-bold lg:font-black text-[11px] lg:text-[10px] px-2.5 lg:px-2 py-1 lg:py-0.5 rounded-lg lg:rounded-full gap-1.5 lg:gap-1"
                                     >
                                       <span>✓ {lt}</span>
