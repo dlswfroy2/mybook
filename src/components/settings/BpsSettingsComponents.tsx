@@ -747,7 +747,7 @@ function PermissionDialog({ user, open, onOpenChange, onPermissionsUpdate }: { u
 
     return (
         <Dialog open={open} onOpenChange={onOpenChange}>
-            <DialogContent className="max-w-5xl max-h-[calc(100vh-150px)] top-[calc(50%+12px)] z-[110] overflow-y-auto font-kalpurush p-0 border-none shadow-2xl rounded-2xl">
+            <DialogContent className="max-w-5xl max-h-[calc(100vh-150px)] top-[calc(50%+12px)] z-[160] overflow-y-auto font-kalpurush p-0 border-none shadow-2xl rounded-2xl">
                 <DialogHeader className="p-6 bg-primary text-white border-b-0 shrink-0">
                     <DialogTitle className="text-2xl font-black">পারমিশন সেটিংস - {user.email}</DialogTitle>
                 </DialogHeader>

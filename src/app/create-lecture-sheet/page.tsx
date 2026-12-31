@@ -3848,7 +3848,7 @@ function CreateLectureSheetContent() {
 
                 {/* QR Code Dialog */}
                 <Dialog open={qrModalOpen} onOpenChange={setQrModalOpen}>
-                  <DialogContent className="font-kalpurush max-w-md max-h-[calc(100vh-140px)] overflow-y-auto custom-scrollbar bg-white border-2 border-indigo-200 p-4 sm:p-5 z-[120]">
+                  <DialogContent className="font-kalpurush max-w-md max-h-[calc(100vh-140px)] overflow-y-auto custom-scrollbar bg-white border-2 border-indigo-200 p-4 sm:p-5 z-[160]">
                     <DialogHeader>
                       <DialogTitle className="text-lg font-black flex items-center gap-2 text-indigo-950">
                         <QrCode className="h-5 w-5 text-indigo-600" /> শিটে QR কোড যুক্ত করুন
@@ -3896,7 +3896,7 @@ function CreateLectureSheetContent() {
 
                 {/* AI Assistant Content Expander Dialog */}
                 <Dialog open={aiAssistantOpen} onOpenChange={setAiAssistantOpen}>
-                  <DialogContent className="font-kalpurush max-w-2xl overflow-y-auto bg-white border-2 border-purple-200 p-4 sm:p-5 custom-scrollbar z-[120]" style={{ maxHeight: 'calc(100vh - 110px)' }}>
+                  <DialogContent className="font-kalpurush max-w-2xl overflow-y-auto bg-white border-2 border-purple-200 p-4 sm:p-5 custom-scrollbar z-[160]" style={{ maxHeight: 'calc(100vh - 110px)' }}>
                     <DialogHeader className="border-b pb-3">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <DialogTitle className="text-xl font-black flex items-center gap-2 text-purple-950">
@@ -5711,7 +5711,7 @@ function CreateLectureSheetContent() {
       )}
       {/* ক্যানভাস ক্লিয়ার কনফার্মেশন মডাল */}
       <Dialog open={clearConfirmOpen} onOpenChange={setClearConfirmOpen}>
-        <DialogContent className="font-kalpurush max-w-md bg-white border-2 border-rose-200 z-[120]">
+        <DialogContent className="font-kalpurush max-w-md bg-white border-2 border-rose-200 z-[160]">
           <DialogHeader>
             <DialogTitle className="text-base font-black text-rose-900 flex items-center gap-2">
               <Trash2 className="w-5 h-5 text-rose-600" /> ক্যানভাসের লেখা ক্লিয়ার করবেন?
@@ -5762,7 +5762,7 @@ function CreateLectureSheetContent() {
 
       {/* ═══════════════ সেভ ও PDF ডায়ালগ মডাল ═══════════════ */}
       <Dialog open={saveModalOpen} onOpenChange={setSaveModalOpen}>
-        <DialogContent className="font-kalpurush max-w-md flex flex-col overflow-hidden bg-white border-2 border-indigo-200 p-4 sm:p-5 z-[120]" style={{ maxHeight: 'calc(100vh - 96px)' }}>
+        <DialogContent className="font-kalpurush max-w-md flex flex-col overflow-hidden bg-white border-2 border-indigo-200 p-4 sm:p-5 z-[160]" style={{ maxHeight: 'calc(100vh - 96px)' }}>
           <DialogHeader className="shrink-0 pb-2 border-b">
             <DialogTitle className="text-base sm:text-lg font-black flex items-center gap-2 text-indigo-950">
               <Save className="h-5 w-5 text-indigo-600" /> লেকচার শিট সেভ ও PDF তৈরি
