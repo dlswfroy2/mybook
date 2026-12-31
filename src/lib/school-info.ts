@@ -14,17 +14,38 @@ export interface SchoolInfo {
   phone?: string;
 }
 
-// আপনার অ্যাপের আইকন। এটি সরাসরি ছবির লিংক হতে হবে।
-export const APP_ICON_URL = '';
+// আপনার অ্যাপের আইকন। এটি সরাসরি ছবির লিংক বা public ফোল্ডারের পাথ হতে পারে।
+export const APP_ICON_URL = '/icon.png';
 
 export const defaultSchoolInfo: SchoolInfo = {
-    name: '',
-    nameEn: '',
+    name: 'টপ গ্রেড টিউটোরিয়ালস',
+    nameEn: 'Top Grade Tutorials',
     eiin: '',
     code: '',
     address: '',
-    logoUrl: '',
+    logoUrl: APP_ICON_URL,
     phone: '০১৭৪০০৮৪১৫৪, ০১৫১৬৩২১৭২৫'
+};
+
+export const mergeSchoolInfo = (base: SchoolInfo, incoming?: Partial<SchoolInfo> | null): SchoolInfo => {
+    if (!incoming) return base;
+    const pick = (val: string | undefined, fallback: string) =>
+        typeof val === 'string' && val.trim().length > 0 ? val.trim() : fallback;
+    const merged: SchoolInfo = {
+        ...base,
+        ...incoming,
+        name: pick(incoming.name, base.name),
+        nameEn: pick(incoming.nameEn, base.nameEn || ''),
+        eiin: pick(incoming.eiin, base.eiin),
+        code: pick(incoming.code, base.code),
+        address: pick(incoming.address, base.address),
+        logoUrl: pick(incoming.logoUrl, base.logoUrl),
+        phone: pick(incoming.phone, base.phone || ''),
+    };
+    if (!merged.phone || merged.phone.includes('01717576') || merged.phone.includes('০১৭১৭৫৭৬')) {
+        merged.phone = '০১৭৪০০৮৪১৫৪, ০১৫১৬৩২১৭২৫';
+    }
+    return merged;
 };
 
 const SCHOOL_INFO_DOC_PATH = 'school/info';
@@ -34,7 +55,7 @@ export const getSchoolInfo = async (db: Firestore): Promise<SchoolInfo> => {
     try {
         const docSnap = await getDoc(docRef);
         if (docSnap.exists()) {
-            return { id: docSnap.id, ...defaultSchoolInfo, ...docSnap.data() } as SchoolInfo;
+            return mergeSchoolInfo({ id: docSnap.id, ...defaultSchoolInfo }, docSnap.data() as Partial<SchoolInfo>);
         } else {
             return defaultSchoolInfo;
         }
