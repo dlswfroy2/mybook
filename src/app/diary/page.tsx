@@ -6,7 +6,7 @@ import Link from 'next/link';
 import { useFirestore, useUser, useCollection } from '@/firebase';
 import { useAuth } from '@/hooks/useAuth';
 import { PermissionNotice } from '@/components/PermissionNotice';
-import { collection, query, where, addDoc, deleteDoc, doc, serverTimestamp, updateDoc, orderBy } from 'firebase/firestore';
+import { collection, query, where, addDoc, deleteDoc, doc, serverTimestamp, updateDoc, orderBy, setDoc, getDocs } from 'firebase/firestore';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -175,7 +175,13 @@ export default function TeacherDiaryPage() {
   const [chapterProgressPopupOpen, setChapterProgressPopupOpen] = useState(false);
   const [importantChaptersPopupOpen, setImportantChaptersPopupOpen] = useState(false);
   const [importantChaptersLoading, setImportantChaptersLoading] = useState(false);
+  const [importantChaptersSaving, setImportantChaptersSaving] = useState(false);
   const [importantChaptersCache, setImportantChaptersCache] = useState<Record<string, string>>({});
+  const [savedImportantChapters, setSavedImportantChapters] = useState<
+    Record<string, { key: string; classId: string; classLabel: string; subject: string; text: string; savedAt: string }>
+  >({});
+  const [importantChaptersViewKey, setImportantChaptersViewKey] = useState<string>('');
+  const [showSavedImportantList, setShowSavedImportantList] = useState(false);
 
   const [formData, setFormData] = useState<{
     date: string;
@@ -571,47 +577,55 @@ export default function TeacherDiaryPage() {
   }, [diaryEntries, formData.classId, formData.subject, routineYearFilter]);
 
   const chapterProgressMap = useMemo(() => {
-    const map: Record<string, { status: 'pending' | ChapterStatus; coveredTypes: string[]; lastPortion: string; lastDate: string; count: number }> = {};
-    const addRecord = (topic: string, status: ChapterStatus, types: string[], portion: string, date: string) => {
+    const map: Record<string, { status: 'pending' | ChapterStatus; coveredTypes: string[]; lastPortion: string; lastDate: string; dates: string[]; count: number }> = {};
+    const addRecord = (topic: string, status: ChapterStatus, types: string[], portion: string, date: string, hasContent = true) => {
       if (!topic) return;
       if (!map[topic]) {
-        map[topic] = { status: 'pending', coveredTypes: [], lastPortion: '', lastDate: '', count: 0 };
+        map[topic] = { status: 'pending', coveredTypes: [], lastPortion: '', lastDate: '', dates: [], count: 0 };
       }
       const entry = map[topic];
-      entry.count += 1;
-      if (status === 'completed') {
-        entry.status = 'completed';
-      } else if (entry.status !== 'completed') {
-        entry.status = status || 'running';
+      if (date && !entry.dates.includes(date)) {
+        entry.dates.push(date);
       }
-      types.forEach(t => {
-        if (t && !entry.coveredTypes.includes(t)) entry.coveredTypes.push(t);
-      });
-      if (!entry.lastDate || date >= entry.lastDate) {
-        entry.lastDate = date;
-        if (portion) entry.lastPortion = portion;
+      if (hasContent) {
+        entry.count += 1;
+        if (status === 'completed') {
+          entry.status = 'completed';
+        } else if (entry.status !== 'completed') {
+          entry.status = status || 'running';
+        }
+        types.forEach(t => {
+          if (t && !entry.coveredTypes.includes(t)) entry.coveredTypes.push(t);
+        });
+        if (!entry.lastDate || date >= entry.lastDate) {
+          entry.lastDate = date;
+          if (portion) entry.lastPortion = portion;
+        }
       }
     };
 
     existingPlansForSubject.forEach(p => {
       const topics = parseTopicToChapters(p.topic, chaptersList);
       topics.forEach(t => {
-        addRecord(t, (p.chapterStatus || 'running') as ChapterStatus, Array.isArray(p.lessonTypes) ? p.lessonTypes : [], p.coveredPortion || '', p.date || '');
+        addRecord(t, (p.chapterStatus || 'running') as ChapterStatus, Array.isArray(p.lessonTypes) ? p.lessonTypes : [], p.coveredPortion || '', p.date || '', true);
       });
     });
 
     planRows.forEach(r => {
-      if (!r.topic || (!r.notes && !r.coveredPortion && r.lessonTypes.length === 0 && !r.existingId)) return;
-      if (!r.existingId) {
-        const topics = parseTopicToChapters(r.topic, chaptersList);
-        topics.forEach(t => {
-          addRecord(t, r.chapterStatus, r.lessonTypes, r.coveredPortion, r.date);
-        });
-      }
+      if (!r.topic || r.existingId) return;
+      const hasContent = Boolean(r.notes || r.coveredPortion || r.lessonTypes.length > 0);
+      const topics = parseTopicToChapters(r.topic, chaptersList);
+      topics.forEach(t => {
+        addRecord(t, r.chapterStatus, r.lessonTypes, r.coveredPortion, r.date, hasContent);
+      });
+    });
+
+    Object.values(map).forEach(entry => {
+      entry.dates.sort((a, b) => a.localeCompare(b));
     });
 
     return map;
-  }, [existingPlansForSubject, planRows]);
+  }, [existingPlansForSubject, planRows, chaptersList]);
 
   const chapterExamCountMap = useMemo(() => {
     const map: Record<string, { count: number; lastDate: string }> = {};
@@ -998,20 +1012,320 @@ export default function TeacherDiaryPage() {
     });
   };
 
-const fetchImportantChaptersAi = async (forceRefresh = false) => {
-    if (!formData.classId || !formData.subject) return;
-    const cacheKey = `${formData.classId}::${formData.subject}`;
+  const IMPORTANT_CHAPTERS_STORAGE_KEY = 'diary_saved_important_chapters_v1';
+
+  const toImportantChaptersDocId = (key: string) => {
+    let hash = 2166136261;
+    for (let i = 0; i < key.length; i++) {
+      hash ^= key.charCodeAt(i);
+      hash = Math.imul(hash, 16777619);
+    }
+    return `imp_ch_${(hash >>> 0).toString(16)}`;
+  };
+
+  useEffect(() => {
+    // Load instantly from localStorage first for offline/instant access
+    let localMap: Record<string, { key: string; classId: string; classLabel: string; subject: string; text: string; savedAt: string }> = {};
+    try {
+      const raw = localStorage.getItem(IMPORTANT_CHAPTERS_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') localMap = parsed;
+      }
+    } catch {}
+    if (Object.keys(localMap).length > 0) {
+      setSavedImportantChapters(localMap);
+      setImportantChaptersCache(prev => {
+        const next = { ...prev };
+        Object.values(localMap).forEach(item => {
+          if (item?.key && item?.text && !next[item.key]) next[item.key] = item.text;
+        });
+        return next;
+      });
+    }
+
+    // Sync from Firestore across devices
+    if (!db || !user) return;
+    let cancelled = false;
+    getDocs(query(collection(db, 'ai-generation-logs'), where('mode', '==', 'important-chapters-analysis')))
+      .then(snap => {
+        if (cancelled) return;
+        const merged = { ...localMap };
+        snap.forEach(d => {
+          const data = d.data() as any;
+          const k = data?.key || (data?.classId && data?.subject ? `${data.classId}::${data.subject}` : '');
+          if (!k || !data?.text) return;
+          const remoteSavedAt = String(data.savedAt || '');
+          const existingSavedAt = String(merged[k]?.savedAt || '');
+          if (!merged[k] || remoteSavedAt >= existingSavedAt) {
+            merged[k] = {
+              key: k,
+              classId: String(data.classId || ''),
+              classLabel: String(data.classLabel || CLASSES.find(c => c.id === data.classId)?.label || data.classId || ''),
+              subject: String(data.subject || ''),
+              text: String(data.text || ''),
+              savedAt: remoteSavedAt,
+            };
+          }
+        });
+        setSavedImportantChapters(merged);
+        setImportantChaptersCache(prev => {
+          const next = { ...prev };
+          Object.values(merged).forEach(item => {
+            if (item?.key && item?.text && !next[item.key]) next[item.key] = item.text;
+          });
+          return next;
+        });
+        try {
+          localStorage.setItem(IMPORTANT_CHAPTERS_STORAGE_KEY, JSON.stringify(merged));
+        } catch {}
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
+  }, [db, user]);
+
+  const handleSaveImportantChapters = async (classId: string, subject: string, text: string) => {
+    if (!classId || !subject || !text.trim()) return;
+    const key = `${classId}::${subject}`;
+    const classLabel = CLASSES.find(c => c.id === classId)?.label || classId;
+    const savedAt = new Date().toISOString();
+    const record = { key, classId, classLabel, subject, text: text.trim(), savedAt };
+
+    setImportantChaptersSaving(true);
+    const nextMap = { ...savedImportantChapters, [key]: record };
+    setSavedImportantChapters(nextMap);
+    try {
+      localStorage.setItem(IMPORTANT_CHAPTERS_STORAGE_KEY, JSON.stringify(nextMap));
+    } catch {}
+
+    let cloudSynced = false;
+    if (db && user) {
+      try {
+        await setDoc(doc(db, 'ai-generation-logs', toImportantChaptersDocId(key)), {
+          ...record,
+          mode: 'important-chapters-analysis',
+          totalGenerated: 0,
+          userId: user.uid,
+          updatedAt: serverTimestamp(),
+        });
+        cloudSynced = true;
+      } catch {}
+    }
+
+    setImportantChaptersSaving(false);
+    toast({
+      title: 'গুরুত্বপূর্ণ অধ্যায়ের তালিকা সেভ হয়েছে ✓',
+      description: cloudSynced
+        ? 'লোকাল ও ক্লাউডে সংরক্ষিত হয়েছে—পরে যেকোনো সময় দেখতে ও প্রিন্ট করতে পারবেন।'
+        : 'এই ডিভাইসে সংরক্ষিত হয়েছে—পরে যেকোনো সময় দেখতে ও প্রিন্ট করতে পারবেন।',
+    });
+  };
+
+  const handleDeleteSavedImportantChapters = async (key: string) => {
+    if (!confirm('সেভ করা এই গুরুত্বপূর্ণ অধ্যায়ের তালিকাটি মুছে ফেলতে চান?')) return;
+    const nextMap = { ...savedImportantChapters };
+    delete nextMap[key];
+    setSavedImportantChapters(nextMap);
+    try {
+      localStorage.setItem(IMPORTANT_CHAPTERS_STORAGE_KEY, JSON.stringify(nextMap));
+    } catch {}
+    if (db && user) {
+      try {
+        await deleteDoc(doc(db, 'ai-generation-logs', toImportantChaptersDocId(key)));
+      } catch {}
+    }
+    if (importantChaptersViewKey === key) {
+      const fallbackKey = formData.classId && formData.subject ? `${formData.classId}::${formData.subject}` : '';
+      setImportantChaptersViewKey(fallbackKey);
+    }
+    toast({ title: 'সেভ করা তালিকা মুছে ফেলা হয়েছে' });
+  };
+
+  const escapePrintHtml = (s: string) =>
+    String(s || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+
+  const handlePrintImportantChapters = (params: {
+    classLabel: string;
+    subject: string;
+    text: string;
+    savedAt?: string;
+    veryImportant: string[];
+    important: string[];
+    rest: string[];
+  }) => {
+    const schoolName = schoolInfo?.name || 'টপ গ্রেড টিউটোরিয়ালস';
+    const schoolAddr = schoolInfo?.address || '';
+    const dateText = params.savedAt
+      ? (() => {
+          const dt = new Date(params.savedAt);
+          return isNaN(dt.getTime()) ? '' : `সেভের তারিখ: ${toBengaliNumber(format(dt, 'dd/MM/yyyy'))}`;
+        })()
+      : `তারিখ: ${toBengaliNumber(format(new Date(), 'dd/MM/yyyy'))}`;
+
+    const chipGroupHtml = (title: string, items: string[], prefix: string, cls: string) =>
+      items.length > 0
+        ? `<div class="tier-row"><span class="tier-title">${escapePrintHtml(title)}:</span> ${items
+            .map(ch => `<span class="chip ${cls}">${prefix} ${escapePrintHtml(ch)}</span>`)
+            .join(' ')}</div>`
+        : '';
+
+    const hasTiers = params.veryImportant.length > 0 || params.important.length > 0 || params.rest.length > 0;
+    const priorityHtml = hasTiers
+      ? `<div class="priority-box">
+          <h3>🎯 অগ্রাধিকার ক্রম অনুযায়ী (${toBengaliNumber(params.veryImportant.length + params.important.length + params.rest.length)}টি অধ্যায়)</h3>
+          ${chipGroupHtml('১. অতি গুরুত্বপূর্ণ', params.veryImportant, '★★★', 'chip-high')}
+          ${chipGroupHtml('২. গুরুত্বপূর্ণ', params.important, '★★', 'chip-mid')}
+          ${chipGroupHtml('৩. বাকিগুলো', params.rest, '•', 'chip-low')}
+        </div>`
+      : '';
+
+    const cleanBody = escapePrintHtml(params.text.replace(/\*\*/g, '')).replace(/\n/g, '<br/>');
+    const html = `<!DOCTYPE html>
+<html lang="bn">
+<head>
+  <meta charset="utf-8" />
+  <title>গুরুত্বপূর্ণ অধ্যায়ের তালিকা — ${escapePrintHtml(params.classLabel)} শ্রেণি (${escapePrintHtml(params.subject)})</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Bengali:wght@400;600;700&display=swap" rel="stylesheet" />
+  <style>
+    @page { size: A4; margin: 14mm; }
+    * { box-sizing: border-box; }
+    body {
+      font-family: 'Kalpurush', 'Noto Sans Bengali', 'SolaimanLipi', sans-serif;
+      color: #000;
+      background: #fff;
+      margin: 0;
+      padding: 8px;
+      line-height: 1.55;
+      font-size: 13px;
+    }
+    .header {
+      text-align: center;
+      border-bottom: 2px solid #000;
+      padding-bottom: 8px;
+      margin-bottom: 12px;
+    }
+    .school { font-size: 20px; font-weight: 700; margin: 0; }
+    .addr { font-size: 11px; margin: 2px 0 4px; color: #222; }
+    .title { font-size: 15px; font-weight: 700; margin: 6px 0 2px; }
+    .meta { font-size: 11px; color: #333; }
+    .priority-box {
+      border: 1.5px solid #222;
+      border-radius: 8px;
+      padding: 10px 12px;
+      margin-bottom: 12px;
+      background: #fafafa;
+      page-break-inside: avoid;
+    }
+    .priority-box h3 { margin: 0 0 8px; font-size: 13.5px; }
+    .tier-row { margin-bottom: 6px; line-height: 1.8; }
+    .tier-title { font-weight: 700; margin-right: 4px; }
+    .chip {
+      display: inline-block;
+      border: 1px solid #333;
+      border-radius: 4px;
+      padding: 1px 6px;
+      margin: 2px 2px 2px 0;
+      font-size: 11.5px;
+      font-weight: 600;
+      background: #fff;
+    }
+    .chip-high { border-color: #9f1239; background: #fff1f2; }
+    .chip-mid { border-color: #92400e; background: #fffbeb; }
+    .body-box {
+      border: 1px solid #444;
+      border-radius: 8px;
+      padding: 12px 14px;
+      font-size: 12.5px;
+      white-space: normal;
+      word-break: break-word;
+    }
+    @media print {
+      body { padding: 0; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <p class="school">${escapePrintHtml(schoolName)}</p>
+    ${schoolAddr ? `<p class="addr">${escapePrintHtml(schoolAddr)}</p>` : ''}
+    <p class="title">গুরুত্বপূর্ণ অধ্যায়ের তালিকা — ${escapePrintHtml(params.classLabel)} শ্রেণি (${escapePrintHtml(params.subject)})</p>
+    <p class="meta">${escapePrintHtml(dateText)}</p>
+  </div>
+  ${priorityHtml}
+  <div class="body-box">${cleanBody}</div>
+</body>
+</html>`;
+
+    const win = window.open('', '_blank', 'width=900,height=700');
+    if (win) {
+      win.document.open();
+      win.document.write(html);
+      win.document.close();
+      win.focus();
+      setTimeout(() => {
+        try { win.print(); } catch {}
+      }, 400);
+      return;
+    }
+
+    // Fallback iframe for mobile browsers / WebViews that block window.open popups
+    const iframe = document.createElement('iframe');
+    iframe.style.position = 'fixed';
+    iframe.style.right = '0';
+    iframe.style.bottom = '0';
+    iframe.style.width = '0';
+    iframe.style.height = '0';
+    iframe.style.border = '0';
+    document.body.appendChild(iframe);
+    const idoc = iframe.contentDocument || iframe.contentWindow?.document;
+    if (idoc && iframe.contentWindow) {
+      idoc.open();
+      idoc.write(html);
+      idoc.close();
+      setTimeout(() => {
+        try {
+          iframe.contentWindow?.focus();
+          iframe.contentWindow?.print();
+        } catch {}
+        setTimeout(() => iframe.remove(), 1500);
+      }, 400);
+    }
+  };
+
+const fetchImportantChaptersAi = async (forceRefresh = false, overrideClassId?: string, overrideSubject?: string) => {
+    const targetClassId = overrideClassId || formData.classId;
+    const targetSubject = overrideSubject || formData.subject;
+    if (!targetClassId || !targetSubject) return;
+    const cacheKey = `${targetClassId}::${targetSubject}`;
+    setImportantChaptersViewKey(cacheKey);
     setImportantChaptersPopupOpen(true);
-    if (!forceRefresh && importantChaptersCache[cacheKey]) return;
+    if (!forceRefresh && (importantChaptersCache[cacheKey] || savedImportantChapters[cacheKey]?.text)) {
+      if (!importantChaptersCache[cacheKey] && savedImportantChapters[cacheKey]?.text) {
+        setImportantChaptersCache(prev => ({ ...prev, [cacheKey]: savedImportantChapters[cacheKey].text }));
+      }
+      return;
+    }
 
     setImportantChaptersLoading(true);
     try {
-      const classLabel = CLASSES.find(c => c.id === formData.classId)?.label || formData.classId;
-      const chapText = chaptersList.length > 0 ? `\nপাঠ্যবইয়ের অধ্যায় তালিকা: ${chaptersList.join(', ')}` : '';
+      const classLabel = CLASSES.find(c => c.id === targetClassId)?.label || targetClassId;
+      const targetChapters = targetClassId === formData.classId && targetSubject === formData.subject
+        ? chaptersList
+        : getChaptersForSubject(targetClassId, targetSubject);
+      const chapText = targetChapters.length > 0 ? `\nপাঠ্যবইয়ের অধ্যায় তালিকা: ${targetChapters.join(', ')}` : '';
       const res = await runUniversalAi({
-        query: `বাংলাদেশ NCTB বোর্ড পরীক্ষার বিগত বছরের প্রশ্ন বিশ্লেষণের ভিত্তিতে ${classLabel} শ্রেণির "${formData.subject}" বিষয়ের সবচেয়ে গুরুত্বপূর্ণ অধ্যায়গুলোর তালিকা তৈরি করে দাও।${chapText}\n\nনির্দেশনা:\n১. গুরুত্ব অনুযায়ী অধ্যায়গুলোকে (★★★ অতি গুরুত্বপূর্ণ / বোর্ডে কমন, ★★ গুরুত্বপূর্ণ, ★ সহায়ক) ভাগ করে ক্রমানুসারে সাজাও।\n২. প্রতিটি গুরুত্বপূর্ণ অধ্যায়ের পাশে কেন গুরুত্বপূর্ণ এবং কোন টপিক থেকে সৃজনশীল (CQ) ও বহুনির্বাচনি (MCQ) প্রশ্ন বেশি আসে তা সংক্ষেপে ১-২ লাইনে লেখো।\n৩. সহজ, পরিষ্কার বাংলায় পয়েন্ট আকারে দাও।`,
+        query: `বাংলাদেশ NCTB বোর্ড পরীক্ষার বিগত বছরের প্রশ্ন বিশ্লেষণের ভিত্তিতে ${classLabel} শ্রেণির "${targetSubject}" বিষয়ের সবচেয়ে গুরুত্বপূর্ণ অধ্যায়গুলোর তালিকা তৈরি করে দাও।${chapText}\n\nনির্দেশনা:\n১. গুরুত্ব অনুযায়ী অধ্যায়গুলোকে (★★★ অতি গুরুত্বপূর্ণ / বোর্ডে কমন, ★★ গুরুত্বপূর্ণ, ★ সহায়ক) ভাগ করে ক্রমানুসারে সাজাও।\n২. প্রতিটি গুরুত্বপূর্ণ অধ্যায়ের পাশে কেন গুরুত্বপূর্ণ এবং কোন টপিক থেকে সৃজনশীল (CQ) ও বহুনির্বাচনি (MCQ) প্রশ্ন বেশি আসে তা সংক্ষেপে ১-২ লাইনে লেখো।\n৩. সহজ, পরিষ্কার বাংলায় পয়েন্ট আকারে দাও।`,
         academicYear: routineYearFilter !== 'all' ? routineYearFilter : (academicYear || '2026'),
-        institutionName: 'টপ গ্রেড টিউটোরিয়ালস',
+        institutionName: schoolInfo?.name || 'টপ গ্রেড টিউটোরিয়ালস',
       });
       const replyText = (res?.response || '').trim();
       if (replyText) {
@@ -1026,13 +1340,14 @@ const fetchImportantChaptersAi = async (forceRefresh = false) => {
     }
   };
 
-const extractImportantChaptersFromAiText = (aiText: string): {
+const extractImportantChaptersFromAiText = (aiText: string, targetChapters?: string[]): {
     veryImportant: string[];
     important: string[];
     rest: string[];
     orderedAll: string[];
   } => {
-    if (!aiText || chaptersList.length === 0) {
+    const activeChapters = targetChapters ?? chaptersList;
+    if (!aiText || activeChapters.length === 0) {
       return { veryImportant: [], important: [], rest: [], orderedAll: [] };
     }
 
@@ -1040,7 +1355,7 @@ const extractImportantChaptersFromAiText = (aiText: string): {
     const findChaptersInSegment = (seg: string): string[] => {
       if (!seg) return [];
       const found: Array<{ ch: string; idx: number }> = [];
-      chaptersList.forEach(ch => {
+      activeChapters.forEach(ch => {
         const idxFull = seg.indexOf(ch);
         if (idxFull >= 0) {
           found.push({ ch, idx: idxFull });
@@ -1105,7 +1420,7 @@ const extractImportantChaptersFromAiText = (aiText: string): {
       });
     }
 
-    const remainingTextbook = chaptersList.filter(ch => !used.has(ch));
+    const remainingTextbook = activeChapters.filter(ch => !used.has(ch));
     const rest = [...helperList, ...remainingTextbook];
     const orderedAll = [...veryImportant, ...important, ...rest];
     return { veryImportant, important, rest, orderedAll };
@@ -1662,6 +1977,11 @@ const extractImportantChaptersFromAiText = (aiText: string): {
                     >
                       <Sparkles className="w-4 h-4 text-amber-600 shrink-0" />
                       <span className="leading-snug break-words">গুরুত্বপূর্ণ অধ্যায় (AI)</span>
+                      {savedImportantChapters[`${formData.classId}::${formData.subject}`] && (
+                        <Badge className="bg-emerald-600 text-white text-[10px] font-black shrink-0 whitespace-nowrap">
+                          ✓ সেভ
+                        </Badge>
+                      )}
                     </Button>
                   )}
                 </div>
@@ -1857,90 +2177,234 @@ const extractImportantChaptersFromAiText = (aiText: string): {
 
 {/* Popup 4: AI Important Chapters */}
               <Dialog open={importantChaptersPopupOpen} onOpenChange={setImportantChaptersPopupOpen}>
-                <DialogContent className="max-w-2xl max-h-[78vh] overflow-y-auto font-kalpurush border-2 border-black z-[160]">
-                  <DialogHeader className="border-b pb-2">
-                    <DialogTitle className="text-base font-black text-amber-950 flex items-center justify-between gap-2 flex-wrap pr-6">
-                      <span className="flex items-center gap-2">
-                        <Sparkles className="w-4 h-4 text-amber-600" />
-                        গুরুত্বপূর্ণ অধ্যায়ের তালিকা — {CLASSES.find(c => c.id === formData.classId)?.label} শ্রেণি ({formData.subject})
-                      </span>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        disabled={importantChaptersLoading}
-                        onClick={() => fetchImportantChaptersAi(true)}
-                        className="h-7 px-2.5 text-[11px] font-black border-amber-400 bg-amber-50 hover:bg-amber-100 text-amber-900"
-                      >
-                        {importantChaptersLoading ? 'বিশ্লেষণ চলছে...' : '🔄 পুনরায় বিশ্লেষণ'}
-                      </Button>
-                    </DialogTitle>
-                  </DialogHeader>
-                  <div className="pt-2">
-                    {importantChaptersLoading ? (
-                      <div className="py-10 flex flex-col items-center justify-center gap-3 text-amber-900">
-                        <Loader2 className="w-8 h-8 animate-spin text-amber-600" />
-                        <p className="text-xs font-black">AI বোর্ড প্রশ্ন বিশ্লেষণ করে গুরুত্বপূর্ণ অধ্যায়গুলোর তালিকা তৈরি করছে...</p>
-                      </div>
-                    ) : importantChaptersCache[`${formData.classId}::${formData.subject}`] ? (() => {
-                      const aiRaw = importantChaptersCache[`${formData.classId}::${formData.subject}`];
-                      const { veryImportant, important, rest, orderedAll } = extractImportantChaptersFromAiText(aiRaw);
-                      const cleanDisplay = aiRaw.replace(/\*\*/g, '');
-                      return (
-                        <div className="space-y-3">
-                          {orderedAll.length > 0 && (
-                            <div className="p-3 rounded-xl bg-indigo-50 border-2 border-indigo-300 space-y-2.5">
-                              <div className="flex flex-wrap items-center justify-between gap-2">
-                                <span className="text-xs font-black text-indigo-950">
-                                  🎯 অগ্রাধিকার ক্রম অনুযায়ী ({toBengaliNumber(orderedAll.length)}টি অধ্যায়)
-                                </span>
+                <DialogContent className="max-w-2xl max-h-[82vh] overflow-y-auto font-kalpurush border-2 border-black z-[160]">
+                  {(() => {
+                    const currentFormKey = formData.classId && formData.subject ? `${formData.classId}::${formData.subject}` : '';
+                    const activeKey = importantChaptersViewKey || currentFormKey;
+                    const savedEntries = Object.values(savedImportantChapters).sort((a, b) =>
+                      (b.savedAt || '').localeCompare(a.savedAt || '')
+                    );
+                    const savedRecord = activeKey ? savedImportantChapters[activeKey] : undefined;
+                    const activeClassId = savedRecord?.classId || activeKey.split('::')[0] || formData.classId;
+                    const activeSubject = savedRecord?.subject || activeKey.split('::').slice(1).join('::') || formData.subject;
+                    const activeClassLabel =
+                      savedRecord?.classLabel ||
+                      CLASSES.find(c => c.id === activeClassId)?.label ||
+                      activeClassId;
+                    const aiRaw = importantChaptersCache[activeKey] || savedRecord?.text || '';
+                    const isCurrentFormMatch = Boolean(activeKey && activeKey === currentFormKey);
+                    const activeChaptersList = isCurrentFormMatch
+                      ? chaptersList
+                      : activeClassId && activeSubject
+                        ? getChaptersForSubject(activeClassId, activeSubject)
+                        : [];
+                    const parsed = aiRaw
+                      ? extractImportantChaptersFromAiText(aiRaw, activeChaptersList)
+                      : { veryImportant: [], important: [], rest: [], orderedAll: [] };
+                    const isAlreadySavedSameText = Boolean(savedRecord && savedRecord.text.trim() === aiRaw.trim());
+                    const cleanDisplay = aiRaw.replace(/\*\*/g, '');
+
+                    return (
+                      <>
+                        <DialogHeader className="border-b pb-2.5 space-y-2">
+                          <DialogTitle className="text-base font-black text-amber-950 flex items-center gap-2 pr-8 leading-snug">
+                            <Sparkles className="w-4 h-4 text-amber-600 shrink-0" />
+                            <span>গুরুত্বপূর্ণ অধ্যায়ের তালিকা — {activeClassLabel} শ্রেণি ({activeSubject})</span>
+                          </DialogTitle>
+                          <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              disabled={importantChaptersLoading || !activeClassId || !activeSubject}
+                              onClick={() => fetchImportantChaptersAi(true, activeClassId, activeSubject)}
+                              className="h-7 px-2.5 text-[11px] font-black border-amber-400 bg-amber-50 hover:bg-amber-100 text-amber-900"
+                            >
+                              {importantChaptersLoading ? 'বিশ্লেষণ চলছে...' : '🔄 পুনরায় বিশ্লেষণ'}
+                            </Button>
+                            {aiRaw && !importantChaptersLoading && (
+                              <>
                                 <Button
                                   type="button"
                                   size="sm"
-                                  onClick={() => applyImportantChaptersToPlan(orderedAll)}
-                                  className="h-8 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-black text-xs border-2 border-indigo-900 shadow-xs gap-1.5"
+                                  disabled={importantChaptersSaving || isAlreadySavedSameText}
+                                  onClick={() => handleSaveImportantChapters(activeClassId, activeSubject, aiRaw)}
+                                  className={cn(
+                                    'h-7 px-2.5 text-[11px] font-black gap-1',
+                                    isAlreadySavedSameText
+                                      ? 'bg-emerald-100 text-emerald-900 border border-emerald-400 hover:bg-emerald-100'
+                                      : 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                                  )}
                                 >
-                                  <Sparkles className="w-3.5 h-3.5" />
-                                  এগুলো দিয়ে অটো পরিকল্পনা সেট করুন
+                                  {isAlreadySavedSameText ? (
+                                    <>
+                                      <CheckCircle2 className="w-3.5 h-3.5" />
+                                      সেভ করা আছে
+                                    </>
+                                  ) : (
+                                    <>
+                                      <Save className="w-3.5 h-3.5" />
+                                      {importantChaptersSaving ? 'সেভ হচ্ছে...' : 'সেভ করুন'}
+                                    </>
+                                  )}
                                 </Button>
-                              </div>
-                              <div className="space-y-1.5 text-[11px] max-h-48 overflow-y-auto pr-1">
-                                {veryImportant.length > 0 && (
-                                  <div className="flex flex-wrap items-center gap-1">
-                                    <span className="font-black text-rose-800 mr-1">১. অতি গুরুত্বপূর্ণ:</span>
-                                    {veryImportant.map(ch => (
-                                      <span key={ch} className="px-2 py-0.5 rounded-md bg-rose-50 border border-rose-300 font-bold text-rose-900">★★★ {ch}</span>
-                                    ))}
-                                  </div>
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="outline"
+                                  onClick={() =>
+                                    handlePrintImportantChapters({
+                                      classLabel: activeClassLabel,
+                                      subject: activeSubject,
+                                      text: aiRaw,
+                                      savedAt: savedRecord?.savedAt,
+                                      veryImportant: parsed.veryImportant,
+                                      important: parsed.important,
+                                      rest: parsed.rest,
+                                    })
+                                  }
+                                  className="h-7 px-2.5 text-[11px] font-black border-blue-500 bg-blue-50 hover:bg-blue-100 text-blue-900 gap-1"
+                                >
+                                  <Printer className="w-3.5 h-3.5" />
+                                  প্রিন্ট করুন
+                                </Button>
+                              </>
+                            )}
+                            {savedEntries.length > 0 && (
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                onClick={() => setShowSavedImportantList(prev => !prev)}
+                                className={cn(
+                                  'h-7 px-2.5 text-[11px] font-black gap-1 border-slate-300',
+                                  showSavedImportantList ? 'bg-slate-800 text-white hover:bg-slate-700' : 'bg-white text-slate-800 hover:bg-slate-50'
                                 )}
-                                {important.length > 0 && (
-                                  <div className="flex flex-wrap items-center gap-1">
-                                    <span className="font-black text-amber-800 mr-1">২. গুরুত্বপূর্ণ:</span>
-                                    {important.map(ch => (
-                                      <span key={ch} className="px-2 py-0.5 rounded-md bg-amber-50 border border-amber-300 font-bold text-amber-900">★★ {ch}</span>
-                                    ))}
+                              >
+                                <FileText className="w-3.5 h-3.5" />
+                                সেভ তালিকা ({toBengaliNumber(savedEntries.length)})
+                              </Button>
+                            )}
+                          </div>
+                          {savedRecord?.savedAt && (() => {
+                            const dt = new Date(savedRecord.savedAt);
+                            if (isNaN(dt.getTime())) return null;
+                            return (
+                              <p className="text-[10.5px] font-bold text-emerald-800">
+                                সেভ করা হয়েছে: {toBengaliNumber(format(dt, 'dd/MM/yyyy'))}
+                              </p>
+                            );
+                          })()}
+                        </DialogHeader>
+
+                        {showSavedImportantList && savedEntries.length > 0 && (
+                          <div className="mt-2 p-2.5 rounded-xl bg-slate-50 border border-slate-300 space-y-1.5">
+                            <p className="text-[11px] font-black text-slate-800">সংরক্ষিত গুরুত্বপূর্ণ অধ্যায়ের তালিকা:</p>
+                            <div className="flex flex-wrap gap-1.5 max-h-36 overflow-y-auto">
+                              {savedEntries.map(item => (
+                                <div
+                                  key={item.key}
+                                  className={cn(
+                                    'inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-bold',
+                                    item.key === activeKey
+                                      ? 'bg-emerald-600 text-white border-emerald-700'
+                                      : 'bg-white text-slate-800 border-slate-300 hover:bg-slate-100'
+                                  )}
+                                >
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setImportantChaptersViewKey(item.key);
+                                      if (!importantChaptersCache[item.key]) {
+                                        setImportantChaptersCache(prev => ({ ...prev, [item.key]: item.text }));
+                                      }
+                                    }}
+                                    className="text-left"
+                                  >
+                                    {item.classLabel} • {item.subject}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeleteSavedImportantChapters(item.key)}
+                                    title="মুছুন"
+                                    className={cn(
+                                      'ml-0.5 rounded p-0.5 hover:bg-black/10',
+                                      item.key === activeKey ? 'text-white' : 'text-rose-600'
+                                    )}
+                                  >
+                                    <Trash2 className="w-3 h-3" />
+                                  </button>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+
+                        <div className="pt-2">
+                          {importantChaptersLoading ? (
+                            <div className="py-10 flex flex-col items-center justify-center gap-3 text-amber-900">
+                              <Loader2 className="w-8 h-8 animate-spin text-amber-600" />
+                              <p className="text-xs font-black">AI বোর্ড প্রশ্ন বিশ্লেষণ করে গুরুত্বপূর্ণ অধ্যায়গুলোর তালিকা তৈরি করছে...</p>
+                            </div>
+                          ) : aiRaw ? (
+                            <div className="space-y-3">
+                              {parsed.orderedAll.length > 0 && (
+                                <div className="p-3 rounded-xl bg-indigo-50 border-2 border-indigo-300 space-y-2.5">
+                                  <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <span className="text-xs font-black text-indigo-950">
+                                      🎯 অগ্রাধিকার ক্রম অনুযায়ী ({toBengaliNumber(parsed.orderedAll.length)}টি অধ্যায়)
+                                    </span>
+                                    {isCurrentFormMatch && (
+                                      <Button
+                                        type="button"
+                                        size="sm"
+                                        onClick={() => applyImportantChaptersToPlan(parsed.orderedAll)}
+                                        className="h-8 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-black text-xs border-2 border-indigo-900 shadow-xs gap-1.5"
+                                      >
+                                        <Sparkles className="w-3.5 h-3.5" />
+                                        এগুলো দিয়ে অটো পরিকল্পনা সেট করুন
+                                      </Button>
+                                    )}
                                   </div>
-                                )}
-                                {rest.length > 0 && (
-                                  <div className="flex flex-wrap items-center gap-1">
-                                    <span className="font-black text-slate-700 mr-1">৩. বাকিগুলো:</span>
-                                    {rest.map(ch => (
-                                      <span key={ch} className="px-2 py-0.5 rounded-md bg-white border border-slate-300 font-bold text-slate-800">• {ch}</span>
-                                    ))}
+                                  <div className="space-y-1.5 text-[11px] max-h-48 overflow-y-auto pr-1">
+                                    {parsed.veryImportant.length > 0 && (
+                                      <div className="flex flex-wrap items-center gap-1">
+                                        <span className="font-black text-rose-800 mr-1">১. অতি গুরুত্বপূর্ণ:</span>
+                                        {parsed.veryImportant.map(ch => (
+                                          <span key={ch} className="px-2 py-0.5 rounded-md bg-rose-50 border border-rose-300 font-bold text-rose-900">★★★ {ch}</span>
+                                        ))}
+                                      </div>
+                                    )}
+                                    {parsed.important.length > 0 && (
+                                      <div className="flex flex-wrap items-center gap-1">
+                                        <span className="font-black text-amber-800 mr-1">২. গুরুত্বপূর্ণ:</span>
+                                        {parsed.important.map(ch => (
+                                          <span key={ch} className="px-2 py-0.5 rounded-md bg-amber-50 border border-amber-300 font-bold text-amber-900">★★ {ch}</span>
+                                        ))}
+                                      </div>
+                                    )}
+                                    {parsed.rest.length > 0 && (
+                                      <div className="flex flex-wrap items-center gap-1">
+                                        <span className="font-black text-slate-700 mr-1">৩. বাকিগুলো:</span>
+                                        {parsed.rest.map(ch => (
+                                          <span key={ch} className="px-2 py-0.5 rounded-md bg-white border border-slate-300 font-bold text-slate-800">• {ch}</span>
+                                        ))}
+                                      </div>
+                                    )}
                                   </div>
-                                )}
+                                </div>
+                              )}
+                              <div className="p-3.5 rounded-xl bg-amber-50/50 border border-amber-200 text-xs sm:text-[13px] font-medium text-slate-900 leading-relaxed whitespace-pre-wrap">
+                                {cleanDisplay}
                               </div>
                             </div>
+                          ) : (
+                            <p className="text-xs font-bold text-slate-500 text-center py-6">তালিকা লোড করতে "পুনরায় বিশ্লেষণ" বাটনে ক্লিক করুন।</p>
                           )}
-                          <div className="p-3.5 rounded-xl bg-amber-50/50 border border-amber-200 text-xs sm:text-[13px] font-medium text-slate-900 leading-relaxed whitespace-pre-wrap">
-                            {cleanDisplay}
-                          </div>
                         </div>
-                      );
-                    })() : (
-                      <p className="text-xs font-bold text-slate-500 text-center py-6">তালিকা লোড করতে "পুনরায় বিশ্লেষণ" বাটনে ক্লিক করুন।</p>
-                    )}
-                  </div>
+                      </>
+                    );
+                  })()}
                 </DialogContent>
               </Dialog>
 
@@ -2317,7 +2781,15 @@ const extractImportantChaptersFromAiText = (aiText: string): {
                                                 const isChecked = selectedChaps.includes(ch);
                                                 const prog = chapterProgressMap[ch];
                                                 const exCnt = chapterExamCountMap[ch]?.count || 0;
-                                                const tag = (prog?.status === 'completed' ? ' [✅]' : prog ? ' [⏳]' : '') + (exCnt > 0 ? ` [পরীক্ষা: ${toBengaliNumber(exCnt)}]` : ' [পরীক্ষা বাকি]');
+                                                const statusIcon = prog?.status === 'completed' ? ' [✅]' : prog && prog.count > 0 ? ' [⏳]' : '';
+                                                const tag = statusIcon + (exCnt > 0 ? ` [পরীক্ষা: ${toBengaliNumber(exCnt)}]` : ' [পরীক্ষা বাকি]');
+                                                const dateLabels = (prog?.dates || [])
+                                                  .map(dStr => {
+                                                    const dt = new Date(String(dStr).replace(/-/g, '/'));
+                                                    if (isNaN(dt.getTime())) return dStr;
+                                                    return toBengaliNumber(format(dt, routineYearFilter === 'all' ? 'dd/MM/yy' : 'dd/MM'));
+                                                  })
+                                                  .filter(Boolean);
                                                 return (
                                                   <label
                                                     key={ch}
@@ -2342,7 +2814,14 @@ const extractImportantChaptersFromAiText = (aiText: string): {
                                                       }}
                                                       className="mt-0.5"
                                                     />
-                                                    <span className="leading-snug">{ch}{tag}</span>
+                                                    <div className="min-w-0 flex-1">
+                                                      <span className="leading-snug block">{ch}{tag}</span>
+                                                      {dateLabels.length > 0 && (
+                                                        <span className="block text-[10px] font-bold text-indigo-700 mt-0.5 leading-snug break-words">
+                                                          📅 তারিখ ({toBengaliNumber(dateLabels.length)}): {dateLabels.join(', ')}
+                                                        </span>
+                                                      )}
+                                                    </div>
                                                   </label>
                                                 );
                                               })}
