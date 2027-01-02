@@ -44,6 +44,7 @@ interface DiaryWeeklyExamDialogProps {
   db: Firestore | null | undefined;
   userId?: string | null;
   defaultClassId?: string;
+  academicYear?: string;
 }
 
 interface SubjectProgressSummary {
@@ -65,8 +66,17 @@ export function DiaryWeeklyExamDialog({
   db,
   userId,
   defaultClassId = 'all',
+  academicYear,
 }: DiaryWeeklyExamDialogProps) {
   const todayStr = format(new Date(), 'yyyy-MM-dd');
+  const formatDdMmYyyyBn = (dateStr: string) => {
+    const clean = String(dateStr || '').trim();
+    const parts = clean.split('-');
+    if (parts.length === 3 && parts[0].length === 4) {
+      return toBengaliNumber(`${parts[2]}-${parts[1]}-${parts[0]}`);
+    }
+    return toBengaliNumber(clean);
+  };
   const [activeTab, setActiveTab] = useState<'taught' | 'exams'>('taught');
   const [selectedClass, setSelectedClass] = useState<string>(defaultClassId || 'all');
   const [examFilterClass, setExamFilterClass] = useState<string>(defaultClassId || 'all');
@@ -103,9 +113,11 @@ export function DiaryWeeklyExamDialog({
       }
     >();
 
+    const targetSession = String(academicYear || '').trim();
     for (const entry of diaryEntries || []) {
       const entryDate = String(entry.date || '').trim();
       if (!entryDate) continue;
+      if (targetSession && !entryDate.startsWith(`${targetSession}-`)) continue;
       if (startDate && entryDate < startDate) continue;
       if (endDate && entryDate > endDate) continue;
 
@@ -164,14 +176,54 @@ export function DiaryWeeklyExamDialog({
       .sort((a, b) => a.classId.localeCompare(b.classId) || a.subject.localeCompare(b.subject));
   }, [diaryEntries, selectedClass, startDate, endDate, recordScope]);
 
-  // Auto-select all found subjects when summary changes
+  const isExamInSelectedRange = (ex: any) => {
+    const dt = String(ex?.date || '').trim();
+    if (!dt) return false;
+    const sStart = String(ex?.syllabusStartDate || '').trim();
+    const sEnd = String(ex?.syllabusEndDate || '').trim();
+    const effectiveEnd = examDate && (!endDate || examDate > endDate) ? examDate : endDate;
+
+    const matchesSelectedExamDate = Boolean(examDate && dt === examDate);
+    const examDateInRange = (!startDate || dt >= startDate) && (!effectiveEnd || dt <= effectiveEnd);
+    const syllabusInRange =
+      sStart && sEnd
+        ? (!startDate || sEnd >= startDate) && (!endDate || sStart <= endDate)
+        : sEnd
+          ? (!startDate || sEnd >= startDate) && (!endDate || sEnd <= endDate)
+          : false;
+
+    return matchesSelectedExamDate || examDateInRange || syllabusInRange;
+  };
+
+  const savedExamInRangeSet = useMemo(() => {
+    const set = new Set<string>();
+    (diaryEntries || []).forEach((ex) => {
+      const et = ex.entryType || '';
+      const isExam =
+        et === 'exam-suggestion' ||
+        (Array.isArray(ex.lessonTypes) && ex.lessonTypes.includes('সাপ্তাহিক পরীক্ষা')) ||
+        String(ex.coveredPortion || '').includes('সাপ্তাহিক পরীক্ষা');
+      if (!isExam) return;
+      const dt = String(ex.date || '').trim();
+      if (!dt) return;
+      if (academicYear && !dt.startsWith(`${academicYear}-`)) return;
+
+      if (isExamInSelectedRange(ex)) {
+        set.add(`${String(ex.classId || '').trim()}::${String(ex.subject || '').trim()}`);
+      }
+    });
+    return set;
+  }, [diaryEntries, academicYear, startDate, endDate, examDate]);
+
+  // Auto-select ONLY subjects that already have a saved exam within the selected date range
   useEffect(() => {
     const next: Record<string, boolean> = {};
     subjectSummaries.forEach((s) => {
-      next[`${s.classId}::${s.subject}`] = true;
+      const key = `${s.classId}::${s.subject}`;
+      next[key] = savedExamInRangeSet.has(key);
     });
     setSelectedSubjects(next);
-  }, [subjectSummaries]);
+  }, [subjectSummaries, savedExamInRangeSet]);
 
   const savedWeeklyExams = useMemo(() => {
     const exams = (diaryEntries || []).filter((entry) => {
@@ -185,24 +237,39 @@ export function DiaryWeeklyExamDialog({
 
       const entryDate = String(entry.date || '').trim();
       if (!entryDate) return false;
+      if (academicYear && !entryDate.startsWith(`${academicYear}-`)) return false;
       if (examFilterStart && entryDate < examFilterStart) return false;
       if (examFilterEnd && entryDate > examFilterEnd) return false;
       return true;
     });
 
-    return exams.sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
-  }, [diaryEntries, examFilterClass, examFilterStart, examFilterEnd]);
+    return exams.sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
+  }, [diaryEntries, examFilterClass, examFilterStart, examFilterEnd, academicYear]);
 
   const savedExamBySubjectMap = useMemo(() => {
     const map = new Map<string, any[]>();
-    savedWeeklyExams.forEach((ex) => {
+    (diaryEntries || []).forEach((ex) => {
+      const et = ex.entryType || '';
+      const isExam =
+        et === 'exam-suggestion' ||
+        (Array.isArray(ex.lessonTypes) && ex.lessonTypes.includes('সাপ্তাহিক পরীক্ষা')) ||
+        String(ex.coveredPortion || '').includes('সাপ্তাহিক পরীক্ষা');
+      if (!isExam) return;
+      const dt = String(ex.date || '').trim();
+      if (!dt) return;
+      if (academicYear && !dt.startsWith(`${academicYear}-`)) return;
       const key = `${ex.classId}::${String(ex.subject || '').trim()}`;
       const arr = map.get(key) || [];
-      arr.push(ex);
+      if (!arr.some((item) => String(item.date || '').trim() === dt)) {
+        arr.push(ex);
+      }
       map.set(key, arr);
     });
+    map.forEach((arr, k) => {
+      map.set(k, arr.sort((a, b) => String(a.date || '').localeCompare(String(b.date || ''))));
+    });
     return map;
-  }, [savedWeeklyExams]);
+  }, [diaryEntries, academicYear]);
 
   const checkedSummaries = useMemo(
     () => subjectSummaries.filter((s) => selectedSubjects[`${s.classId}::${s.subject}`]),
@@ -306,9 +373,8 @@ export function DiaryWeeklyExamDialog({
 
       toast({
         title: 'সাপ্তাহিক পরীক্ষা সংরক্ষিত হয়েছে ✓',
-        description: `${toBengaliNumber(uniqueChecked.length)}টি বিষয়ের পরীক্ষার সিলেবাস ও তারিখ (${examDate}) ডায়েরিতে সেভ হয়েছে।`,
+        description: `${toBengaliNumber(uniqueChecked.length)}টি বিষয়ের পরীক্ষার সিলেবাস ও তারিখ (${formatDdMmYyyyBn(examDate)}) ডায়েরিতে সেভ হয়েছে।`,
       });
-      onOpenChange(false);
     } catch (err: any) {
       console.error(err);
       toast({
@@ -337,9 +403,9 @@ export function DiaryWeeklyExamDialog({
           return `
             <tr>
               <td style="text-align:center;font-weight:bold;">${toBengaliNumber(idx + 1)}</td>
-              <td style="text-align:center;font-weight:bold;">${toBengaliNumber(String(ex.date || ''))}</td>
-              <td>${clsName} শ্রেণি</td>
-              <td style="font-weight:bold;">${ex.subject || ''}</td>
+              <td style="text-align:center;font-weight:bold;">${formatDdMmYyyyBn(String(ex.date || ''))}</td>
+              <td style="text-align:center;">${clsName} শ্রেণি</td>
+              <td style="text-align:center;font-weight:bold;">${ex.subject || ''}</td>
               <td>
                 <div><strong>${ex.topic || ''}</strong></div>
                 ${ex.coveredPortion ? `<div style="font-size:12px;color:#333;margin-top:2px;">${ex.coveredPortion}</div>` : ''}
@@ -355,12 +421,15 @@ export function DiaryWeeklyExamDialog({
   <meta charset="utf-8" />
   <title>সংরক্ষিত সাপ্তাহিক পরীক্ষার সিলেবাস</title>
   <style>
-    body { font-family: 'Kalpurush', 'SolaimanLipi', sans-serif; padding: 24px; color: #111; }
+    @page { size: A4; margin: 12mm; }
+    body { font-family: 'Kalpurush', 'SolaimanLipi', sans-serif; padding: 12px; color: #111; }
     h1 { text-align: center; margin: 0 0 6px; font-size: 22px; }
-    .meta { text-align: center; font-size: 13px; margin-bottom: 16px; color: #333; font-weight: bold; }
+    .meta { text-align: center; font-size: 13px; margin-bottom: 14px; color: #333; font-weight: bold; }
     table { width: 100%; border-collapse: collapse; font-size: 13px; }
-    th, td { border: 1.5px solid #000; padding: 8px 10px; text-align: left; vertical-align: top; }
-    th { background: #f1f5f9; font-weight: bold; }
+    thead { display: table-header-group; }
+    tr { page-break-inside: avoid; break-inside: avoid; }
+    th, td { border: 1.5px solid #000; padding: 8px 10px; text-align: left; vertical-align: middle; }
+    th { background: #f1f5f9; font-weight: bold; text-align: center; }
   </style>
 </head>
 <body>
@@ -377,8 +446,8 @@ export function DiaryWeeklyExamDialog({
       <tr>
         <th style="width:45px;text-align:center;">ক্রমিক</th>
         <th style="width:95px;text-align:center;">পরীক্ষার তারিখ</th>
-        <th style="width:85px;">শ্রেণি</th>
-        <th style="width:140px;">বিষয়</th>
+        <th style="width:85px;text-align:center;">শ্রেণি</th>
+        <th style="width:140px;text-align:center;">বিষয়</th>
         <th>নির্ধারিত অধ্যায় ও পরীক্ষার ধরন</th>
       </tr>
     </thead>
@@ -417,8 +486,8 @@ export function DiaryWeeklyExamDialog({
         return `
           <tr>
             <td style="text-align:center;font-weight:bold;">${toBengaliNumber(idx + 1)}</td>
-            <td>${clsName} শ্রেণি</td>
-            <td style="font-weight:bold;">${s.subject}</td>
+            <td style="text-align:center;">${clsName} শ্রেণি</td>
+            <td style="text-align:center;font-weight:bold;">${s.subject}</td>
             <td>${chHtml}</td>
           </tr>
         `;
@@ -431,12 +500,15 @@ export function DiaryWeeklyExamDialog({
   <meta charset="utf-8" />
   <title>${examTitle} - সিলেবাস</title>
   <style>
-    body { font-family: 'Kalpurush', 'SolaimanLipi', sans-serif; padding: 24px; color: #111; }
+    @page { size: A4; margin: 12mm; }
+    body { font-family: 'Kalpurush', 'SolaimanLipi', sans-serif; padding: 12px; color: #111; }
     h1 { text-align: center; margin: 0 0 6px; font-size: 22px; }
-    .meta { text-align: center; font-size: 13px; margin-bottom: 16px; color: #333; font-weight: bold; }
+    .meta { text-align: center; font-size: 13px; margin-bottom: 14px; color: #333; font-weight: bold; }
     table { width: 100%; border-collapse: collapse; font-size: 13px; }
-    th, td { border: 1.5px solid #000; padding: 8px 10px; text-align: left; vertical-align: top; }
-    th { background: #f1f5f9; font-weight: bold; }
+    thead { display: table-header-group; }
+    tr { page-break-inside: avoid; break-inside: avoid; }
+    th, td { border: 1.5px solid #000; padding: 8px 10px; text-align: left; vertical-align: middle; }
+    th { background: #f1f5f9; font-weight: bold; text-align: center; }
   </style>
 </head>
 <body>
@@ -450,8 +522,8 @@ export function DiaryWeeklyExamDialog({
     <thead>
       <tr>
         <th style="width:45px;text-align:center;">ক্রমিক</th>
-        <th style="width:90px;">শ্রেণি</th>
-        <th style="width:150px;">বিষয়</th>
+        <th style="width:90px;text-align:center;">শ্রেণি</th>
+        <th style="width:150px;text-align:center;">বিষয়</th>
         
         <th>পড়ানো অধ্যায় ও পরীক্ষার সিলেবাস</th>
       </tr>
@@ -597,7 +669,7 @@ export function DiaryWeeklyExamDialog({
                         return (
                           <tr key={ex.id} className="bg-emerald-50/40">
                             <td className="p-2.5 border-r border-emerald-200 text-center font-black text-emerald-900 align-top">
-                              {toBengaliNumber(String(ex.date || ''))}
+                              {formatDdMmYyyyBn(String(ex.date || ''))}
                             </td>
                             <td className="p-2.5 border-r border-emerald-200 align-top">
                               <div className="font-black text-emerald-950">{ex.subject}</div>
@@ -792,9 +864,13 @@ export function DiaryWeeklyExamDialog({
                                 {savedForSubject.map((se, si) => (
                                   <span
                                     key={se.id || si}
-                                    className="inline-block px-1.5 py-0.5 rounded bg-emerald-100 border border-emerald-500 text-[9.5px] font-black text-emerald-900"
+                                    className={`inline-block px-1.5 py-0.5 rounded border text-[9.5px] font-black ${
+                                      isExamInSelectedRange(se)
+                                        ? 'bg-emerald-600 border-emerald-800 text-white'
+                                        : 'bg-emerald-100 border-emerald-500 text-emerald-900'
+                                    }`}
                                   >
-                                    পরীক্ষা: {toBengaliNumber(String(se.date || ''))}
+                                    {isExamInSelectedRange(se) ? '✓ ' : ''}পরীক্ষা: {formatDdMmYyyyBn(String(se.date || ''))}
                                   </span>
                                 ))}
                               </div>

@@ -4099,6 +4099,7 @@ const extractImportantChaptersFromAiText = (aiText: string, targetChapters?: str
         db={db}
         userId={user?.uid}
         defaultClassId={filterClass}
+        academicYear={academicYear}
       />
       <style jsx global>{`
         @media print {
