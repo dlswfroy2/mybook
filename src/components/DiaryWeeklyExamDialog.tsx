@@ -82,6 +82,7 @@ export function DiaryWeeklyExamDialog({
   const [formatDropdownOpen, setFormatDropdownOpen] = useState(false);
   const EXAM_FORMAT_OPTIONS = ['সাপ্তাহিক পরীক্ষা', 'ক্লাস পরীক্ষা', 'মিশ্র (MCQ + সৃজনশীল)', 'MCQ', 'সৃজনশীল (CQ)', 'সংক্ষিপ্ত প্রশ্ন'];
   const [selectedSubjects, setSelectedSubjects] = useState<Record<string, boolean>>({});
+  const [selectedChaptersMap, setSelectedChaptersMap] = useState<Record<string, string[]>>({});
   const [savingExam, setSavingExam] = useState(false);
 
   useEffect(() => {
@@ -216,6 +217,14 @@ export function DiaryWeeklyExamDialog({
     setSelectedSubjects(next);
   };
 
+  const getSelectedChaptersForSummary = (s: SubjectProgressSummary) => {
+    const key = `${s.classId}::${s.subject}`;
+    const selectedNames = selectedChaptersMap[key];
+    if (!selectedNames) return s.chapters;
+    const allowed = new Set(selectedNames);
+    return s.chapters.filter((c) => allowed.has(c.name));
+  };
+
   const handleSaveWeeklyExam = async () => {
     if (!db || !userId) {
       toast({ variant: 'destructive', title: 'লগইন প্রয়োজন' });
@@ -235,12 +244,10 @@ export function DiaryWeeklyExamDialog({
       const finalFormats = examFormats.length > 0 ? examFormats : ['সাপ্তাহিক পরীক্ষা'];
       const formatLabel = finalFormats.join(', ');
 
-      // Delete existing weekly exam / exam-suggestion entries on the same examDate so re-saving replaces without duplicates
-      const existingSnap = await getDocs(
-        query(collection(db, 'diary'), where('date', '==', examDate))
-      );
-      const toDelete = existingSnap.docs.filter((d) => {
-        const data = d.data() as any;
+      // Delete ALL existing weekly exam / exam-suggestion entries on the same examDate so re-saving replaces the previous ones cleanly
+      const deleteIds = new Set<string>();
+      const isWeeklyMatch = (data: any) => {
+        if (!data) return false;
         const isWeekly =
           data.entryType === 'exam-suggestion' ||
           (Array.isArray(data.lessonTypes) && data.lessonTypes.includes('সাপ্তাহিক পরীক্ষা')) ||
@@ -248,9 +255,25 @@ export function DiaryWeeklyExamDialog({
         if (!isWeekly) return false;
         if (selectedClass !== 'all' && String(data.classId) !== selectedClass) return false;
         return true;
+      };
+
+      (diaryEntries || []).forEach((e: any) => {
+        if (String(e?.date || '').trim() === examDate && e?.id && isWeeklyMatch(e)) {
+          deleteIds.add(e.id);
+        }
       });
-      if (toDelete.length > 0) {
-        await Promise.all(toDelete.map((d) => deleteDoc(doc(db, 'diary', d.id))));
+
+      try {
+        const existingSnap = await getDocs(
+          query(collection(db, 'diary'), where('userId', '==', userId), where('date', '==', examDate))
+        );
+        existingSnap.docs.forEach((d) => {
+          if (isWeeklyMatch(d.data())) deleteIds.add(d.id);
+        });
+      } catch {}
+
+      if (deleteIds.size > 0) {
+        await Promise.all(Array.from(deleteIds).map((id) => deleteDoc(doc(db, 'diary', id))));
       }
 
       // Deduplicate checkedSummaries by classId::subject so only checked subjects are saved once
@@ -260,13 +283,8 @@ export function DiaryWeeklyExamDialog({
 
       await Promise.all(
         uniqueChecked.map((s) => {
-          const chaptersStr = s.chapters.map((c) => c.name).join(', ') || 'পঠিত অধ্যায়সমূহ';
-          const detailsLines = s.chapters.map(
-            (c) =>
-              `• ${c.name} (${toBengaliNumber(c.count)}টি ক্লাস)${
-                c.portions.length > 0 ? ` — অংশ: ${c.portions.join(', ')}` : ''
-              }`
-          );
+          const chosenChs = getSelectedChaptersForSummary(s);
+          const chaptersStr = chosenChs.map((c) => c.name).join(', ') || 'পঠিত অধ্যায়সমূহ';
           return addDoc(collection(db, 'diary'), {
             date: examDate,
             syllabusStartDate: startDate || '',
@@ -278,9 +296,7 @@ export function DiaryWeeklyExamDialog({
             lessonTypes: Array.from(new Set(['সাপ্তাহিক পরীক্ষা', ...finalFormats])),
             chapterStatus: 'planned',
             coveredPortion: `${examTitle} (${formatLabel})`,
-            notes: `${examTitle} — মোট ক্লাস: ${toBengaliNumber(s.totalClasses)}টি (${
-              startDate ? `${startDate} থেকে ` : ''
-            }${endDate} পর্যন্ত)\n${detailsLines.join('\n')}`,
+            notes: '',
             userId,
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
@@ -394,22 +410,15 @@ export function DiaryWeeklyExamDialog({
     const rowsHtml = checkedSummaries
       .map((s, idx) => {
         const clsName = CLASSES.find((c) => c.id === s.classId)?.label || s.classId;
-        const chHtml = s.chapters.length
-          ? s.chapters
-              .map(
-                (c) =>
-                  `<div>• <strong>${c.name}</strong> (${toBengaliNumber(c.count)}টি ক্লাস)${
-                    c.portions.length > 0 ? ` — <em>${c.portions.join(', ')}</em>` : ''
-                  }</div>`
-              )
-              .join('')
+        const chosenChs = getSelectedChaptersForSummary(s);
+        const chHtml = chosenChs.length
+          ? chosenChs.map((c) => `<div>• <strong>${c.name}</strong></div>`).join('')
           : '<div>নির্ধারিত অধ্যায় উল্লেখ নেই</div>';
         return `
           <tr>
             <td style="text-align:center;font-weight:bold;">${toBengaliNumber(idx + 1)}</td>
             <td>${clsName} শ্রেণি</td>
             <td style="font-weight:bold;">${s.subject}</td>
-            <td style="text-align:center;font-weight:bold;">${toBengaliNumber(s.totalClasses)}টি</td>
             <td>${chHtml}</td>
           </tr>
         `;
@@ -443,7 +452,7 @@ export function DiaryWeeklyExamDialog({
         <th style="width:45px;text-align:center;">ক্রমিক</th>
         <th style="width:90px;">শ্রেণি</th>
         <th style="width:150px;">বিষয়</th>
-        <th style="width:85px;text-align:center;">মোট ক্লাস</th>
+        
         <th>পড়ানো অধ্যায় ও পরীক্ষার সিলেবাস</th>
       </tr>
     </thead>
@@ -594,16 +603,24 @@ export function DiaryWeeklyExamDialog({
                               <div className="font-black text-emerald-950">{ex.subject}</div>
                               <div className="text-[10px] font-bold text-slate-600">{clsLabel} শ্রেণি</div>
                             </td>
-                            <td className="p-2.5 border-r border-emerald-200 space-y-1 align-top">
+                            <td className="p-2.5 border-r border-emerald-200 space-y-1.5 align-top">
                               <div className="font-bold text-slate-900">{ex.topic}</div>
-                              {ex.coveredPortion && (
+                              {Array.isArray(ex.lessonTypes) && ex.lessonTypes.length > 0 ? (
+                                <div className="flex flex-wrap gap-1">
+                                  {Array.from(new Set(ex.lessonTypes as string[])).map((lt, ltIdx) => (
+                                    <span
+                                      key={`${lt}-${ltIdx}`}
+                                      className="inline-block px-1.5 py-0.5 rounded bg-emerald-100 border border-emerald-400 text-[10px] font-black text-emerald-900"
+                                    >
+                                      {lt}
+                                    </span>
+                                  ))}
+                                </div>
+                              ) : ex.coveredPortion ? (
                                 <span className="inline-block px-1.5 py-0.5 rounded bg-emerald-100 border border-emerald-400 text-[10px] font-black text-emerald-900">
                                   {ex.coveredPortion}
                                 </span>
-                              )}
-                              {ex.notes && (
-                                <div className="text-[10.5px] text-slate-600 whitespace-pre-wrap">{ex.notes}</div>
-                              )}
+                              ) : null}
                             </td>
                             <td className="p-2.5 text-center align-top">
                               <div className="flex items-center justify-center gap-1.5">
@@ -738,9 +755,8 @@ export function DiaryWeeklyExamDialog({
                     <tr className="bg-slate-100 border-b-2 border-black font-black text-slate-800">
                       <th className="p-2.5 border-r border-slate-300 w-10 text-center">সিলেক্ট</th>
                       <th className="p-2.5 border-r border-slate-300 w-12 text-center">ক্রমিক</th>
-                      <th className="p-2.5 border-r border-slate-300 w-36">বিষয় ও শ্রেণি</th>
-                      <th className="p-2.5 border-r border-slate-300 w-24 text-center">মোট ক্লাস</th>
-                      <th className="p-2.5 border-r border-slate-300">পড়ানো অধ্যায় ও অংশসমূহ</th>
+                      <th className="p-2.5 border-r border-slate-300 w-44">বিষয় ও পরীক্ষার তারিখ</th>
+                      <th className="p-2.5 border-r border-slate-300">অধ্যায়সমূহ (টিক দিন)</th>
                       <th className="p-2.5 w-28 text-center">প্রশ্ন তৈরি</th>
                     </tr>
                   </thead>
@@ -750,7 +766,8 @@ export function DiaryWeeklyExamDialog({
                       const isChecked = Boolean(selectedSubjects[key]);
                       const savedForSubject = savedExamBySubjectMap.get(key) || [];
                       const clsLabel = CLASSES.find((c) => c.id === s.classId)?.label || s.classId;
-                      const chapterParam = encodeURIComponent(s.chapters.map((c) => c.name).join(', '));
+                      const activeChNames = selectedChaptersMap[key] ?? s.chapters.map((c) => c.name);
+                      const chapterParam = encodeURIComponent(activeChNames.join(', '));
                       const qUrl = `/create-question?classId=${encodeURIComponent(
                         s.classId
                       )}&subject=${encodeURIComponent(s.subject)}&chapter=${chapterParam}`;
@@ -770,45 +787,45 @@ export function DiaryWeeklyExamDialog({
                           </td>
                           <td className="p-2.5 border-r border-slate-200 align-top space-y-1">
                             <div className="font-black text-indigo-900">{s.subject}</div>
-                            <div className="text-[10px] font-bold text-slate-500">{clsLabel} শ্রেণি</div>
                             {savedForSubject.length > 0 && (
-                              <span className="inline-block px-1.5 py-0.5 rounded bg-emerald-100 border border-emerald-500 text-[9.5px] font-black text-emerald-900">
-                                ✓ পরীক্ষা সেভ ({toBengaliNumber(String(savedForSubject[0].date || ''))})
-                              </span>
+                              <div className="flex flex-wrap gap-1 pt-0.5">
+                                {savedForSubject.map((se, si) => (
+                                  <span
+                                    key={se.id || si}
+                                    className="inline-block px-1.5 py-0.5 rounded bg-emerald-100 border border-emerald-500 text-[9.5px] font-black text-emerald-900"
+                                  >
+                                    পরীক্ষা: {toBengaliNumber(String(se.date || ''))}
+                                  </span>
+                                ))}
+                              </div>
                             )}
                           </td>
-                          <td className="p-2.5 border-r border-slate-200 text-center align-top">
-                            <Badge className="bg-emerald-100 text-emerald-900 border border-emerald-400 font-black">
-                              {toBengaliNumber(s.totalClasses)}টি
-                            </Badge>
-                          </td>
-                          <td className="p-2.5 border-r border-slate-200 align-top space-y-1">
+                          <td className="p-2.5 border-r border-slate-200 align-top space-y-1.5">
                             {s.chapters.length === 0 ? (
                               <span className="text-slate-400 italic">অধ্যায় উল্লেখ নেই</span>
                             ) : (
-                              s.chapters.map((c) => (
-                                <div key={c.name} className="flex flex-wrap items-center gap-1.5">
-                                  <span className="font-bold text-slate-900">• {c.name}</span>
-                                  <Badge variant="outline" className="text-[10px] font-black py-0 px-1.5">
-                                    {toBengaliNumber(c.count)} বার
-                                  </Badge>
-                                  <Badge
-                                    variant="outline"
-                                    className={`text-[9px] font-bold py-0 px-1.5 ${
-                                      c.status === 'completed'
-                                        ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
-                                        : 'bg-amber-50 text-amber-800 border-amber-300'
-                                    }`}
+                              s.chapters.map((c) => {
+                                const isChChecked = activeChNames.includes(c.name);
+                                return (
+                                  <label
+                                    key={c.name}
+                                    className="flex items-start gap-2 cursor-pointer select-none py-0.5"
                                   >
-                                    {c.status === 'completed' ? 'সমাপ্ত' : 'চলমান'}
-                                  </Badge>
-                                  {c.portions.length > 0 && (
-                                    <span className="text-[10px] text-slate-500">
-                                      ({c.portions.join(', ')})
-                                    </span>
-                                  )}
-                                </div>
-                              ))
+                                    <Checkbox
+                                      checked={isChChecked}
+                                      onCheckedChange={(checked) => {
+                                        const current = selectedChaptersMap[key] ?? s.chapters.map((x) => x.name);
+                                        const next = checked
+                                          ? Array.from(new Set([...current, c.name]))
+                                          : current.filter((x) => x !== c.name);
+                                        setSelectedChaptersMap((prev) => ({ ...prev, [key]: next }));
+                                      }}
+                                      className="mt-0.5"
+                                    />
+                                    <span className="font-bold text-slate-900 leading-snug">{c.name}</span>
+                                  </label>
+                                );
+                              })
                             )}
                           </td>
                           <td className="p-2.5 text-center align-top">

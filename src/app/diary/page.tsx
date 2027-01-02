@@ -4025,21 +4025,21 @@ const extractImportantChaptersFromAiText = (aiText: string, targetChapters?: str
                               <div className="flex flex-wrap items-center gap-1 sm:gap-2 print:gap-1">
                                 <h4 className="font-black text-[10px] sm:text-base print:text-[10.5px] text-foreground leading-tight break-words">{entry.topic}</h4>
                               </div>
-                              {entry.coveredPortion && (
-                                <p className={cn("text-[8.5px] sm:text-xs print:text-[9px] font-black inline-block px-1 py-0 sm:px-2 sm:py-0.5 print:px-1 print:py-0 rounded print:leading-tight border break-words max-w-full", isWeeklyExamRow ? "text-emerald-950 bg-emerald-200/70 border-emerald-400" : "text-indigo-800 bg-indigo-50 border-indigo-200")}>
+                              {!isWeeklyExamRow && entry.coveredPortion && (
+                                <p className="text-[8.5px] sm:text-xs print:text-[9px] font-black inline-block px-1 py-0 sm:px-2 sm:py-0.5 print:px-1 print:py-0 rounded print:leading-tight border break-words max-w-full text-indigo-800 bg-indigo-50 border-indigo-200">
                                   পড়ানো অংশ: {entry.coveredPortion}
                                 </p>
                               )}
                               {Array.isArray(entry.lessonTypes) && entry.lessonTypes.length > 0 && (
                                 <div className="flex flex-wrap gap-0.5 sm:gap-1 print:gap-0.5">
                                   {Array.from(new Set(entry.lessonTypes as string[])).map((lt: string, ltIdx: number) => (
-                                    <span key={`${lt}-${ltIdx}`} className="text-[8px] sm:text-[10px] print:text-[8.5px] font-black px-1 py-0 sm:px-2 sm:py-0.5 print:px-1 print:py-0 rounded bg-slate-100 text-slate-800 border border-slate-300 leading-tight print:leading-tight break-words max-w-full">
+                                    <span key={`${lt}-${ltIdx}`} className={cn("text-[8px] sm:text-[10px] print:text-[8.5px] font-black px-1 py-0 sm:px-2 sm:py-0.5 print:px-1 print:py-0 rounded border leading-tight print:leading-tight break-words max-w-full", isWeeklyExamRow ? "bg-emerald-100 text-emerald-900 border-emerald-400" : "bg-slate-100 text-slate-800 border-slate-300")}>
                                       {lt}
                                     </span>
                                   ))}
                                 </div>
                               )}
-                              {entry.notes && (
+                              {!isWeeklyExamRow && entry.notes && (
                                 <p className="text-[9px] sm:text-sm print:text-[9.5px] font-bold text-muted-foreground whitespace-pre-wrap break-words leading-snug sm:leading-relaxed print:leading-tight">{entry.notes}</p>
                               )}
                             </div>
