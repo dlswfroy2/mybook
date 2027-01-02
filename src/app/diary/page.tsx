@@ -616,7 +616,13 @@ export default function TeacherDiaryPage() {
       }
     };
 
+    const liveByExistingId = new Map<string, PlanRow>();
+    planRows.forEach(r => {
+      if (r.existingId) liveByExistingId.set(r.existingId, r);
+    });
+
     existingPlansForSubject.forEach(p => {
+      if (liveByExistingId.has(p.id)) return;
       const topics = parseTopicToChapters(p.topic, chaptersList);
       topics.forEach(t => {
         addRecord(t, (p.chapterStatus || 'running') as ChapterStatus, Array.isArray(p.lessonTypes) ? p.lessonTypes : [], p.coveredPortion || '', p.date || '', true);
@@ -624,8 +630,8 @@ export default function TeacherDiaryPage() {
     });
 
     planRows.forEach(r => {
-      if (!r.topic || r.existingId) return;
-      const hasContent = Boolean(r.notes || r.coveredPortion || r.lessonTypes.length > 0);
+      if (!r.topic) return;
+      const hasContent = Boolean(r.existingId || r.notes || r.coveredPortion || r.lessonTypes.length > 0 || r.topic);
       const topics = parseTopicToChapters(r.topic, chaptersList);
       topics.forEach(t => {
         addRecord(t, r.chapterStatus, r.lessonTypes, r.coveredPortion, r.date, hasContent);
@@ -656,13 +662,18 @@ export default function TeacherDiaryPage() {
       }
     };
 
+    const liveByExistingId = new Map<string, PlanRow>();
+    planRows.forEach(r => {
+      if (r.existingId) liveByExistingId.set(r.existingId, r);
+    });
+
     existingPlansForSubject.forEach((p) => {
+      if (liveByExistingId.has(p.id)) return;
       if (!isExamRecord(p.entryType, p.lessonTypes)) return;
       parseTopicToChapters(p.topic, chaptersList).forEach((ch) => addExam(ch, p.date || ''));
     });
 
     planRows.forEach((r) => {
-      if (r.existingId) return;
       if (!isExamRecord(formData.entryType, r.lessonTypes)) return;
       parseTopicToChapters(r.topic, chaptersList).forEach((ch) => addExam(ch, r.date || ''));
     });
@@ -2805,6 +2816,12 @@ const extractImportantChaptersFromAiText = (aiText: string, targetChapters?: str
                                 className={cn("inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[11px] font-bold", status === 'completed' ? "bg-emerald-50 text-emerald-900 border-emerald-400" : status === 'running' || status === 'planned' ? "bg-amber-50 text-amber-900 border-amber-400" : "bg-white text-slate-500 border-slate-200")}
                               >
                                 <span>{status === 'completed' ? '✅' : status === 'running' || status === 'planned' ? '⏳' : '○'}</span>
+                                {savedChapterPriorityMap[ch] === 'very' && (
+                                  <span className="px-1 py-0 rounded bg-rose-100 text-rose-800 border border-rose-300 text-[9.5px] font-black">★★★</span>
+                                )}
+                                {savedChapterPriorityMap[ch] === 'imp' && (
+                                  <span className="px-1 py-0 rounded bg-amber-100 text-amber-800 border border-amber-300 text-[9.5px] font-black">★★</span>
+                                )}
                                 <span>{ch}</span>
                                 {examCount > 0 ? (
                                   <span className="ml-0.5 px-1.5 py-0 rounded bg-purple-600 text-white text-[9.5px] font-black">পরীক্ষা: {toBengaliNumber(examCount)} বার</span>
@@ -2857,6 +2874,12 @@ const extractImportantChaptersFromAiText = (aiText: string, targetChapters?: str
                           variant="outline"
                           className="bg-white border-indigo-200 lg:border-indigo-300 text-indigo-900 font-bold text-[10px] px-2 py-0.5 rounded-md lg:rounded-full"
                         >
+                          {savedChapterPriorityMap[ch] === 'very' && (
+                            <span className="inline-block mr-1 px-1 py-0 rounded bg-rose-100 text-rose-800 border border-rose-300 text-[9.5px] font-black">★★★</span>
+                          )}
+                          {savedChapterPriorityMap[ch] === 'imp' && (
+                            <span className="inline-block mr-1 px-1 py-0 rounded bg-amber-100 text-amber-800 border border-amber-300 text-[9.5px] font-black">★★</span>
+                          )}
                           {ch}: <span className="font-black text-indigo-700 ml-1">{toBengaliNumber(cnt)} বার</span>
                         </Badge>
                       ))}
