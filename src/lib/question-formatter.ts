@@ -362,7 +362,9 @@ export function formatQuestionToBoardStandardHtml(
     ((clean.includes('নিচের কোনটি') || clean.includes('কোনটি?') || clean.includes('কত?')) && !hasCqVerbs)
   );
 
-  const looksLikeEnglishMcq = isEnglish && (isExplicitMcq || (hasEngA && hasEngB && hasEngC && hasEngD));
+  const hasEngE = /(?:^|[\n\r\s>]|<br\s*\/?>|<p[^>]*>)(?:\(?e[.)\]]|\(e\))/i.test(clean);
+  const hasRomanSubOpts = /(?:^|[\s(])\(?i\)\s*[\s\S]*(?:^|[\s(])\(?ii\)\s*[\s\S]*(?:^|[\s(])\(?iii\)/i.test(clean);
+  const looksLikeEnglishMcq = isEnglish && (isExplicitMcq || (hasEngA && hasEngB && hasEngC && hasEngD && !hasEngE && !hasRomanSubOpts && !isExplicitCq));
 
   // In Bangladesh NCTB, CQ with ক, খ, গ, ঘ is strictly for Bengali medium subjects (Bangla, Math, Science, Religion, BGS).
   // Support full CQ (ক-ঘ) as well as partial CQ (গ only, ঘ only, or গ ও ঘ).
@@ -499,7 +501,12 @@ export function formatQuestionToBoardStandardHtml(
   }
 
   // 3. Short / English Reading Test / Grammar / Other Question (no auto-injected float marks in editor)
-  const bodyText = clean.replace(/\[\s*([০-৯0-9\s.xX=+\-]+)\s*\]\s*$/, '').trim();
+  let bodyText = clean.replace(/\[\s*([০-৯0-9\s.xX=+\-]+)\s*\]\s*$/, '').trim();
+  if (isEnglish && hasRomanSubOpts) {
+    bodyText = bodyText
+      .replace(/([^\n])\s+(\([a-g]\)\s+)/gi, '$1\n$2')
+      .replace(/([?:.\-])\s+(\(?i\)\s+)/gi, '$1\n$2');
+  }
 
   return `<div class="short-item font-kalpurush" style="margin: 0; break-inside: avoid; -webkit-column-break-inside: avoid; page-break-inside: avoid; display: block;">
   <p style="margin: 0; line-height: 1.6; text-align: justify; display: block;">

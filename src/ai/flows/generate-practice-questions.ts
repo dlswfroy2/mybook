@@ -133,7 +133,12 @@ export async function generatePracticeQuestions(
     };
   }
 
-  const chapterText = input.chapter ? `অধ্যায়/টপিক: "${input.chapter}" (STRICT CHAPTER LOCK: শুধুমাত্র নির্বাচিত "${input.chapter}" অধ্যায় থেকেই সকল প্রশ্ন তৈরি করবে — অন্য কোনো অনির্বাচিত অধ্যায় থেকে প্রশ্ন দেওয়া সম্পূর্ণ নিষিদ্ধ!)` : '';
+  const isEnglishPaper = category === 'english_1st' || category === 'english_2nd';
+  const chapterText = input.chapter
+    ? isEnglishPaper
+      ? `Selected Unit/Topic: "${input.chapter}" (STRICT TOPIC/UNIT LOCK: Generate all textbook/Seen items strictly from "${input.chapter}" — never from any unselected unit!)`
+      : `অধ্যায়/টপিক: "${input.chapter}" (STRICT CHAPTER LOCK: শুধুমাত্র নির্বাচিত "${input.chapter}" অধ্যায় থেকেই সকল প্রশ্ন তৈরি করবে — অন্য কোনো অনির্বাচিত অধ্যায় থেকে প্রশ্ন দেওয়া সম্পূর্ণ নিষিদ্ধ!)`
+    : '';
   const focusText = input.focusInstruction?.trim()
     ? `\nবিশেষ নির্দেশনা / ফোকাস এরিয়া (অবশ্যই শতভাগ পালন করবে): "${input.focusInstruction.trim()}"\n`
     : '';
@@ -250,16 +255,15 @@ STRICT RULES:
       ? 'MANDATORY GRAMMAR ANSWERS + BENGALI RULES: In the `"answer"` field, for EVERY Grammar item and EVERY sub-question (a), (b), (c)... inside it (Suffixes/Prefixes, Articles, Prepositions, Verbs, Narration, Transformation, Completing Sentences, Tag Questions, Connectors, Punctuation, Voice, Tense, Parts of Speech, Cloze Test), you MUST write BOTH the exact English answer AND the specific grammar rule/reason in simple, clear Bengali (বাংলায় নিয়ম/রুলস) on separate lines — e.g. "(a) Globalization — নিয়ম: বাক্যের Subject হিসেবে Noun বসে, তাই Global থেকে Globalization হয়েছে।\\n(b) causes — নিয়ম: Subject Singular হওয়ায় Present Indefinite Tense-এ verb-এর সাথে s যুক্ত হয়েছে।" Never skip the Bengali rule for any grammar sub-item! For Composition items (CV, Application, Email, Paragraph, Dialogue, Composition), write a clean full-mark English model answer.'
       : 'For every item, include a simple, concise, full-mark `"answer"` field strictly answering that question only.')
   : 'NEVER write any answers, hints, or solutions!'}
-3. Produce the EXACT requested count and ONLY these JSON types: ${allowedBoardTypes.map(t => `"${t}"`).join(', ')}.
-4. STRICT BOARD STANDARD & ZERO REPETITION: Every item MUST strictly follow official NCTB Bangladesh Board exam structure, mark distribution, and difficulty. If any item has Count > 1 (or multiple items are generated), EVERY single item MUST have a 100% unique passage, topic, context, and sentences — NEVER repeat, duplicate, or slightly paraphrase the same passage or sentences!
+3. Produce the EXACT requested count (${totalExpectedCount} items in order) and set each item's JSON "type" to the EXACT "type" specified for that item above (${allowedBoardTypes.map(t => `"${t}"`).join(', ')}).
+4. STRICT BOARD STANDARD & COHESION:${category === 'english_1st' ? ' For Seen Comprehension (Q.1, Q.2, Q.3): when Q.1 is included with Q.2/Q.3, write ONE authentic NCTB textbook Seen Passage (180-230 words) inside Q.1 and base Q.1 (7 MCQs a-g), Q.2 (5 questions a-e), and Q.3 (a 70-90 word gap-filling text with blanks (a)_____ to (e)_____) strictly on that SAME Seen Passage (do NOT repeat the full Seen Passage inside Q.2 or Q.3). For Unseen Passage (Q.4, Q.5): when both are included, write ONE Unseen Passage in Q.4 with a clean Markdown Information Transfer Table (| ... | ... |) having blanks (i)-(v), and make Q.5 summarize that SAME Unseen Passage. For Q.6 Matching, use a clean 3-column Markdown table (| Column A | Column B | Column C |).' : ''} If any item has Count > 1, EVERY duplicate item MUST use a 100% unique passage, topic, and sentences — NEVER repeat the same passage or sentences!
 
-Output strictly in JSON format:
+Output strictly in valid JSON format (no markdown code fences around the JSON):
 {
   "questions": [
     {
-      "type": "${allowedBoardTypes[0] || 'short'}",
-      "shortText": "Item text in exact board format...",
-      "formattedText": "Item text in exact board format..."${shouldIncludeAnswers ? ',\n      "answer": "Concise simple full-mark answer..."' : ''}
+      "type": "exact item type from the list above (e.g. ${allowedBoardTypes.join(' or ')})",
+      "formattedText": "Complete board-format question text ready to print (use \\n for line breaks)..."${shouldIncludeAnswers ? ',\n      "answer": "Concise simple full-mark answer..."' : ''}
     }
   ]
 }`
@@ -658,7 +662,7 @@ Output strictly in JSON format (no markdown backticks):
   const outputTokenCap = !shouldIncludeAnswers
     ? (totalExpectedCount <= 5 ? 4096 : 8192)
     : (totalExpectedCount <= 5 ? 8192 : 12288);
-  const timeoutMs = shouldIncludeAnswers ? 22000 : 16000;
+  const timeoutMs = shouldIncludeAnswers ? 26000 : (isEnglishPaper && totalExpectedCount >= 3 ? 24000 : 18000);
   let rawText = '';
 
   for (const key of availableKeys) {
@@ -699,9 +703,67 @@ Output strictly in JSON format (no markdown backticks):
       .trim();
   };
 
+  const parseQuestionsJsonSafe = (raw: string): any => {
+    const stripped = raw.replace(/```(?:json)?|```/gi, '').trim();
+    try {
+      return JSON.parse(stripped);
+    } catch {}
+    const startIdx = stripped.indexOf('{');
+    const endIdx = stripped.lastIndexOf('}');
+    const sliced = startIdx !== -1 ? (endIdx > startIdx ? stripped.slice(startIdx, endIdx + 1) : stripped.slice(startIdx)) : stripped;
+    try {
+      return JSON.parse(sliced);
+    } catch {}
+    // Escape raw newlines/tabs inside JSON strings
+    let fixed = '';
+    let inStr = false;
+    let esc = false;
+    for (let i = 0; i < sliced.length; i++) {
+      const ch = sliced[i];
+      if (esc) { fixed += ch; esc = false; continue; }
+      if (ch === '\\') { fixed += ch; esc = true; continue; }
+      if (ch === '"') { fixed += ch; inStr = !inStr; continue; }
+      if (inStr) {
+        if (ch === '\n') { fixed += '\\n'; continue; }
+        if (ch === '\r') { continue; }
+        if (ch === '\t') { fixed += '\\t'; continue; }
+      }
+      fixed += ch;
+    }
+    try {
+      return JSON.parse(fixed);
+    } catch {}
+    // Salvage complete objects inside "questions": [ ... ] if truncated
+    const qArrIdx = fixed.indexOf('"questions"');
+    const arrStart = qArrIdx !== -1 ? fixed.indexOf('[', qArrIdx) : fixed.indexOf('[');
+    if (arrStart !== -1) {
+      const salvaged: any[] = [];
+      let depth = 0;
+      let objStart = -1;
+      let sIn = false;
+      let sEsc = false;
+      for (let i = arrStart + 1; i < fixed.length; i++) {
+        const ch = fixed[i];
+        if (sEsc) { sEsc = false; continue; }
+        if (ch === '\\') { sEsc = true; continue; }
+        if (ch === '"') { sIn = !sIn; continue; }
+        if (sIn) continue;
+        if (ch === '{') { if (depth === 0) objStart = i; depth++; }
+        else if (ch === '}') {
+          depth--;
+          if (depth === 0 && objStart !== -1) {
+            try { salvaged.push(JSON.parse(fixed.slice(objStart, i + 1))); } catch {}
+            objStart = -1;
+          }
+        }
+      }
+      if (salvaged.length > 0) return { questions: salvaged };
+    }
+    throw new Error('Invalid JSON response from AI');
+  };
+
   try {
-    const clean = rawText.replace(/```json|```/g, '').trim();
-    const parsed = JSON.parse(clean);
+    const parsed = parseQuestionsJsonSafe(rawText);
     const rawItems: any[] = Array.isArray(parsed?.questions) ? parsed.questions : [];
 
     // Filter strictly to requested type(s) and exact requested counts (including boardItems!)
@@ -785,15 +847,21 @@ Output strictly in JSON format (no markdown backticks):
       let fText = q.formattedText || '';
       if (!fText) {
         if (normalizedType === 'creative') {
-          const isDescriptiveOnly = allBoardCreativeAreDescriptive || (hasDescriptiveBoardItem && !q.qC && !q.qD);
-          const subLines: string[] = [];
-          if (q.qA) subLines.push(`ক. ${q.qA.includes('[') ? q.qA : `${q.qA} [${isDescriptiveOnly ? '২' : '১'}]`}`);
-          if (q.qB) subLines.push(`খ. ${q.qB.includes('[') ? q.qB : `${q.qB} [${isDescriptiveOnly ? '৮' : '২'}]`}`);
-          if (!isDescriptiveOnly && q.qC) subLines.push(`গ. ${q.qC.includes('[') ? q.qC : `${q.qC} [৩]`}`);
-          if (!isDescriptiveOnly && q.qD) subLines.push(`ঘ. ${q.qD.includes('[') ? q.qD : `${q.qD} [৪]`}`);
-          fText = [q.stimulus || '', ...subLines].filter(Boolean).join('\n').trim();
+          if (isEnglishPaper) {
+            fText = [q.stimulus || '', q.qA || '', q.qB || '', q.qC || '', q.qD || '', q.shortText || ''].filter(Boolean).join('\n\n').trim();
+          } else {
+            const isDescriptiveOnly = allBoardCreativeAreDescriptive || (hasDescriptiveBoardItem && !q.qC && !q.qD);
+            const subLines: string[] = [];
+            if (q.qA) subLines.push(`ক. ${q.qA.includes('[') ? q.qA : `${q.qA} [${isDescriptiveOnly ? '২' : '১'}]`}`);
+            if (q.qB) subLines.push(`খ. ${q.qB.includes('[') ? q.qB : `${q.qB} [${isDescriptiveOnly ? '৮' : '২'}]`}`);
+            if (!isDescriptiveOnly && q.qC) subLines.push(`গ. ${q.qC.includes('[') ? q.qC : `${q.qC} [৩]`}`);
+            if (!isDescriptiveOnly && q.qD) subLines.push(`ঘ. ${q.qD.includes('[') ? q.qD : `${q.qD} [৪]`}`);
+            fText = [q.stimulus || '', ...subLines].filter(Boolean).join('\n').trim();
+          }
         } else if (normalizedType === 'mcq') {
-          fText = `${q.mcqQuestion || ''}\n(ক) ${q.optA || ''}  (খ) ${q.optB || ''}\n(গ) ${q.optC || ''}  (ঘ) ${q.optD || ''}`.trim();
+          fText = isEnglishPaper
+            ? `${q.mcqQuestion || ''}\n(a) ${q.optA || ''}  (b) ${q.optB || ''}\n(c) ${q.optC || ''}  (d) ${q.optD || ''}`.trim()
+            : `${q.mcqQuestion || ''}\n(ক) ${q.optA || ''}  (খ) ${q.optB || ''}\n(গ) ${q.optC || ''}  (ঘ) ${q.optD || ''}`.trim();
         } else {
           fText = q.shortText || '';
         }
@@ -888,12 +956,16 @@ Output strictly in JSON format (no markdown backticks):
 
     return { questions: mappedItems };
   } catch {
+    const trimmedRaw = rawText.replace(/```(?:json)?|```/gi, '').trim();
+    if (/^\{/.test(trimmedRaw) && trimmedRaw.includes('"questions"')) {
+      throw new Error('AI returned malformed JSON; please retry.');
+    }
     return {
       questions: [
         {
           type: input.type === 'mixed' ? 'creative' : input.type,
-          shortText: stripAnswers(rawText),
-          formattedText: stripAnswers(rawText),
+          shortText: stripAnswers(trimmedRaw),
+          formattedText: stripAnswers(trimmedRaw),
         },
       ],
     };

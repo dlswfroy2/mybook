@@ -1234,6 +1234,8 @@ export async function generateAssistantQuestionsStructured(
     type BoardItemT = NonNullable<typeof input.selectedBoardItems>[number];
 
     const MAX_BOARD_BATCH = 2;
+    const SEEN_GROUP_IDS = new Set(['e1_q1_seen_mcq', 'e1_q2_seen_qa', 'e1_q3_gap']);
+    const UNSEEN_GROUP_IDS = new Set(['e1_q4_info_table', 'e1_q5_summary']);
     const expandedUnits: BoardItemT[] = [];
     for (const it of input.selectedBoardItems) {
       let rem = Math.max(1, Number(it.count) || 1);
@@ -1249,10 +1251,26 @@ export async function generateAssistantQuestionsStructured(
     let currentBatchCount = 0;
     for (const unit of expandedUnits) {
       const unitCount = Math.max(1, Number(unit.count) || 1);
-      if (currentBatch.length > 0 && currentBatchCount + unitCount > MAX_BOARD_BATCH) {
-        batches.push(currentBatch);
-        currentBatch = [];
-        currentBatchCount = 0;
+      const isSameSeenGroup =
+        SEEN_GROUP_IDS.has(unit.id) &&
+        currentBatch.length > 0 &&
+        currentBatch.every(b => SEEN_GROUP_IDS.has(b.id)) &&
+        currentBatchCount + unitCount <= 3;
+      const isSameUnseenGroup =
+        UNSEEN_GROUP_IDS.has(unit.id) &&
+        currentBatch.length > 0 &&
+        currentBatch.every(b => UNSEEN_GROUP_IDS.has(b.id)) &&
+        currentBatchCount + unitCount <= 2;
+      const currentIsLinkedGroup =
+        currentBatch.length > 0 &&
+        (currentBatch.every(b => SEEN_GROUP_IDS.has(b.id)) || currentBatch.every(b => UNSEEN_GROUP_IDS.has(b.id)));
+
+      if (currentBatch.length > 0 && !isSameSeenGroup && !isSameUnseenGroup) {
+        if (currentIsLinkedGroup || currentBatchCount + unitCount > MAX_BOARD_BATCH || SEEN_GROUP_IDS.has(unit.id) || UNSEEN_GROUP_IDS.has(unit.id)) {
+          batches.push(currentBatch);
+          currentBatch = [];
+          currentBatchCount = 0;
+        }
       }
       currentBatch.push(unit);
       currentBatchCount += unitCount;
