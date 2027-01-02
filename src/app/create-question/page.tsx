@@ -195,6 +195,10 @@ function CreateQuestionContent() {
   const [activeSet, setActiveSet] = useState<'A' | 'B'>('A');
   const [selectedChapters, setSelectedChapters] = useState<string[]>([]);
   const [aiAssistantChapters, setAiAssistantChapters] = useState<string[]>([]);
+  const [expandedChapterKeys, setExpandedChapterKeys] = useState<Record<string, boolean>>({});
+  const toggleChapterExpanded = useCallback((key: string) => {
+    setExpandedChapterKeys(prev => ({ ...prev, [key]: !prev[key] }));
+  }, []);
 
   // Document Content for Live Visual Editor & Print
   const [documentContent, setDocumentContent] = useState<string>('');
@@ -2118,23 +2122,86 @@ function CreateQuestionContent() {
                       )}
                     </div>
                     {chapters.length > 0 ? (
-                      <div className="border border-slate-200 rounded-lg p-2 max-h-36 overflow-y-auto space-y-1 bg-slate-50/60">
+                      <div className="border border-slate-200 rounded-lg p-2 max-h-48 overflow-y-auto space-y-1 bg-slate-50/60">
                         {chapters.map(ch => {
-                          const isChecked = selectedChapters.includes(ch) || (meta.chapter && meta.chapter.includes(ch));
+                          const subChapters = getMathSubChapters(meta.classId, meta.subject, ch);
+                          const { isParentSelected, selectedSubs, anySelected } = getParentChapterSelectionState(ch, subChapters, selectedChapters);
+                          const isChecked = anySelected || Boolean(meta.chapter && meta.chapter.includes(ch));
+                          const expandKey = `main:${meta.classId}:${meta.subject}:${ch}`;
+                          const isExpanded = subChapters.length > 0 && (Boolean(expandedChapterKeys[expandKey]) || anySelected || Boolean(meta.chapter && meta.chapter.includes(ch)));
+                          const isPartial = !isParentSelected && selectedSubs.length > 0 && selectedSubs.length < subChapters.length;
                           return (
-                            <label key={ch} className="flex items-center gap-2 text-xs font-bold cursor-pointer hover:bg-white p-1 rounded transition-colors select-none">
-                              <Checkbox
-                                checked={Boolean(isChecked)}
-                                onCheckedChange={(c) => {
-                                  let updated = isChecked 
-                                    ? selectedChapters.filter(item => item !== ch)
-                                    : [...selectedChapters, ch];
-                                  setSelectedChapters(updated);
-                                  setMeta(prev => ({ ...prev, chapter: updated.join(', ') }));
-                                }}
-                              />
-                              <span className="leading-tight text-slate-800">{ch}</span>
-                            </label>
+                            <div key={ch} className="rounded transition-colors">
+                              <div className="flex items-center gap-1.5 hover:bg-white p-1 rounded select-none">
+                                <Checkbox
+                                  checked={Boolean(isChecked)}
+                                  onCheckedChange={() => {
+                                    const updated = toggleParentChapterWithSubs(ch, subChapters, selectedChapters);
+                                    setSelectedChapters(updated);
+                                    setMeta(prev => ({ ...prev, chapter: updated.join(', ') }));
+                                    if (!anySelected && subChapters.length > 0) {
+                                      setExpandedChapterKeys(prev => ({ ...prev, [expandKey]: true }));
+                                    }
+                                  }}
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (subChapters.length > 0) {
+                                      toggleChapterExpanded(expandKey);
+                                    } else {
+                                      const updated = toggleParentChapterWithSubs(ch, subChapters, selectedChapters);
+                                      setSelectedChapters(updated);
+                                      setMeta(prev => ({ ...prev, chapter: updated.join(', ') }));
+                                    }
+                                  }}
+                                  className="flex-1 flex items-center justify-between gap-1 text-left text-xs font-bold leading-tight text-slate-800 cursor-pointer"
+                                >
+                                  <span className="flex items-center gap-1.5">
+                                    <span>{ch}</span>
+                                    {isPartial && (
+                                      <span className="text-[10px] font-black text-indigo-700 bg-indigo-50 border border-indigo-200 px-1 rounded">
+                                        {selectedSubs.map(s => s.code).join(', ')}
+                                      </span>
+                                    )}
+                                  </span>
+                                  {subChapters.length > 0 && (
+                                    <span className="inline-flex items-center gap-0.5 text-[10px] text-indigo-600 shrink-0">
+                                      {isExpanded ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
+                                    </span>
+                                  )}
+                                </button>
+                              </div>
+                              {isExpanded && (
+                                <div className="pl-6 pr-1 pb-1.5 pt-0.5 flex flex-wrap gap-1">
+                                  {subChapters.map(sub => {
+                                    const subChecked = isParentSelected || selectedChapters.includes(sub.fullLabel);
+                                    return (
+                                      <label
+                                        key={sub.fullLabel}
+                                        className={cn(
+                                          "inline-flex items-center gap-1.5 px-2 py-1 rounded-md border text-[11px] font-bold cursor-pointer transition-colors select-none",
+                                          subChecked
+                                            ? "bg-indigo-50 border-indigo-400 text-indigo-900"
+                                            : "bg-white border-slate-200 text-slate-700 hover:bg-indigo-50/50"
+                                        )}
+                                      >
+                                        <Checkbox
+                                          checked={subChecked}
+                                          onCheckedChange={() => {
+                                            const updated = toggleSubChapterItem(ch, subChapters, sub, selectedChapters);
+                                            setSelectedChapters(updated);
+                                            setMeta(prev => ({ ...prev, chapter: updated.join(', ') }));
+                                          }}
+                                          className="h-3.5 w-3.5"
+                                        />
+                                        <span>{sub.label}</span>
+                                      </label>
+                                    );
+                                  })}
+                                </div>
+                              )}
+                            </div>
                           );
                         })}
                       </div>
@@ -3093,23 +3160,86 @@ function CreateQuestionContent() {
                     )}
                   </div>
                   {getChaptersForSubject(aiAssistantClassId, aiAssistantSubject).length > 0 ? (
-                    <div className="border border-purple-200 rounded-lg p-2 max-h-36 overflow-y-auto space-y-1 bg-slate-50">
+                    <div className="border border-purple-200 rounded-lg p-2 max-h-52 overflow-y-auto space-y-1 bg-slate-50">
                       {getChaptersForSubject(aiAssistantClassId, aiAssistantSubject).map(ch => {
-                        const isChecked = aiAssistantChapters.includes(ch) || (aiAssistantChapter && aiAssistantChapter.includes(ch));
+                        const subChapters = getMathSubChapters(aiAssistantClassId, aiAssistantSubject, ch);
+                        const { isParentSelected, selectedSubs, anySelected } = getParentChapterSelectionState(ch, subChapters, aiAssistantChapters);
+                        const isChecked = anySelected || Boolean(aiAssistantChapter && aiAssistantChapter.includes(ch));
+                        const expandKey = `ai:${aiAssistantClassId}:${aiAssistantSubject}:${ch}`;
+                        const isExpanded = subChapters.length > 0 && (Boolean(expandedChapterKeys[expandKey]) || anySelected || Boolean(aiAssistantChapter && aiAssistantChapter.includes(ch)));
+                        const isPartial = !isParentSelected && selectedSubs.length > 0 && selectedSubs.length < subChapters.length;
                         return (
-                          <label key={ch} className="flex items-center gap-2 text-xs font-bold cursor-pointer hover:bg-purple-50 p-1 rounded transition-colors select-none">
-                            <Checkbox
-                              checked={Boolean(isChecked)}
-                              onCheckedChange={(c) => {
-                                let updated = isChecked
-                                  ? aiAssistantChapters.filter(item => item !== ch)
-                                  : [...aiAssistantChapters, ch];
-                                setAiAssistantChapters(updated);
-                                setAiAssistantChapter(updated.join(', '));
-                              }}
-                            />
-                            <span className="leading-tight text-slate-800">{ch}</span>
-                          </label>
+                          <div key={ch} className="rounded transition-colors">
+                            <div className="flex items-center gap-1.5 hover:bg-purple-50 p-1 rounded select-none">
+                              <Checkbox
+                                checked={Boolean(isChecked)}
+                                onCheckedChange={() => {
+                                  const updated = toggleParentChapterWithSubs(ch, subChapters, aiAssistantChapters);
+                                  setAiAssistantChapters(updated);
+                                  setAiAssistantChapter(updated.join(', '));
+                                  if (!anySelected && subChapters.length > 0) {
+                                    setExpandedChapterKeys(prev => ({ ...prev, [expandKey]: true }));
+                                  }
+                                }}
+                              />
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (subChapters.length > 0) {
+                                    toggleChapterExpanded(expandKey);
+                                  } else {
+                                    const updated = toggleParentChapterWithSubs(ch, subChapters, aiAssistantChapters);
+                                    setAiAssistantChapters(updated);
+                                    setAiAssistantChapter(updated.join(', '));
+                                  }
+                                }}
+                                className="flex-1 flex items-center justify-between gap-1 text-left text-xs font-bold leading-tight text-slate-800 cursor-pointer"
+                              >
+                                <span className="flex items-center gap-1.5">
+                                  <span>{ch}</span>
+                                  {isPartial && (
+                                    <span className="text-[10px] font-black text-purple-700 bg-purple-100 border border-purple-200 px-1 rounded">
+                                      {selectedSubs.map(s => s.code).join(', ')}
+                                    </span>
+                                  )}
+                                </span>
+                                {subChapters.length > 0 && (
+                                  <span className="inline-flex items-center gap-0.5 text-[10px] text-purple-700 shrink-0">
+                                    {isExpanded ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
+                                  </span>
+                                )}
+                              </button>
+                            </div>
+                            {isExpanded && (
+                              <div className="pl-6 pr-1 pb-1.5 pt-0.5 flex flex-wrap gap-1">
+                                {subChapters.map(sub => {
+                                  const subChecked = isParentSelected || aiAssistantChapters.includes(sub.fullLabel);
+                                  return (
+                                    <label
+                                      key={sub.fullLabel}
+                                      className={cn(
+                                        "inline-flex items-center gap-1.5 px-2 py-1 rounded-md border text-[11px] font-bold cursor-pointer transition-colors select-none",
+                                        subChecked
+                                          ? "bg-purple-100 border-purple-400 text-purple-950"
+                                          : "bg-white border-purple-200 text-slate-700 hover:bg-purple-50"
+                                      )}
+                                    >
+                                      <Checkbox
+                                        checked={subChecked}
+                                        onCheckedChange={() => {
+                                          const updated = toggleSubChapterItem(ch, subChapters, sub, aiAssistantChapters);
+                                          setAiAssistantChapters(updated);
+                                          setAiAssistantChapter(updated.join(', '));
+                                        }}
+                                        className="h-3.5 w-3.5"
+                                      />
+                                      <span>{sub.label}</span>
+                                    </label>
+                                  );
+                                })}
+                              </div>
+                            )}
+                          </div>
                         );
                       })}
                     </div>
