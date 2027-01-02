@@ -4076,14 +4076,6 @@ const extractImportantChaptersFromAiText = (aiText: string, targetChapters?: str
               </div>
             )}
             
-            <div className="hidden print:grid grid-cols-2 gap-12 mt-10 pt-4 px-4 text-xs font-bold text-black">
-              <div className="text-center">
-                <div className="border-t border-black pt-1 w-48 mx-auto">শিক্ষকের স্বাক্ষর ও তারিখ</div>
-              </div>
-              <div className="text-center">
-                <div className="border-t border-black pt-1 w-56 mx-auto">প্রিন্সিপাল / পরিচালকের স্বাক্ষর</div>
-              </div>
-            </div>
             <div className="hidden print:flex justify-between mt-4 print:mt-2 px-4 print:px-1 italic text-sm print:text-[10px] font-bold opacity-60">
               <span>প্রিন্ট তারিখ: {format(new Date(), 'dd MMMM, yyyy', { locale: bn })}</span>
               <span>{schoolInfo?.name || 'টপ গ্রেড টিউটোরিয়ালস'} — ডিজিটাল টিচার্স ডায়েরি</span>
