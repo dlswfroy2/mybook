@@ -60,6 +60,12 @@ import {
   toggleParentChapterWithSubs,
   toggleSubChapterItem,
 } from '@/lib/math-subchapters';
+import { getEnglishSubChapters } from '@/lib/english-subchapters';
+
+const getChapterSubItems = (classId?: string | number | null, subject?: string | null, chapter?: string | null) => {
+  const mathSubs = getMathSubChapters(classId, subject, chapter);
+  return mathSubs.length > 0 ? mathSubs : getEnglishSubChapters(classId, subject, chapter);
+};
 import { BoardQuestionSection } from '@/components/BoardQuestionSection';
 import { useToast } from '@/hooks/use-toast';
 import { useFirestore, useUser, useDoc } from '@/firebase';
@@ -2131,7 +2137,7 @@ function CreateQuestionContent() {
                     {chapters.length > 0 ? (
                       <div className="border border-slate-200 rounded-lg p-2 max-h-48 overflow-y-auto space-y-1 bg-slate-50/60">
                         {chapters.map(ch => {
-                          const subChapters = getMathSubChapters(meta.classId, meta.subject, ch);
+                          const subChapters = getChapterSubItems(meta.classId, meta.subject, ch);
                           const { isParentSelected, selectedSubs, anySelected } = getParentChapterSelectionState(ch, subChapters, selectedChapters);
                           const isChecked = anySelected || Boolean(meta.chapter && meta.chapter.includes(ch));
                           const expandKey = `main:${meta.classId}:${meta.subject}:${ch}`;
@@ -3169,7 +3175,7 @@ function CreateQuestionContent() {
                   {getChaptersForSubject(aiAssistantClassId, aiAssistantSubject).length > 0 ? (
                     <div className="border border-purple-200 rounded-lg p-2 max-h-52 overflow-y-auto space-y-1 bg-slate-50">
                       {getChaptersForSubject(aiAssistantClassId, aiAssistantSubject).map(ch => {
-                        const subChapters = getMathSubChapters(aiAssistantClassId, aiAssistantSubject, ch);
+                        const subChapters = getChapterSubItems(aiAssistantClassId, aiAssistantSubject, ch);
                         const { isParentSelected, selectedSubs, anySelected } = getParentChapterSelectionState(ch, subChapters, aiAssistantChapters);
                         const isChecked = anySelected || Boolean(aiAssistantChapter && aiAssistantChapter.includes(ch));
                         const expandKey = `ai:${aiAssistantClassId}:${aiAssistantSubject}:${ch}`;

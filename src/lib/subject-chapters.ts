@@ -244,8 +244,8 @@ export const CHAPTERS_DATA: SubjectChapters = {
             'Unit 5: Great Women to Remember',
             'Unit 6: Leisure',
             'Unit 7: Games and Sports',
-            'Unit 8: Climate Change',
-            'Unit 9: Environment'
+            'Unit 8: Likes and Dislikes',
+            'Unit 9: Climate Change'
         ],
         'ইংরেজি দ্বিতীয়': [
             'Unit 1: Parts of Speech',
