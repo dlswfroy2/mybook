@@ -477,11 +477,15 @@ function CreateQuestionContent() {
           : (availableSubjects[0] || '');
       }
     }
+    const syncedAssistantChapters = selectedChapters.length > 0
+      ? [...selectedChapters]
+      : splitChapterList(meta.chapter || '', targetClassId, resolvedSubject);
     setAiAssistantClassId(targetClassId);
     setAiAssistantSubject(resolvedSubject);
-    setAiAssistantChapter(meta.chapter || '');
+    setAiAssistantChapters(syncedAssistantChapters);
+    setAiAssistantChapter(meta.chapter || syncedAssistantChapters.join(', '));
     setAiAssistantOpen(true);
-  }, [meta.classId, meta.subject, meta.chapter]);
+  }, [meta.classId, meta.subject, meta.chapter, selectedChapters]);
 
   const handleAiAssistantSubmit = useCallback(async () => {
     if (aiAssistantDifficulty !== 'mixed' && aiAssistantDifficultyLevels.length === 0) {
@@ -3525,39 +3529,107 @@ function CreateQuestionContent() {
                             <div className="bg-white rounded-lg border border-indigo-200 p-2 space-y-1.5">
                               <div className="flex items-center justify-between">
                                 <span className="text-[11px] font-black text-indigo-900">📖 অধ্যায় নির্বাচন (একসাথে একাধিক সম্ভব)</span>
-                                {eng1Chapters.length > 0 && (
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      if (aiAssistantChapters.length === eng1Chapters.length) {
-                                        setAiAssistantChapters([]);
-                                        setAiAssistantChapter('');
-                                      } else {
-                                        setAiAssistantChapters([...eng1Chapters]);
-                                        setAiAssistantChapter(eng1Chapters.join(', '));
-                                      }
-                                    }}
-                                    className="text-[10px] text-purple-700 hover:underline font-bold"
-                                  >
-                                    {aiAssistantChapters.length === eng1Chapters.length ? 'সব আনচেক' : 'সব অধ্যায়'}
-                                  </button>
-                                )}
-                              </div>
-                              <div className="max-h-28 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-1">
-                                {eng1Chapters.map(ch => {
-                                  const chChecked = aiAssistantChapters.includes(ch);
+                                {eng1Chapters.length > 0 && (() => {
+                                  const allEng1Selected = eng1Chapters.every(ch => aiAssistantChapters.includes(ch));
                                   return (
-                                    <label key={ch} className="flex items-center gap-1.5 text-[11px] font-bold text-slate-700 cursor-pointer hover:bg-indigo-50/70 px-1 py-0.5 rounded">
-                                      <Checkbox
-                                        checked={chChecked}
-                                        onCheckedChange={() => {
-                                          const updated = chChecked ? aiAssistantChapters.filter(x => x !== ch) : [...aiAssistantChapters, ch];
-                                          setAiAssistantChapters(updated);
-                                          setAiAssistantChapter(updated.join(', '));
-                                        }}
-                                      />
-                                      <span className="truncate">{ch}</span>
-                                    </label>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        if (allEng1Selected) {
+                                          setAiAssistantChapters([]);
+                                          setAiAssistantChapter('');
+                                        } else {
+                                          setAiAssistantChapters([...eng1Chapters]);
+                                          setAiAssistantChapter(eng1Chapters.join(', '));
+                                        }
+                                      }}
+                                      className="text-[10px] text-purple-700 hover:underline font-bold"
+                                    >
+                                      {allEng1Selected ? 'সব আনচেক' : 'সব অধ্যায়'}
+                                    </button>
+                                  );
+                                })()}
+                              </div>
+                              <div className="max-h-56 overflow-y-auto space-y-1 pr-0.5">
+                                {eng1Chapters.map(ch => {
+                                  const subChapters = getChapterSubItems(aiAssistantClassId, aiAssistantSubject, ch);
+                                  const { isParentSelected, selectedSubs, anySelected } = getParentChapterSelectionState(ch, subChapters, aiAssistantChapters);
+                                  const isChecked = anySelected || Boolean(aiAssistantChapter && aiAssistantChapter.includes(ch));
+                                  const expandKey = `ai-e1:${aiAssistantClassId}:${aiAssistantSubject}:${ch}`;
+                                  const isExpanded = subChapters.length > 0 && (Boolean(expandedChapterKeys[expandKey]) || anySelected || Boolean(aiAssistantChapter && aiAssistantChapter.includes(ch)));
+                                  const isPartial = !isParentSelected && selectedSubs.length > 0 && selectedSubs.length < subChapters.length;
+                                  return (
+                                    <div key={ch} className="rounded transition-colors">
+                                      <div className="flex items-center gap-1.5 hover:bg-indigo-50/70 p-1 rounded select-none">
+                                        <Checkbox
+                                          checked={Boolean(isChecked)}
+                                          onCheckedChange={() => {
+                                            const updated = toggleParentChapterWithSubs(ch, subChapters, aiAssistantChapters);
+                                            setAiAssistantChapters(updated);
+                                            setAiAssistantChapter(updated.join(', '));
+                                            if (!anySelected && subChapters.length > 0) {
+                                              setExpandedChapterKeys(prev => ({ ...prev, [expandKey]: true }));
+                                            }
+                                          }}
+                                        />
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            if (subChapters.length > 0) {
+                                              toggleChapterExpanded(expandKey);
+                                            } else {
+                                              const updated = toggleParentChapterWithSubs(ch, subChapters, aiAssistantChapters);
+                                              setAiAssistantChapters(updated);
+                                              setAiAssistantChapter(updated.join(', '));
+                                            }
+                                          }}
+                                          className="flex-1 flex items-center justify-between gap-1 text-left text-[11px] font-bold leading-tight text-slate-800 cursor-pointer"
+                                        >
+                                          <span className="flex flex-wrap items-center gap-1.5 min-w-0">
+                                            <span className="leading-snug">{ch}</span>
+                                            {isPartial && (
+                                              <span className="text-[10px] font-black text-indigo-700 bg-indigo-50 border border-indigo-200 px-1 rounded shrink-0">
+                                                {selectedSubs.map(s => s.code).join(', ')}
+                                              </span>
+                                            )}
+                                          </span>
+                                          {subChapters.length > 0 && (
+                                            <span className="inline-flex items-center gap-0.5 text-[10px] text-indigo-600 shrink-0">
+                                              {isExpanded ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
+                                            </span>
+                                          )}
+                                        </button>
+                                      </div>
+                                      {isExpanded && (
+                                        <div className="pl-6 pr-1 pb-1.5 pt-0.5 flex flex-wrap gap-1">
+                                          {subChapters.map(sub => {
+                                            const subChecked = isParentSelected || aiAssistantChapters.includes(sub.fullLabel);
+                                            return (
+                                              <label
+                                                key={sub.fullLabel}
+                                                className={cn(
+                                                  "inline-flex items-center gap-1.5 px-2 py-1 rounded-md border text-[11px] font-bold cursor-pointer transition-colors select-none",
+                                                  subChecked
+                                                    ? "bg-indigo-50 border-indigo-400 text-indigo-900"
+                                                    : "bg-white border-slate-200 text-slate-700 hover:bg-indigo-50/50"
+                                                )}
+                                              >
+                                                <Checkbox
+                                                  checked={subChecked}
+                                                  onCheckedChange={() => {
+                                                    const updated = toggleSubChapterItem(ch, subChapters, sub, aiAssistantChapters);
+                                                    setAiAssistantChapters(updated);
+                                                    setAiAssistantChapter(updated.join(', '));
+                                                  }}
+                                                  className="h-3.5 w-3.5"
+                                                />
+                                                <span>{sub.label}</span>
+                                              </label>
+                                            );
+                                          })}
+                                        </div>
+                                      )}
+                                    </div>
                                   );
                                 })}
                               </div>
