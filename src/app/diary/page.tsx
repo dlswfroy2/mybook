@@ -1390,7 +1390,25 @@ export default function TeacherDiaryPage() {
         </div>`
       : '';
 
-    const cleanBody = escapePrintHtml(params.text.replace(/\*\*/g, '')).replace(/\n/g, '<br/>');
+    const stripConversationalFluff = (raw: string): string => {
+      const cleaned = raw.replace(/\*\*/g, '').replace(/\r\n/g, '\n').trim();
+      const paragraphs = cleaned.split(/\n{2,}/);
+      const isIntroPara = (p: string) =>
+        /^(?:আসসালামু|নমস্কার|হ্যালো|শুভেচ্ছা|প্রিয়|বাংলাদেশ\s+NCTB|এনসিটিবি|বোর্ড\s+পরীক্ষার)/i.test(p.trim()) &&
+        /(?:অ্যাসিস্ট্যান্ট|বিশ্লেষণ\s+করে|তালিকা.*?(?:তৈরি করে দিলাম|নিচে দেওয়া হলো|সাজানো হলো|প্রস্তুত করা হলো)|নির্দেশিকা নিচে)/i.test(p) &&
+        !/^(?:[১-৯0-9]+[.)]|★★★|★★|★)/.test(p.trim());
+      const isOutroPara = (p: string) =>
+        /(?:আশা করি|সহায়তা করবে|সহায়ক হবে|নির্দ্বিধায়|জানাতে পারেন|শুভকামনা|আরও কোনো বিষয়ে|প্রয়োজন হলে বলুন)/i.test(p) &&
+        !/^(?:[১-৯0-9]+[.)]|★★★|★★|★|-|\*)/.test(p.trim());
+      while (paragraphs.length > 1 && isIntroPara(paragraphs[0])) {
+        paragraphs.shift();
+      }
+      while (paragraphs.length > 1 && isOutroPara(paragraphs[paragraphs.length - 1])) {
+        paragraphs.pop();
+      }
+      return paragraphs.join('\n\n').trim();
+    };
+    const cleanBody = escapePrintHtml(stripConversationalFluff(params.text)).replace(/\n/g, '<br/>');
     const html = `<!DOCTYPE html>
 <html lang="bn">
 <head>
@@ -2235,6 +2253,36 @@ const extractImportantChaptersFromAiText = (aiText: string, targetChapters?: str
                       )}
                     </Button>
                   )}
+
+                  {Object.keys(savedImportantChapters).length > 0 && (() => {
+                    const savedList = Object.values(savedImportantChapters).sort((a, b) => (b.savedAt || '').localeCompare(a.savedAt || ''));
+                    return (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        onClick={() => {
+                          const curKey = formData.classId && formData.subject ? `${formData.classId}::${formData.subject}` : '';
+                          const targetKey = (curKey && savedImportantChapters[curKey]) ? curKey : (savedList[0]?.key || curKey);
+                          if (targetKey) {
+                            setImportantChaptersViewKey(targetKey);
+                            const rec = savedImportantChapters[targetKey];
+                            if (rec?.text && !importantChaptersCache[targetKey]) {
+                              setImportantChaptersCache(prev => ({ ...prev, [targetKey]: rec.text }));
+                            }
+                          }
+                          setShowSavedImportantList(true);
+                          setImportantChaptersPopupOpen(true);
+                        }}
+                        className="w-full sm:w-auto min-h-10 h-auto sm:h-9 py-2 sm:py-0 px-3 rounded-xl sm:rounded-lg border-2 border-emerald-600 bg-emerald-50 hover:bg-emerald-100 text-emerald-950 font-black text-xs gap-2 sm:gap-1.5 shadow-2xs whitespace-normal text-left justify-start sm:justify-center max-w-full"
+                      >
+                        <FileText className="w-4 h-4 text-emerald-700 shrink-0" />
+                        <span className="leading-snug break-words">সেভকৃত গুরুত্বপূর্ণ অধ্যায়</span>
+                        <Badge className="bg-emerald-700 text-white text-[10px] font-black shrink-0 whitespace-nowrap">
+                          {toBengaliNumber(savedList.length)}টি
+                        </Badge>
+                      </Button>
+                    );
+                  })()}
                 </div>
               )}
 
