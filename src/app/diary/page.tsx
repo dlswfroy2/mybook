@@ -3,10 +3,11 @@
 
 import { useState, useMemo, useEffect, useRef } from 'react';
 import Link from 'next/link';
-import { useFirestore, useUser, useCollection } from '@/firebase';
+import { useFirestore, useUser, useCollection, useStorage } from '@/firebase';
 import { useAuth } from '@/hooks/useAuth';
 import { PermissionNotice } from '@/components/PermissionNotice';
-import { collection, query, where, addDoc, deleteDoc, doc, serverTimestamp, updateDoc, orderBy, setDoc, getDocs } from 'firebase/firestore';
+import { collection, query, where, addDoc, deleteDoc, doc, serverTimestamp, updateDoc, orderBy, setDoc } from 'firebase/firestore';
+import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -39,7 +40,8 @@ import {
   Share2,
   Search,
   CheckCircle2,
-  CalendarPlus
+  CalendarPlus,
+  Upload
 } from 'lucide-react';
 import { CLASSES, getSubjectsForClass, getChaptersForSubject, HIGHER_SUBJECTS } from '@/lib/constants';
 import { toast } from '@/hooks/use-toast';
@@ -53,6 +55,7 @@ import { getFullRoutine, getDateRoutine, getStandaloneRoutine, ClassRoutine, Dat
 import { normalizeSubjectName } from '@/lib/subjects';
 import { DiaryWeeklyExamDialog } from '@/components/DiaryWeeklyExamDialog';
 import { runUniversalAi } from '@/ai/flows/universal-ai-flow';
+import { getBankQuestions, loadBankFromIndexedDbCacheAsync } from '@/lib/question-bank-storage';
 
 type ChapterStatus = 'planned' | 'running' | 'completed';
 type EntryType = 'class-record' | 'lesson-plan' | 'exam-suggestion';
@@ -142,6 +145,7 @@ function toBengaliNumber(n: number | string | undefined | null): string {
 
 export default function TeacherDiaryPage() {
   const db = useFirestore();
+  const storage = useStorage();
   const { user, loading: userLoading } = useUser();
   const { hasPermission } = useAuth();
   const canManageDiary = hasPermission('manage:diary');
@@ -182,6 +186,10 @@ export default function TeacherDiaryPage() {
   >({});
   const [importantChaptersViewKey, setImportantChaptersViewKey] = useState<string>('');
   const [showSavedImportantList, setShowSavedImportantList] = useState(false);
+  const [syllabusFilesMap, setSyllabusFilesMap] = useState<
+    Record<string, Array<{ id: string; name: string; mimeType: string; url: string; size?: number; savedAt: string }>>
+  >({});
+  const [syllabusUploading, setSyllabusUploading] = useState(false);
 
   const [formData, setFormData] = useState<{
     date: string;
@@ -258,7 +266,11 @@ export default function TeacherDiaryPage() {
     );
   }, [db, user]);
 
-  const { data: diaryEntries, loading: diaryLoading, error: diaryError } = useCollection(diaryQuery);
+  const { data: rawDiaryEntries, loading: diaryLoading, error: diaryError } = useCollection(diaryQuery);
+  const diaryEntries = useMemo(
+    () => (rawDiaryEntries || []).filter((e: any) => e.entryType !== 'important-chapters-analysis' && e.entryType !== 'important-chapters-syllabus'),
+    [rawDiaryEntries]
+  );
 
   const yearOptions = useMemo(() => {
     const set = new Set<string>([...(availableYears || []), format(new Date(), 'yyyy'), selectedYear]);
@@ -1013,6 +1025,7 @@ export default function TeacherDiaryPage() {
   };
 
   const IMPORTANT_CHAPTERS_STORAGE_KEY = 'diary_saved_important_chapters_v1';
+  const SYLLABUS_FILES_STORAGE_KEY = 'diary_saved_syllabus_files_v1';
 
   const toImportantChaptersDocId = (key: string) => {
     let hash = 2166136261;
@@ -1021,6 +1034,15 @@ export default function TeacherDiaryPage() {
       hash = Math.imul(hash, 16777619);
     }
     return `imp_ch_${(hash >>> 0).toString(16)}`;
+  };
+
+  const toSyllabusDocId = (key: string) => {
+    let hash = 2166136261;
+    for (let i = 0; i < key.length; i++) {
+      hash ^= key.charCodeAt(i);
+      hash = Math.imul(hash, 16777619);
+    }
+    return `imp_syl_${(hash >>> 0).toString(16)}`;
   };
 
   useEffect(() => {
@@ -1044,17 +1066,30 @@ export default function TeacherDiaryPage() {
       });
     }
 
-    // Sync from Firestore across devices
-    if (!db || !user) return;
-    let cancelled = false;
-    getDocs(query(collection(db, 'ai-generation-logs'), where('mode', '==', 'important-chapters-analysis')))
-      .then(snap => {
-        if (cancelled) return;
-        const merged = { ...localMap };
-        snap.forEach(d => {
-          const data = d.data() as any;
+    let localSylMap: Record<string, Array<{ id: string; name: string; mimeType: string; url: string; size?: number; savedAt: string }>> = {};
+    try {
+      const rawSyl = localStorage.getItem(SYLLABUS_FILES_STORAGE_KEY);
+      if (rawSyl) {
+        const parsedSyl = JSON.parse(rawSyl);
+        if (parsedSyl && typeof parsedSyl === 'object') localSylMap = parsedSyl;
+      }
+    } catch {}
+    if (Object.keys(localSylMap).length > 0) {
+      setSyllabusFilesMap(localSylMap);
+    }
+
+    // Sync from already-authorized user diary collection (no extra Firestore rules needed!)
+    if (Array.isArray(rawDiaryEntries) && rawDiaryEntries.length > 0) {
+      const merged: Record<string, { key: string; classId: string; classLabel: string; subject: string; text: string; savedAt: string }> = { ...localMap };
+      const mergedSyl: Record<string, Array<{ id: string; name: string; mimeType: string; url: string; size?: number; savedAt: string }>> = { ...localSylMap };
+      let hasAnalysis = false;
+      let hasSyl = false;
+
+      rawDiaryEntries.forEach((data: any) => {
+        if (data?.entryType === 'important-chapters-analysis') {
           const k = data?.key || (data?.classId && data?.subject ? `${data.classId}::${data.subject}` : '');
           if (!k || !data?.text) return;
+          hasAnalysis = true;
           const remoteSavedAt = String(data.savedAt || '');
           const existingSavedAt = String(merged[k]?.savedAt || '');
           if (!merged[k] || remoteSavedAt >= existingSavedAt) {
@@ -1067,7 +1102,15 @@ export default function TeacherDiaryPage() {
               savedAt: remoteSavedAt,
             };
           }
-        });
+        } else if (data?.entryType === 'important-chapters-syllabus') {
+          const k = data?.key || (data?.classId && data?.subject ? `${data.classId}::${data.subject}` : '');
+          if (!k || !Array.isArray(data?.files)) return;
+          hasSyl = true;
+          mergedSyl[k] = data.files;
+        }
+      });
+
+      if (hasAnalysis) {
         setSavedImportantChapters(merged);
         setImportantChaptersCache(prev => {
           const next = { ...prev };
@@ -1076,17 +1119,14 @@ export default function TeacherDiaryPage() {
           });
           return next;
         });
-        try {
-          localStorage.setItem(IMPORTANT_CHAPTERS_STORAGE_KEY, JSON.stringify(merged));
-        } catch {}
-      })
-      .catch(() => {});
-
-    return () => {
-      cancelled = true;
-    };
-  }, [db, user]);
-
+        try { localStorage.setItem(IMPORTANT_CHAPTERS_STORAGE_KEY, JSON.stringify(merged)); } catch {}
+      }
+      if (hasSyl) {
+        setSyllabusFilesMap(mergedSyl);
+        try { localStorage.setItem(SYLLABUS_FILES_STORAGE_KEY, JSON.stringify(mergedSyl)); } catch {}
+      }
+    }
+  }, [rawDiaryEntries]);
   const handleSaveImportantChapters = async (classId: string, subject: string, text: string) => {
     if (!classId || !subject || !text.trim()) return;
     const key = `${classId}::${subject}`;
@@ -1102,25 +1142,38 @@ export default function TeacherDiaryPage() {
     } catch {}
 
     let cloudSynced = false;
+    let cloudErrorMsg = '';
     if (db && user) {
       try {
-        await setDoc(doc(db, 'ai-generation-logs', toImportantChaptersDocId(key)), {
+        await setDoc(doc(db, 'diary', `${toImportantChaptersDocId(key)}_${user.uid}`), {
           ...record,
-          mode: 'important-chapters-analysis',
+          entryType: 'important-chapters-analysis',
+          date: '9999-12-31',
           totalGenerated: 0,
           userId: user.uid,
           updatedAt: serverTimestamp(),
         });
         cloudSynced = true;
-      } catch {}
+      } catch (err: any) {
+        cloudErrorMsg = err?.message || 'Cloud save failed';
+        console.error('Failed to save important chapters to Firestore:', err);
+      }
     }
 
     setImportantChaptersSaving(false);
+    if (!cloudSynced && db && user) {
+      toast({
+        variant: 'destructive',
+        title: 'সার্ভারে সেভ হতে সমস্যা হয়েছে',
+        description: `এই ডিভাইসে সেভ হয়েছে, কিন্তু ক্লাউডে সিঙ্ক হয়নি (${cloudErrorMsg})।`,
+      });
+      return;
+    }
     toast({
       title: 'গুরুত্বপূর্ণ অধ্যায়ের তালিকা সেভ হয়েছে ✓',
       description: cloudSynced
-        ? 'লোকাল ও ক্লাউডে সংরক্ষিত হয়েছে—পরে যেকোনো সময় দেখতে ও প্রিন্ট করতে পারবেন।'
-        : 'এই ডিভাইসে সংরক্ষিত হয়েছে—পরে যেকোনো সময় দেখতে ও প্রিন্ট করতে পারবেন।',
+        ? 'লোকাল ও ক্লাউডে সংরক্ষিত হয়েছে—লগআউট করে আবার লগইন করলেও ফিরে আসবে।'
+        : 'এই ডিভাইসে সংরক্ষিত হয়েছে।',
     });
   };
 
@@ -1134,7 +1187,7 @@ export default function TeacherDiaryPage() {
     } catch {}
     if (db && user) {
       try {
-        await deleteDoc(doc(db, 'ai-generation-logs', toImportantChaptersDocId(key)));
+        await deleteDoc(doc(db, 'diary', `${toImportantChaptersDocId(key)}_${user.uid}`));
       } catch {}
     }
     if (importantChaptersViewKey === key) {
@@ -1144,6 +1197,145 @@ export default function TeacherDiaryPage() {
     toast({ title: 'সেভ করা তালিকা মুছে ফেলা হয়েছে' });
   };
 
+  const persistSyllabusFilesForKey = async (
+    key: string,
+    classId: string,
+    subject: string,
+    files: Array<{ id: string; name: string; mimeType: string; url: string; size?: number; savedAt: string }>
+  ) => {
+    const nextMap = { ...syllabusFilesMap, [key]: files };
+    if (files.length === 0) delete nextMap[key];
+    setSyllabusFilesMap(nextMap);
+    try {
+      localStorage.setItem(SYLLABUS_FILES_STORAGE_KEY, JSON.stringify(nextMap));
+    } catch {}
+
+    if (db && user) {
+      try {
+        if (files.length === 0) {
+          await deleteDoc(doc(db, 'diary', `${toSyllabusDocId(key)}_${user.uid}`));
+        } else {
+          await setDoc(doc(db, 'diary', `${toSyllabusDocId(key)}_${user.uid}`), {
+            key,
+            classId,
+            subject,
+            files,
+            entryType: 'important-chapters-syllabus',
+            date: '9999-12-31',
+            totalGenerated: 0,
+            userId: user.uid,
+            updatedAt: serverTimestamp(),
+          });
+        }
+        return true;
+      } catch (err) {
+        console.error('Syllabus cloud save failed:', err);
+        return false;
+      }
+    }
+    return false;
+  };
+
+  const readFileAsCompressedDataUrl = (file: File): Promise<string> =>
+    new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error('ফাইল পড়া যায়নি'));
+      reader.onload = () => {
+        const result = String(reader.result || '');
+        if (!file.type.startsWith('image/')) {
+          resolve(result);
+          return;
+        }
+        const img = new Image();
+        img.onload = () => {
+          const maxDim = 1600;
+          let { width, height } = img;
+          if (width > maxDim || height > maxDim) {
+            const ratio = Math.min(maxDim / width, maxDim / height);
+            width = Math.round(width * ratio);
+            height = Math.round(height * ratio);
+          }
+          const canvas = document.createElement('canvas');
+          canvas.width = width;
+          canvas.height = height;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) {
+            resolve(result);
+            return;
+          }
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(0, 0, width, height);
+          ctx.drawImage(img, 0, 0, width, height);
+          resolve(canvas.toDataURL('image/jpeg', 0.85));
+        };
+        img.onerror = () => resolve(result);
+        img.src = result;
+      };
+      reader.readAsDataURL(file);
+    });
+
+  const handleUploadSyllabusFiles = async (fileList: FileList | null, classId: string, subject: string) => {
+    if (!fileList || fileList.length === 0 || !classId || !subject) return;
+    const key = `${classId}::${subject}`;
+    setSyllabusUploading(true);
+    try {
+      const added: Array<{ id: string; name: string; mimeType: string; url: string; size?: number; savedAt: string }> = [];
+      for (const file of Array.from(fileList)) {
+        const lower = file.name.toLowerCase();
+        const isPdf = file.type === 'application/pdf' || lower.endsWith('.pdf');
+        const isImg = file.type.startsWith('image/') || /\.(jpe?g|png|webp)$/i.test(lower);
+        if (!isPdf && !isImg) {
+          toast({ variant: 'destructive', title: 'অসমর্থিত ফাইল', description: `${file.name} — শুধু PDF, JPG বা PNG আপলোড করা যাবে।` });
+          continue;
+        }
+        const mimeType = isPdf ? 'application/pdf' : (file.type === 'image/png' ? 'image/png' : 'image/jpeg');
+        let finalUrl = await readFileAsCompressedDataUrl(file);
+        if (finalUrl.length > 700000 && storage) {
+          try {
+            const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
+            const stRef = ref(storage, `syllabus/${user?.uid || 'shared'}/${Date.now()}_${safeName}`);
+            await uploadBytes(stRef, file, { contentType: mimeType });
+            finalUrl = await getDownloadURL(stRef);
+          } catch (stErr) {
+            console.warn('Storage upload fallback:', stErr);
+          }
+        }
+        if (finalUrl.length > 900000 && finalUrl.startsWith('data:')) {
+          toast({ variant: 'destructive', title: 'ফাইলটি অনেক বড়', description: `${file.name} — অনুগ্রহ করে ১ মেগাবাইটের কম সাইজের PDF বা ছবি দিন।` });
+          continue;
+        }
+        added.push({
+          id: `syl_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          name: file.name,
+          mimeType,
+          url: finalUrl,
+          size: file.size,
+          savedAt: new Date().toISOString(),
+        });
+      }
+      if (added.length > 0) {
+        const existing = syllabusFilesMap[key] || [];
+        const updated = [...existing, ...added];
+        const synced = await persistSyllabusFilesForKey(key, classId, subject, updated);
+        toast({
+          title: 'সিলেবাস ফাইল সেভ হয়েছে ✓',
+          description: synced
+            ? `${toBengaliNumber(added.length)}টি ফাইল ক্লাউডে সংরক্ষিত হয়েছে। এখন "পুনরায় বিশ্লেষণ" বাটনে ক্লিক করুন।`
+            : `${toBengaliNumber(added.length)}টি ফাইল এই ডিভাইসে সংরক্ষিত হয়েছে।`,
+        });
+      }
+    } finally {
+      setSyllabusUploading(false);
+    }
+  };
+
+  const handleDeleteSyllabusFile = async (classId: string, subject: string, fileId: string) => {
+    const key = `${classId}::${subject}`;
+    const existing = syllabusFilesMap[key] || [];
+    const updated = existing.filter(f => f.id !== fileId);
+    await persistSyllabusFilesForKey(key, classId, subject, updated);
+    toast({ title: 'সিলেবাস ফাইল মুছে ফেলা হয়েছে' });
+  };
   const escapePrintHtml = (s: string) =>
     String(s || '')
       .replace(/&/g, '&amp;')
@@ -1322,10 +1514,46 @@ const fetchImportantChaptersAi = async (forceRefresh = false, overrideClassId?: 
         ? chaptersList
         : getChaptersForSubject(targetClassId, targetSubject);
       const chapText = targetChapters.length > 0 ? `\nপাঠ্যবইয়ের অধ্যায় তালিকা: ${targetChapters.join(', ')}` : '';
+
+      // Gather saved board questions from Question Bank for deeper board-trend analysis
+      let boardQuestionHints = '';
+      try {
+        const allBank = await loadBankFromIndexedDbCacheAsync().catch(() => getBankQuestions());
+        const normSub = targetSubject.trim().toLowerCase();
+        const matchingBoardQs = (allBank || []).filter(q => {
+          if (!q || !q.content) return false;
+          const qCls = String(q.classId || '').trim();
+          const qSub = String(q.subject || '').trim().toLowerCase();
+          if (qCls && qCls !== String(targetClassId).trim()) return false;
+          if (qSub && !qSub.includes(normSub) && !normSub.includes(qSub)) return false;
+          return Boolean(q.board || q.year || q.chapter);
+        });
+        const chapterFreq: Record<string, number> = {};
+        matchingBoardQs.forEach(q => {
+          if (q.chapter) chapterFreq[q.chapter] = (chapterFreq[q.chapter] || 0) + 1;
+        });
+        const topFreq = Object.entries(chapterFreq)
+          .sort((a, b) => b[1] - a[1])
+          .slice(0, 10)
+          .map(([ch, c]) => `${ch} (${c}টি বোর্ড/ব্যাংক প্রশ্ন)`);
+        if (topFreq.length > 0) {
+          boardQuestionHints = `\nপ্রশ্ন ব্যাংকে সংরক্ষিত বিভিন্ন বোর্ডে আসা প্রশ্নের অধ্যায়ভিত্তিক প্রবণতা: ${topFreq.join(', ')}`;
+        }
+      } catch {}
+
+      const attachedSyllabus = (syllabusFilesMap[cacheKey] || [])
+        .filter(f => Boolean(f.url && f.mimeType))
+        .slice(0, 4)
+        .map(f => ({ name: f.name, dataUrl: f.url, mimeType: f.mimeType }));
+      const syllabusDirective = attachedSyllabus.length > 0
+        ? `\n[সংযুক্ত সিলেবাস ফাইল (${attachedSyllabus.map(a => a.name).join(', ')})]: সংযুক্ত PDF/ছবির সিলেবাসটি সম্পূর্ণ পড়ে শুধু সেই সিলেবাসের অন্তর্ভুক্ত অধ্যায়গুলোকেই বিবেচনায় নিয়ে বোর্ড পরীক্ষার প্রশ্ন বিশ্লেষণ করো।`
+        : '';
+
       const res = await runUniversalAi({
-        query: `বাংলাদেশ NCTB বোর্ড পরীক্ষার বিগত বছরের প্রশ্ন বিশ্লেষণের ভিত্তিতে ${classLabel} শ্রেণির "${targetSubject}" বিষয়ের সবচেয়ে গুরুত্বপূর্ণ অধ্যায়গুলোর তালিকা তৈরি করে দাও।${chapText}\n\nনির্দেশনা:\n১. গুরুত্ব অনুযায়ী অধ্যায়গুলোকে (★★★ অতি গুরুত্বপূর্ণ / বোর্ডে কমন, ★★ গুরুত্বপূর্ণ, ★ সহায়ক) ভাগ করে ক্রমানুসারে সাজাও।\n২. প্রতিটি গুরুত্বপূর্ণ অধ্যায়ের পাশে কেন গুরুত্বপূর্ণ এবং কোন টপিক থেকে সৃজনশীল (CQ) ও বহুনির্বাচনি (MCQ) প্রশ্ন বেশি আসে তা সংক্ষেপে ১-২ লাইনে লেখো।\n৩. সহজ, পরিষ্কার বাংলায় পয়েন্ট আকারে দাও।`,
+        query: `বাংলাদেশ NCTB ও বিভিন্ন শিক্ষা বোর্ডের (ঢাকা, রাজশাহী, কুমিল্লা, যশোর, চট্টগ্রাম, বরিশাল, সিলেট, দিনাজপুর, ময়মনসিংহ) বিগত বছরের প্রশ্ন বিশ্লেষণের ভিত্তিতে ${classLabel} শ্রেণির "${targetSubject}" বিষয়ের সবচেয়ে গুরুত্বপূর্ণ অধ্যায়গুলোর তালিকা তৈরি করে দাও।${chapText}${boardQuestionHints}${syllabusDirective}\n\nনির্দেশনা:\n১. গুরুত্ব অনুযায়ী অধ্যায়গুলোকে (★★★ অতি গুরুত্বপূর্ণ / বোর্ডে কমন, ★★ গুরুত্বপূর্ণ, ★ সহায়ক) ভাগ করে ক্রমানুসারে সাজাও।\n২. প্রতিটি গুরুত্বপূর্ণ অধ্যায়ের পাশে কোন কোন বোর্ডে বা কী ধরনের সৃজনশীল (CQ) ও বহুনির্বাচনি (MCQ) প্রশ্ন বেশি আসে তা সংক্ষেপে ১-২ লাইনে লেখো।\n৩. সহজ, পরিষ্কার বাংলায় পয়েন্ট আকারে দাও।`,
         academicYear: routineYearFilter !== 'all' ? routineYearFilter : (academicYear || '2026'),
         institutionName: schoolInfo?.name || 'টপ গ্রেড টিউটোরিয়ালস',
+        attachments: attachedSyllabus.length > 0 ? attachedSyllabus : undefined,
       });
       const replyText = (res?.response || '').trim();
       if (replyText) {
@@ -1468,6 +1696,18 @@ const extractImportantChaptersFromAiText = (aiText: string, targetChapters?: str
       description: `${toBengaliNumber(totalRows)}টি ক্লাসে ${toBengaliNumber(Math.min(totalRows, totalCh))}টি গুরুত্বপূর্ণ অধ্যায় বণ্টন করা হয়েছে।`,
     });
   };
+
+  const savedChapterPriorityMap = useMemo(() => {
+    const map: Record<string, 'very' | 'imp'> = {};
+    if (!formData.classId || !formData.subject) return map;
+    const key = `${formData.classId}::${formData.subject}`;
+    const savedText = savedImportantChapters[key]?.text || importantChaptersCache[key] || '';
+    if (!savedText || chaptersList.length === 0) return map;
+    const parsed = extractImportantChaptersFromAiText(savedText, chaptersList);
+    parsed.veryImportant.forEach(ch => { map[ch] = 'very'; });
+    parsed.important.forEach(ch => { if (!map[ch]) map[ch] = 'imp'; });
+    return map;
+  }, [formData.classId, formData.subject, savedImportantChapters, importantChaptersCache, chaptersList]);
 
   const visiblePlanRows = useMemo(() => {
     const monthRoutineDateSet = routineMonthFilter !== 'all'
@@ -2297,6 +2537,86 @@ const extractImportantChaptersFromAiText = (aiText: string, targetChapters?: str
                           })()}
                         </DialogHeader>
 
+                        {/* Syllabus File Upload & Saved Files Section (PDF, JPG, PNG) */}
+                        {activeClassId && activeSubject && (() => {
+                          const currentSylFiles = syllabusFilesMap[activeKey] || [];
+                          return (
+                            <div className="mt-2 p-2.5 rounded-xl bg-indigo-50/70 border border-indigo-200 space-y-2">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <span className="text-[11px] font-black text-indigo-950 flex items-center gap-1.5">
+                                  <Upload className="w-3.5 h-3.5 text-indigo-600" />
+                                  সিলেবাস আপলোড (PDF / JPG / PNG) ও সংরক্ষণ:
+                                </span>
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <label className={cn(
+                                    'inline-flex items-center gap-1 h-7 px-2.5 rounded-md border text-[11px] font-black cursor-pointer transition-colors',
+                                    syllabusUploading
+                                      ? 'bg-slate-200 text-slate-500 border-slate-300 pointer-events-none'
+                                      : 'bg-indigo-600 hover:bg-indigo-700 text-white border-indigo-800'
+                                  )}>
+                                    {syllabusUploading ? <Loader2 className="w-3 h-3 animate-spin" /> : <Upload className="w-3 h-3" />}
+                                    <span>{syllabusUploading ? 'আপলোড হচ্ছে...' : 'ফাইল আপলোড ও সেভ'}</span>
+                                    <input
+                                      type="file"
+                                      accept=".pdf,image/jpeg,image/png,image/jpg,application/pdf"
+                                      multiple
+                                      className="hidden"
+                                      onChange={(e) => {
+                                        handleUploadSyllabusFiles(e.target.files, activeClassId, activeSubject);
+                                        e.target.value = '';
+                                      }}
+                                    />
+                                  </label>
+                                  {currentSylFiles.length > 0 && (
+                                    <Button
+                                      type="button"
+                                      size="sm"
+                                      disabled={importantChaptersLoading}
+                                      onClick={() => fetchImportantChaptersAi(true, activeClassId, activeSubject)}
+                                      className="h-7 px-2.5 text-[11px] font-black bg-amber-500 hover:bg-amber-600 text-white gap-1"
+                                    >
+                                      <Sparkles className="w-3 h-3" />
+                                      সিলেবাস ও বোর্ড প্রশ্ন বিশ্লেষণ
+                                    </Button>
+                                  )}
+                                </div>
+                              </div>
+                              {currentSylFiles.length > 0 ? (
+                                <div className="flex flex-wrap gap-1.5">
+                                  {currentSylFiles.map(f => (
+                                    <div key={f.id} className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg bg-white border border-indigo-300 text-[11px] font-bold text-indigo-950">
+                                      <FileText className="w-3 h-3 text-indigo-600 shrink-0" />
+                                      <a
+                                        href={f.url}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        download={f.name}
+                                        className="max-w-[160px] truncate hover:underline text-indigo-800"
+                                        title={f.name}
+                                      >
+                                        {f.name}
+                                      </a>
+                                      <span className="text-[9px] px-1 py-0 rounded bg-emerald-100 text-emerald-800 font-black">সেভ</span>
+                                      <button
+                                        type="button"
+                                        onClick={() => handleDeleteSyllabusFile(activeClassId, activeSubject, f.id)}
+                                        className="text-rose-600 hover:bg-rose-50 rounded p-0.5"
+                                        title="ফাইল মুছুন"
+                                      >
+                                        <Trash2 className="w-3 h-3" />
+                                      </button>
+                                    </div>
+                                  ))}
+                                </div>
+                              ) : (
+                                <p className="text-[10.5px] font-bold text-indigo-800">
+                                  সিলেবাসের PDF বা ছবি (JPG/PNG) আপলোড করলে তা সেভ থাকবে এবং AI সেই সিলেবাস ও বিভিন্ন বোর্ডের প্রশ্ন বিশ্লেষণ করে গুরুত্বপূর্ণ অধ্যায় বের করে দিবে।
+                                </p>
+                              )}
+                            </div>
+                          );
+                        })()}
+
                         {showSavedImportantList && savedEntries.length > 0 && (
                           <div className="mt-2 p-2.5 rounded-xl bg-slate-50 border border-slate-300 space-y-1.5">
                             <p className="text-[11px] font-black text-slate-800">সংরক্ষিত গুরুত্বপূর্ণ অধ্যায়ের তালিকা:</p>
@@ -2815,7 +3135,15 @@ const extractImportantChaptersFromAiText = (aiText: string, targetChapters?: str
                                                       className="mt-0.5"
                                                     />
                                                     <div className="min-w-0 flex-1">
-                                                      <span className="leading-snug block">{ch}{tag}</span>
+                                                      <span className="leading-snug block">
+                                                        {savedChapterPriorityMap[ch] === 'very' && (
+                                                          <span className="inline-block mr-1 px-1 py-0 rounded bg-rose-100 text-rose-800 border border-rose-300 text-[10px] font-black">★★★</span>
+                                                        )}
+                                                        {savedChapterPriorityMap[ch] === 'imp' && (
+                                                          <span className="inline-block mr-1 px-1 py-0 rounded bg-amber-100 text-amber-800 border border-amber-300 text-[10px] font-black">★★</span>
+                                                        )}
+                                                        {ch}{tag}
+                                                      </span>
                                                       {dateLabels.length > 0 && (
                                                         <span className="block text-[10px] font-bold text-indigo-700 mt-0.5 leading-snug break-words">
                                                           📅 তারিখ ({toBengaliNumber(dateLabels.length)}): {dateLabels.join(', ')}

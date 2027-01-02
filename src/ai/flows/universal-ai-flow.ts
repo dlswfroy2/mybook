@@ -36,6 +36,7 @@ export interface UniversalAiInput {
   currentPage?: string;
   chatHistory?: ChatMessage[];
   liveContext?: LiveSchoolContext;
+  attachments?: Array<{ name: string; dataUrl: string; mimeType: string }>;
 }
 
 export interface UniversalAiOutput {
@@ -242,17 +243,31 @@ Raw JSON only, no backticks.`;
       const targetModel = candidateModels[m];
       const client = createAiClient(currentKey, targetModel);
       try {
+        const mediaParts = Array.isArray(input.attachments) && input.attachments.length > 0
+          ? input.attachments
+              .filter(att => Boolean(att?.dataUrl && att?.mimeType))
+              .map(att => ({
+                media: {
+                  url: att.dataUrl,
+                  contentType: att.mimeType,
+                },
+              }))
+          : [];
+        const promptPayload: any = mediaParts.length > 0
+          ? [...mediaParts, { text: systemPrompt }]
+          : systemPrompt;
+        const hasAttachments = mediaParts.length > 0;
         const response = await runWithTimeout(
           client.generate({
             model: targetModel,
-            prompt: systemPrompt,
+            prompt: promptPayload,
             config: {
               responseMimeType: 'application/json',
-              maxOutputTokens: 1024,
+              maxOutputTokens: hasAttachments ? 2800 : 1500,
               temperature: 0.4,
             },
           }),
-          12000,
+          hasAttachments ? 30000 : 15000,
           `Universal AI timeout (${targetModel})`
         );
         text = response.text?.trim() || '';
