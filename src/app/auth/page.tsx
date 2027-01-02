@@ -82,6 +82,7 @@ import { getAllResults } from '@/lib/results-data';
 import { getSubjects, Subject as SubjectType, subjectNameNormalization } from '@/lib/subjects';
 import { processStudentResults, StudentProcessedResult } from '@/lib/results-calculation';
 import { GalleryConfig, defaultGalleryConfig, getGalleryItemType, isYouTubeUrl, getYouTubeEmbedUrl } from '@/lib/gallery-data';
+import { GalleryVideo } from '@/components/GalleryVideo';
 import { errorEmitter } from '@/firebase/error-emitter';
 import { FirestorePermissionError } from '@/firebase/errors';
 import { useAcademicYear } from '@/context/AcademicYearContext';
@@ -362,12 +363,14 @@ const BackgroundGallery = () => {
                     allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
                   />
                 ) : (
-                  <video
-                    src={item.url}
+                  <GalleryVideo
+                    item={item}
+                    db={db}
                     autoPlay
                     muted
                     loop
                     playsInline
+                    preload="auto"
                     className="w-full h-full object-cover object-center brightness-[1.15] contrast-[1.05]"
                   />
                 )

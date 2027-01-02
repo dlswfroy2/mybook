@@ -23,10 +23,13 @@ import {
     getGalleryItemType,
     isVideoUrl,
     isYouTubeUrl,
+    isFirestoreVideoUrl,
     getYouTubeEmbedUrl,
-    uploadGalleryVideo,
+    uploadGalleryVideoWithFallback,
     deleteGalleryStorageFile,
+    deleteGalleryVideoChunks,
 } from '@/lib/gallery-data';
+import { GalleryVideo } from '@/components/GalleryVideo';
 import { useSchoolInfo } from '@/context/SchoolInfoContext';
 import type { SchoolInfo } from '@/lib/school-info';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
@@ -135,10 +138,13 @@ export function GalleryManagementSettings() {
     const [newImgTitle, setNewImgTitle] = useState('');
     const [newMediaType, setNewMediaType] = useState<GalleryMediaType>('image');
     const [newStoragePath, setNewStoragePath] = useState<string | undefined>(undefined);
+    const [newChunkCount, setNewChunkCount] = useState<number | undefined>(undefined);
+    const [newMimeType, setNewMimeType] = useState<string | undefined>(undefined);
 
     const fileInputRef = useRef<HTMLInputElement>(null);
     const videoInputRef = useRef<HTMLInputElement>(null);
     const removedStoragePathsRef = useRef<string[]>([]);
+    const removedFirestoreVideosRef = useRef<Array<{ url: string; chunkCount?: number }>>([]);
     const [isProcessing, setIsProcessing] = useState(false);
     const [isUploadingVideo, setIsUploadingVideo] = useState(false);
     const [videoUploadProgress, setVideoUploadProgress] = useState(0);
@@ -160,9 +166,16 @@ export function GalleryManagementSettings() {
                 new Promise<void>((resolve) => setTimeout(resolve, 5000)),
             ]);
             const pathsToClean = [...removedStoragePathsRef.current];
+            const firestoreVideosToClean = [...removedFirestoreVideosRef.current];
             removedStoragePathsRef.current = [];
+            removedFirestoreVideosRef.current = [];
             if (pathsToClean.length > 0 && storage) {
                 void Promise.allSettled(pathsToClean.map(p => deleteGalleryStorageFile(storage, p)));
+            }
+            if (firestoreVideosToClean.length > 0) {
+                void Promise.allSettled(
+                    firestoreVideosToClean.map(v => deleteGalleryVideoChunks(db, v.url, v.chunkCount))
+                );
             }
             toast({ title: 'গ্যালারি সেটিংস সংরক্ষিত হয়েছে ✓' });
         } catch (e: any) {
@@ -176,6 +189,8 @@ export function GalleryManagementSettings() {
     const handleUrlChange = (value: string) => {
         setNewImgUrl(value);
         setNewStoragePath(undefined);
+        setNewChunkCount(undefined);
+        setNewMimeType(undefined);
         if (isVideoUrl(value)) {
             setNewMediaType('video');
         } else if (value.trim() && !value.startsWith('data:video/')) {
@@ -197,12 +212,16 @@ export function GalleryManagementSettings() {
             isActive: true,
             type: resolvedType,
             ...(newStoragePath ? { storagePath: newStoragePath } : {}),
+            ...(newChunkCount ? { chunkCount: newChunkCount } : {}),
+            ...(newMimeType ? { mimeType: newMimeType } : {}),
         };
         setConfig(prev => ({ ...prev, images: [...prev.images, newItem] }));
         setNewImgUrl('');
         setNewImgTitle('');
         setNewMediaType('image');
         setNewStoragePath(undefined);
+        setNewChunkCount(undefined);
+        setNewMimeType(undefined);
         setVideoUploadProgress(0);
     };
 
@@ -216,6 +235,8 @@ export function GalleryManagementSettings() {
             setNewImgUrl(base64);
             setNewMediaType('image');
             setNewStoragePath(undefined);
+            setNewChunkCount(undefined);
+            setNewMimeType(undefined);
             toast({ title: 'ছবি প্রসেস করা হয়েছে', description: 'এখন শিরোনাম দিয়ে তালিকায় যুক্ত করুন।' });
         } catch (err: any) {
             toast({ variant: 'destructive', title: 'ত্রুটি', description: err.message });
@@ -229,7 +250,7 @@ export function GalleryManagementSettings() {
         const file = e.target.files?.[0];
         if (!file) return;
 
-        if (!storage) {
+        if (!storage && !db) {
             toast({
                 variant: 'destructive',
                 title: 'স্টোরেজ পাওয়া যায়নি',
@@ -242,12 +263,14 @@ export function GalleryManagementSettings() {
         setIsUploadingVideo(true);
         setVideoUploadProgress(0);
         try {
-            const { url, storagePath } = await uploadGalleryVideo(storage, file, (pct) => {
+            const result = await uploadGalleryVideoWithFallback(db, storage, file, (pct) => {
                 setVideoUploadProgress(pct);
             });
-            setNewImgUrl(url);
+            setNewImgUrl(result.url);
             setNewMediaType('video');
-            setNewStoragePath(storagePath);
+            setNewStoragePath(result.storagePath);
+            setNewChunkCount(result.chunkCount);
+            setNewMimeType(result.mimeType);
             if (!newImgTitle.trim()) {
                 setNewImgTitle(file.name.replace(/\.[^/.]+$/, '').slice(0, 60));
             }
@@ -260,7 +283,7 @@ export function GalleryManagementSettings() {
             toast({
                 variant: 'destructive',
                 title: 'ভিডিও আপলোড ব্যর্থ হয়েছে',
-                description: err?.message || 'ফায়ারবেস স্টোরেজ অনুমতি পরীক্ষা করুন অথবা YouTube / সরাসরি MP4 লিংক ব্যবহার করুন।',
+                description: err?.message || 'সরাসরি ভিডিও (সর্বোচ্চ ১৫MB) অথবা YouTube / MP4 লিংক ব্যবহার করুন।',
             });
             setVideoUploadProgress(0);
         } finally {
@@ -273,6 +296,9 @@ export function GalleryManagementSettings() {
         const target = config.images.find(img => img.id === id);
         if (target?.storagePath) {
             removedStoragePathsRef.current.push(target.storagePath);
+        }
+        if (target && isFirestoreVideoUrl(target.url)) {
+            removedFirestoreVideosRef.current.push({ url: target.url, chunkCount: target.chunkCount });
         }
         setConfig(prev => ({ ...prev, images: prev.images.filter(img => img.id !== id) }));
     };
@@ -353,7 +379,7 @@ export function GalleryManagementSettings() {
                                     value={
                                         newImgUrl.startsWith('data:')
                                             ? 'ছবির ফাইল সিলেক্ট করা হয়েছে'
-                                            : newStoragePath
+                                            : newStoragePath || isFirestoreVideoUrl(newImgUrl)
                                                 ? 'ভিডিও আপলোড সম্পন্ন হয়েছে ✓'
                                                 : newImgUrl
                                     }
@@ -376,7 +402,7 @@ export function GalleryManagementSettings() {
                                     size="icon"
                                     title="ছবি আপলোড করুন"
                                     aria-label="ছবি আপলোড করুন"
-                                    className="h-10 w-10 shrink-0 border-primary text-primary hover:bg-primary/5"
+                                    className="h-10 w-10 shrink-0 border-2 border-primary bg-blue-50/80 text-primary hover:bg-blue-100"
                                     onClick={() => fileInputRef.current?.click()}
                                     disabled={isProcessing || isUploadingVideo}
                                 >
@@ -388,7 +414,7 @@ export function GalleryManagementSettings() {
                                     size="icon"
                                     title="ভিডিও আপলোড করুন"
                                     aria-label="ভিডিও আপলোড করুন"
-                                    className="h-10 w-10 shrink-0 border-rose-500 text-rose-600 hover:bg-rose-50"
+                                    className="h-10 w-10 shrink-0 border-2 border-rose-600 bg-rose-50 text-rose-700 hover:bg-rose-100"
                                     onClick={() => videoInputRef.current?.click()}
                                     disabled={isProcessing || isUploadingVideo}
                                 >
@@ -429,7 +455,7 @@ export function GalleryManagementSettings() {
                     )}
 
                     <p className="text-xs font-medium text-muted-foreground">
-                        ছবি (সর্বোচ্চ ৫MB) বা ভিডিও (MP4, WebM, MOV, OGG — সর্বোচ্চ ৫০MB) আপলোড করতে পারেন অথবা সরাসরি ভিডিও / YouTube লিংক দিন।
+                        ছবি (সর্বোচ্চ ৫MB) বা ভিডিও (MP4, WebM, MOV, OGG — সরাসরি আপলোড সর্বোচ্চ ১৫MB, Firebase Storage চালু থাকলে ৫০MB) অথবা YouTube / সরাসরি ভিডিও লিংক দিন।
                     </p>
                 </div>
 
@@ -465,8 +491,9 @@ export function GalleryManagementSettings() {
                                                     allowFullScreen
                                                 />
                                             ) : (
-                                                <video
-                                                    src={item.url}
+                                                <GalleryVideo
+                                                    item={item}
+                                                    db={db}
                                                     controls
                                                     playsInline
                                                     preload="metadata"

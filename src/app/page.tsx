@@ -73,6 +73,7 @@ import { Student, studentFromDoc, sanitizePhotoUrl, getStudentPlaceholderImage }
 import { getAttendanceForDate, saveDailyAttendance, StudentAttendance, DailyAttendance, getAttendanceForClassAndDate } from '@/lib/attendance-data';
 import { isHoliday } from '@/lib/holiday-data';
 import { GalleryConfig, defaultGalleryConfig, getGalleryItemType, isYouTubeUrl, getYouTubeEmbedUrl } from '@/lib/gallery-data';
+import { GalleryVideo } from '@/components/GalleryVideo';
 import { StudentFeeDialog } from '@/components/StudentFeeDialog';
 import { useToast } from '@/hooks/use-toast';
 import { subjectNameNormalization } from '@/lib/subjects';
@@ -360,11 +361,13 @@ const GalleryCard = () => {
                                                 allowFullScreen
                                             />
                                         ) : (
-                                            <video
-                                                src={item.url}
+                                            <GalleryVideo
+                                                item={item}
+                                                db={db}
                                                 autoPlay
                                                 muted={isMuted}
                                                 playsInline
+                                                preload="auto"
                                                 loop={activeImages.length === 1}
                                                 onEnded={activeImages.length > 1 ? advanceSlide : undefined}
                                                 onError={activeImages.length > 1 ? advanceSlide : undefined}
