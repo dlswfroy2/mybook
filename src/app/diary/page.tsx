@@ -1137,7 +1137,62 @@ export default function TeacherDiaryPage() {
         try { localStorage.setItem(SYLLABUS_FILES_STORAGE_KEY, JSON.stringify(mergedSyl)); } catch {}
       }
     }
-  }, [rawDiaryEntries]);
+
+    // Auto-sync any older local-only items up to Firestore diary so mobile & desktop stay 100% identical
+    if (db && user && rawDiaryEntries !== undefined) {
+      const remoteAnalysisKeys = new Set<string>();
+      const remoteSylKeys = new Set<string>();
+      (rawDiaryEntries || []).forEach((data: any) => {
+        const k = data?.key || (data?.classId && data?.subject ? `${data.classId}::${data.subject}` : '');
+        if (!k) return;
+        if (data?.entryType === 'important-chapters-analysis') remoteAnalysisKeys.add(k);
+        if (data?.entryType === 'important-chapters-syllabus') remoteSylKeys.add(k);
+      });
+
+      Object.values(localMap).forEach((item: any) => {
+        if (!item?.key || !item?.text || remoteAnalysisKeys.has(item.key) || item.cloudSynced) return;
+        setDoc(doc(db, 'diary', `${toImportantChaptersDocId(item.key)}_${user.uid}`), {
+          key: item.key,
+          classId: item.classId,
+          classLabel: item.classLabel,
+          subject: item.subject,
+          text: item.text,
+          savedAt: item.savedAt || new Date().toISOString(),
+          entryType: 'important-chapters-analysis',
+          date: '9999-12-31',
+          totalGenerated: 0,
+          userId: user.uid,
+          updatedAt: serverTimestamp(),
+        }).then(() => {
+          try {
+            const cur = JSON.parse(localStorage.getItem(IMPORTANT_CHAPTERS_STORAGE_KEY) || '{}');
+            if (cur[item.key]) {
+              cur[item.key].cloudSynced = true;
+              localStorage.setItem(IMPORTANT_CHAPTERS_STORAGE_KEY, JSON.stringify(cur));
+            }
+          } catch {}
+        }).catch(() => {});
+      });
+
+      Object.entries(localSylMap).forEach(([k, files]: [string, any]) => {
+        if (!k || !Array.isArray(files) || files.length === 0 || remoteSylKeys.has(k)) return;
+        const [cid, ...subParts] = k.split('::');
+        const sub = subParts.join('::');
+        if (!cid || !sub) return;
+        setDoc(doc(db, 'diary', `${toSyllabusDocId(k)}_${user.uid}`), {
+          key: k,
+          classId: cid,
+          subject: sub,
+          files,
+          entryType: 'important-chapters-syllabus',
+          date: '9999-12-31',
+          totalGenerated: 0,
+          userId: user.uid,
+          updatedAt: serverTimestamp(),
+        }).catch(() => {});
+      });
+    }
+  }, [rawDiaryEntries, db, user]);
   const handleSaveImportantChapters = async (classId: string, subject: string, text: string) => {
     if (!classId || !subject || !text.trim()) return;
     const key = `${classId}::${subject}`;
