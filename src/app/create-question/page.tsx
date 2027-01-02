@@ -47,12 +47,19 @@ import {
   Sparkles,
   ListChecks,
   Code2,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Award,
   AlertTriangle,
   Copy
 } from 'lucide-react';
+import {
+  getMathSubChapters,
+  getParentChapterSelectionState,
+  toggleParentChapterWithSubs,
+  toggleSubChapterItem,
+} from '@/lib/math-subchapters';
 import { BoardQuestionSection } from '@/components/BoardQuestionSection';
 import { useToast } from '@/hooks/use-toast';
 import { useFirestore, useUser, useDoc } from '@/firebase';
