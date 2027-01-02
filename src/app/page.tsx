@@ -41,7 +41,10 @@ import {
   RefreshCw,
   FileType,
   Save,
-  Phone
+  Phone,
+  Film,
+  Volume2,
+  VolumeX
 } from 'lucide-react';
 import { CLASSES, getSubjectsForClass, getChaptersForSubject } from '@/lib/constants';
 import { collection, query, orderBy, limit, onSnapshot, Timestamp, doc, getDocs, where, QueryDocumentSnapshot, addDoc, serverTimestamp, deleteDoc, writeBatch } from 'firebase/firestore';
@@ -69,7 +72,7 @@ import { useAcademicYear } from '@/context/AcademicYearContext';
 import { Student, studentFromDoc, sanitizePhotoUrl, getStudentPlaceholderImage } from '@/lib/student-data';
 import { getAttendanceForDate, saveDailyAttendance, StudentAttendance, DailyAttendance, getAttendanceForClassAndDate } from '@/lib/attendance-data';
 import { isHoliday } from '@/lib/holiday-data';
-import { GalleryConfig, defaultGalleryConfig } from '@/lib/gallery-data';
+import { GalleryConfig, defaultGalleryConfig, getGalleryItemType, isYouTubeUrl, getYouTubeEmbedUrl } from '@/lib/gallery-data';
 import { StudentFeeDialog } from '@/components/StudentFeeDialog';
 import { useToast } from '@/hooks/use-toast';
 import { subjectNameNormalization } from '@/lib/subjects';
@@ -234,6 +237,7 @@ const GalleryCard = () => {
     const [config, setConfig] = useState<GalleryConfig>(defaultGalleryConfig);
     const [currentIdx, setCurrentIdx] = useState(0);
     const [isLoading, setIsLoading] = useState(true);
+    const [isMuted, setIsMuted] = useState(true);
 
     useEffect(() => {
         if (typeof window !== 'undefined') {
@@ -284,52 +288,112 @@ const GalleryCard = () => {
         [config.images]
     );
 
+    const safeIdx = activeImages.length > 0 ? currentIdx % activeImages.length : 0;
+    const currentItem = activeImages[safeIdx];
+    const currentType = getGalleryItemType(currentItem);
+    const currentIsYouTube = currentType === 'video' && Boolean(currentItem && isYouTubeUrl(currentItem.url));
+
+    const advanceSlide = useCallback(() => {
+        if (activeImages.length <= 1) return;
+        setCurrentIdx(prev => (prev + 1) % activeImages.length);
+    }, [activeImages.length]);
+
     useEffect(() => {
         if (activeImages.length <= 1) return;
+        // Direct videos advance via onEnded so full clips can play cleanly.
+        if (currentType === 'video' && !currentIsYouTube) return;
         const durationSec = Number(config.duration) > 0 ? Number(config.duration) : 5;
-        const interval = setInterval(() => {
-            setCurrentIdx(prev => (prev + 1) % activeImages.length);
-        }, durationSec * 1000);
-        return () => clearInterval(interval);
-    }, [activeImages, config.duration]);
+        const delaySec = currentIsYouTube ? Math.max(durationSec, 10) : durationSec;
+        const timeout = setTimeout(advanceSlide, delaySec * 1000);
+        return () => clearTimeout(timeout);
+    }, [activeImages.length, safeIdx, config.duration, currentType, currentIsYouTube, advanceSlide]);
 
-    if (isLoading) return <Skeleton className="h-full w-full rounded-xl min-h-[140px]" />;
+    if (isLoading) return <Skeleton className="h-full w-full rounded-xl min-h-[168px]" />;
 
     return (
-        <Card className="relative overflow-hidden bg-white border-2 border-black shadow-sm group hover:shadow-lg transition-all duration-500 rounded-xl">
-            <CardHeader className="p-3 bg-primary/5 border-b border-black/10 relative z-20">
-                <CardTitle className="text-xs font-black text-primary flex items-center gap-1.5 uppercase">
-                    <ImageIcon className="h-3.5 w-3.5" /> বিদ্যালয় গ্যালারি
-                </CardTitle>
-            </CardHeader>
-            <CardContent className="p-0 relative h-28 sm:h-32 overflow-hidden">
+        <Card className="relative overflow-hidden bg-transparent border-2 border-black shadow-sm group hover:shadow-lg transition-all duration-500 rounded-xl p-0 min-h-[168px] sm:min-h-[180px] h-full">
+            <CardContent className="p-0 relative w-full h-full min-h-[168px] sm:min-h-[180px] overflow-hidden bg-transparent">
+                <div className="pointer-events-none absolute top-2 left-2 z-20 flex items-center gap-1.5 rounded-full bg-black/45 px-2.5 py-1 text-[10px] font-black text-white backdrop-blur-sm border border-white/15">
+                    {currentType === 'video' ? <Film className="h-3 w-3" /> : <ImageIcon className="h-3 w-3" />}
+                    <span>বিদ্যালয় গ্যালারি</span>
+                </div>
+
+                {currentItem && currentType === 'video' && !currentIsYouTube && (
+                    <button
+                        type="button"
+                        onClick={() => setIsMuted(prev => !prev)}
+                        aria-label={isMuted ? 'শব্দ চালু করুন' : 'শব্দ বন্ধ করুন'}
+                        className="absolute top-2 right-2 z-20 flex h-7 w-7 items-center justify-center rounded-full bg-black/50 text-white backdrop-blur-sm border border-white/20 hover:bg-black/70 transition-colors"
+                    >
+                        {isMuted ? <VolumeX className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5" />}
+                    </button>
+                )}
+
                 {activeImages.length > 0 ? (
-                    <div className="relative w-full h-full">
-                        {activeImages.map((img, idx) => (
-                            <div 
-                                key={img.id}
-                                className={cn(
-                                    "absolute inset-0 transition-opacity duration-1000",
-                                    idx === currentIdx ? "opacity-100 z-10" : "opacity-0 z-0"
-                                )}
-                            >
-                                <Image 
-                                    src={img.url} 
-                                    alt={img.title} 
-                                    fill 
-                                    className="object-cover"
-                                    data-ai-hint="school landscape"
-                                />
-                                <div className="absolute bottom-0 left-0 right-0 bg-black/40 backdrop-blur-[2px] p-1 text-center">
-                                    <p className="text-[10px] text-white font-black truncate">{img.title}</p>
+                    <div className="relative w-full h-full min-h-[168px] sm:min-h-[180px]">
+                        {activeImages.map((item, idx) => {
+                            const isActive = idx === safeIdx;
+                            const itemType = getGalleryItemType(item);
+                            const ytEmbed = itemType === 'video' && isYouTubeUrl(item.url)
+                                ? getYouTubeEmbedUrl(item.url, { autoplay: true, controls: false, muted: true, loop: activeImages.length === 1 })
+                                : null;
+
+                            if (itemType === 'video' && !isActive) {
+                                return null;
+                            }
+
+                            return (
+                                <div
+                                    key={item.id}
+                                    className={cn(
+                                        "absolute inset-0 transition-opacity duration-700",
+                                        isActive ? "opacity-100 z-10" : "opacity-0 z-0 pointer-events-none"
+                                    )}
+                                >
+                                    {itemType === 'video' ? (
+                                        ytEmbed ? (
+                                            <iframe
+                                                src={ytEmbed}
+                                                title={item.title || 'বিদ্যালয় ভিডিও'}
+                                                className="w-full h-full border-0"
+                                                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                                                allowFullScreen
+                                            />
+                                        ) : (
+                                            <video
+                                                src={item.url}
+                                                autoPlay
+                                                muted={isMuted}
+                                                playsInline
+                                                loop={activeImages.length === 1}
+                                                onEnded={activeImages.length > 1 ? advanceSlide : undefined}
+                                                onError={activeImages.length > 1 ? advanceSlide : undefined}
+                                                className="w-full h-full object-cover"
+                                            />
+                                        )
+                                    ) : (
+                                        <Image
+                                            src={item.url}
+                                            alt={item.title}
+                                            fill
+                                            unoptimized
+                                            className="object-cover"
+                                            data-ai-hint="school landscape"
+                                        />
+                                    )}
+                                    {item.title && (
+                                        <div className="pointer-events-none absolute bottom-0 left-0 right-0 bg-black/45 backdrop-blur-[2px] px-2 py-1 text-center">
+                                            <p className="text-[10px] text-white font-black truncate">{item.title}</p>
+                                        </div>
+                                    )}
                                 </div>
-                            </div>
-                        ))}
+                            );
+                        })}
                     </div>
                 ) : (
-                    <div className="w-full h-full flex flex-col items-center justify-center bg-slate-50 text-muted-foreground italic">
-                        <ImageIcon className="h-8 w-8 mb-1 opacity-20" />
-                        <p className="text-[10px]">ছবি নেই</p>
+                    <div className="w-full h-full min-h-[168px] sm:min-h-[180px] flex flex-col items-center justify-center bg-transparent text-slate-600 italic">
+                        <ImageIcon className="h-8 w-8 mb-1 opacity-30" />
+                        <p className="text-[10px]">ছবি বা ভিডিও নেই</p>
                     </div>
                 )}
             </CardContent>
