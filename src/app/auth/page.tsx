@@ -81,7 +81,7 @@ import { getExams, Exam } from '@/lib/exam-data';
 import { getAllResults } from '@/lib/results-data';
 import { getSubjects, Subject as SubjectType, subjectNameNormalization } from '@/lib/subjects';
 import { processStudentResults, StudentProcessedResult } from '@/lib/results-calculation';
-import { GalleryConfig, defaultGalleryConfig } from '@/lib/gallery-data';
+import { GalleryConfig, defaultGalleryConfig, getGalleryItemType, isYouTubeUrl, getYouTubeEmbedUrl } from '@/lib/gallery-data';
 import { errorEmitter } from '@/firebase/error-emitter';
 import { FirestorePermissionError } from '@/firebase/errors';
 import { useAcademicYear } from '@/context/AcademicYearContext';
@@ -318,6 +318,7 @@ const BackgroundGallery = () => {
   }, [db]);
 
   const activeImages = useMemo(() => config?.images?.filter(img => img.isActive) || [], [config?.images]);
+  const safeIdx = activeImages.length > 0 ? currentIdx % activeImages.length : 0;
 
   useEffect(() => {
     if (activeImages.length <= 1) return;
@@ -332,26 +333,58 @@ const BackgroundGallery = () => {
   return (
     <div className="absolute inset-0 w-full h-full overflow-hidden z-0 bg-slate-950">
       {activeImages.length > 0 ? (
-        activeImages.map((img, idx) => (
-          <div 
-            key={img.id || idx}
-            className={cn(
-              "absolute inset-0 transition-opacity duration-1000 ease-in-out",
-              idx === currentIdx ? "opacity-100" : "opacity-0"
-            )}
-            style={{ transitionProperty: 'opacity', transitionDuration: '2s' }}
-          >
-            <Image 
-              src={img.url} 
-              alt={img.title || 'School Gallery'} 
-              fill 
-              unoptimized
-              priority={idx === 0}
-              className="object-cover object-center brightness-[1.50] contrast-[1.05]"
-            />
-            <div className="absolute inset-0 bg-black/5" />
-          </div>
-        ))
+        activeImages.map((item, idx) => {
+          const isActive = idx === safeIdx;
+          const itemType = getGalleryItemType(item);
+          const ytEmbed = itemType === 'video' && isYouTubeUrl(item.url)
+            ? getYouTubeEmbedUrl(item.url, { autoplay: true, controls: false, muted: true, loop: true })
+            : null;
+
+          if (itemType === 'video' && !isActive) {
+            return null;
+          }
+
+          return (
+            <div
+              key={item.id || idx}
+              className={cn(
+                "absolute inset-0 transition-opacity duration-1000 ease-in-out",
+                isActive ? "opacity-100" : "opacity-0"
+              )}
+              style={{ transitionProperty: 'opacity', transitionDuration: '2s' }}
+            >
+              {itemType === 'video' ? (
+                ytEmbed ? (
+                  <iframe
+                    src={ytEmbed}
+                    title={item.title || 'School Gallery Video'}
+                    className="w-full h-full border-0 pointer-events-none scale-110"
+                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                  />
+                ) : (
+                  <video
+                    src={item.url}
+                    autoPlay
+                    muted
+                    loop
+                    playsInline
+                    className="w-full h-full object-cover object-center brightness-[1.15] contrast-[1.05]"
+                  />
+                )
+              ) : (
+                <Image
+                  src={item.url}
+                  alt={item.title || 'School Gallery'}
+                  fill
+                  unoptimized
+                  priority={idx === 0}
+                  className="object-cover object-center brightness-[1.50] contrast-[1.05]"
+                />
+              )}
+              <div className="absolute inset-0 bg-black/5" />
+            </div>
+          );
+        })
       ) : (
         <div className="absolute inset-0 bg-slate-900" />
       )}

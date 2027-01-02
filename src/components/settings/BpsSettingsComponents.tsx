@@ -10,17 +10,31 @@ import { Label } from '@/components/ui/label';
 import { 
     Trash2, Upload, Info, Database, Calculator, Clock, Loader2, ChevronRight, ChevronDown, User, School, 
     Calendar, Users, HardDriveDownload, Monitor, ShieldAlert, Search,
-    FileSpreadsheet, FileJson, Download, ImageIcon, Plus, CheckCircle2, Save, Eye, EyeOff, Bell, FilePen, Sparkles, Printer, FileText, ExternalLink, Camera
+    FileSpreadsheet, FileJson, Download, ImageIcon, Plus, CheckCircle2, Save, Eye, EyeOff, Bell, FilePen, Sparkles, Printer, FileText, ExternalLink, Camera, Film, Video
 } from 'lucide-react';
 import { addHoliday, getHolidays, deleteHoliday, Holiday, NewHolidayData, createInitialHolidays } from '@/lib/holiday-data';
-import { getGalleryConfig, saveGalleryConfig, GalleryConfig, GalleryImage, defaultGalleryConfig } from '@/lib/gallery-data';
+import {
+    getGalleryConfig,
+    saveGalleryConfig,
+    GalleryConfig,
+    GalleryImage,
+    GalleryMediaType,
+    defaultGalleryConfig,
+    getGalleryItemType,
+    isVideoUrl,
+    isYouTubeUrl,
+    getYouTubeEmbedUrl,
+    uploadGalleryVideo,
+    deleteGalleryStorageFile,
+} from '@/lib/gallery-data';
 import { useSchoolInfo } from '@/context/SchoolInfoContext';
 import type { SchoolInfo } from '@/lib/school-info';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
-import { useFirestore } from '@/firebase';
+import { Progress } from '@/components/ui/progress';
+import { useFirestore, useStorage } from '@/firebase';
 import { collection, onSnapshot, query, orderBy, doc, updateDoc, getDocs, where, limit, FirestoreError } from 'firebase/firestore';
 import { DatePicker } from '@/components/ui/date-picker';
 import { useAuth } from '@/hooks/useAuth';
@@ -111,16 +125,23 @@ async function processGalleryImage(file: File): Promise<string> {
 
 export function GalleryManagementSettings() {
     const db = useFirestore();
+    const storage = useStorage();
     const { toast } = useToast();
     const [config, setConfig] = useState<GalleryConfig>(defaultGalleryConfig);
     const [isLoading, setIsLoading] = useState(true);
     const [isSaving, setIsSaving] = useState(false);
-    
+
     const [newImgUrl, setNewImgUrl] = useState('');
     const [newImgTitle, setNewImgTitle] = useState('');
-    
+    const [newMediaType, setNewMediaType] = useState<GalleryMediaType>('image');
+    const [newStoragePath, setNewStoragePath] = useState<string | undefined>(undefined);
+
     const fileInputRef = useRef<HTMLInputElement>(null);
+    const videoInputRef = useRef<HTMLInputElement>(null);
+    const removedStoragePathsRef = useRef<string[]>([]);
     const [isProcessing, setIsProcessing] = useState(false);
+    const [isUploadingVideo, setIsUploadingVideo] = useState(false);
+    const [videoUploadProgress, setVideoUploadProgress] = useState(0);
 
     useEffect(() => {
         if (!db) return;
@@ -138,6 +159,11 @@ export function GalleryManagementSettings() {
                 saveGalleryConfig(db, config),
                 new Promise<void>((resolve) => setTimeout(resolve, 5000)),
             ]);
+            const pathsToClean = [...removedStoragePathsRef.current];
+            removedStoragePathsRef.current = [];
+            if (pathsToClean.length > 0 && storage) {
+                void Promise.allSettled(pathsToClean.map(p => deleteGalleryStorageFile(storage, p)));
+            }
             toast({ title: 'গ্যালারি সেটিংস সংরক্ষিত হয়েছে ✓' });
         } catch (e: any) {
             console.error(e);
@@ -147,20 +173,37 @@ export function GalleryManagementSettings() {
         }
     };
 
+    const handleUrlChange = (value: string) => {
+        setNewImgUrl(value);
+        setNewStoragePath(undefined);
+        if (isVideoUrl(value)) {
+            setNewMediaType('video');
+        } else if (value.trim() && !value.startsWith('data:video/')) {
+            setNewMediaType('image');
+        }
+    };
+
     const handleAddImage = () => {
-        if (!newImgUrl.trim()) {
-            toast({ variant: 'destructive', title: 'ছবির লিংক বা ফাইল দিন' });
+        const trimmedUrl = newImgUrl.trim();
+        if (!trimmedUrl) {
+            toast({ variant: 'destructive', title: 'ছবি বা ভিডিওর লিংক অথবা ফাইল দিন' });
             return;
         }
-        const newImg: GalleryImage = {
-            id: Math.random().toString(36).substr(2, 9),
-            url: newImgUrl,
-            title: newImgTitle || 'নতুন ছবি',
-            isActive: true
+        const resolvedType: GalleryMediaType = isVideoUrl(trimmedUrl) ? 'video' : newMediaType;
+        const newItem: GalleryImage = {
+            id: Math.random().toString(36).slice(2, 11),
+            url: trimmedUrl,
+            title: newImgTitle.trim() || (resolvedType === 'video' ? 'নতুন ভিডিও' : 'নতুন ছবি'),
+            isActive: true,
+            type: resolvedType,
+            ...(newStoragePath ? { storagePath: newStoragePath } : {}),
         };
-        setConfig(prev => ({ ...prev, images: [...prev.images, newImg] }));
+        setConfig(prev => ({ ...prev, images: [...prev.images, newItem] }));
         setNewImgUrl('');
         setNewImgTitle('');
+        setNewMediaType('image');
+        setNewStoragePath(undefined);
+        setVideoUploadProgress(0);
     };
 
     const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -171,7 +214,9 @@ export function GalleryManagementSettings() {
         try {
             const base64 = await processGalleryImage(file);
             setNewImgUrl(base64);
-            toast({ title: 'ছবি প্রসেস করা হয়েছে', description: 'এখন শিরোনাম দিয়ে যুক্ত করুন।' });
+            setNewMediaType('image');
+            setNewStoragePath(undefined);
+            toast({ title: 'ছবি প্রসেস করা হয়েছে', description: 'এখন শিরোনাম দিয়ে তালিকায় যুক্ত করুন।' });
         } catch (err: any) {
             toast({ variant: 'destructive', title: 'ত্রুটি', description: err.message });
         } finally {
@@ -180,7 +225,55 @@ export function GalleryManagementSettings() {
         }
     };
 
+    const handleVideoFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+
+        if (!storage) {
+            toast({
+                variant: 'destructive',
+                title: 'স্টোরেজ পাওয়া যায়নি',
+                description: 'ভিডিও আপলোডের জন্য সরাসরি ভিডিও বা YouTube লিংক ব্যবহার করুন।',
+            });
+            if (videoInputRef.current) videoInputRef.current.value = '';
+            return;
+        }
+
+        setIsUploadingVideo(true);
+        setVideoUploadProgress(0);
+        try {
+            const { url, storagePath } = await uploadGalleryVideo(storage, file, (pct) => {
+                setVideoUploadProgress(pct);
+            });
+            setNewImgUrl(url);
+            setNewMediaType('video');
+            setNewStoragePath(storagePath);
+            if (!newImgTitle.trim()) {
+                setNewImgTitle(file.name.replace(/\.[^/.]+$/, '').slice(0, 60));
+            }
+            toast({
+                title: 'ভিডিও আপলোড সম্পন্ন হয়েছে ✓',
+                description: 'এখন "তালিকায় যুক্ত করুন" এবং শেষে "পরিবর্তন সেভ করুন" ক্লিক করুন।',
+            });
+        } catch (err: any) {
+            console.error('Gallery video upload error:', err);
+            toast({
+                variant: 'destructive',
+                title: 'ভিডিও আপলোড ব্যর্থ হয়েছে',
+                description: err?.message || 'ফায়ারবেস স্টোরেজ অনুমতি পরীক্ষা করুন অথবা YouTube / সরাসরি MP4 লিংক ব্যবহার করুন।',
+            });
+            setVideoUploadProgress(0);
+        } finally {
+            setIsUploadingVideo(false);
+            if (videoInputRef.current) videoInputRef.current.value = '';
+        }
+    };
+
     const handleRemoveImage = (id: string) => {
+        const target = config.images.find(img => img.id === id);
+        if (target?.storagePath) {
+            removedStoragePathsRef.current.push(target.storagePath);
+        }
         setConfig(prev => ({ ...prev, images: prev.images.filter(img => img.id !== id) }));
     };
 
@@ -191,15 +284,18 @@ export function GalleryManagementSettings() {
         }));
     };
 
+    const imageCount = config.images.filter(item => getGalleryItemType(item) === 'image').length;
+    const videoCount = config.images.filter(item => getGalleryItemType(item) === 'video').length;
+
     if (isLoading) return <div className="flex justify-center p-20"><Loader2 className="h-10 w-10 animate-spin text-primary" /></div>;
 
     return (
-        <Card className="border-none shadow-none">
+        <Card className="border-none shadow-none bg-transparent">
             <CardHeader className="px-0 pt-0">
                 <CardTitle className="text-2xl font-black flex items-center gap-2">
                     <ImageIcon className="h-6 w-6 text-primary" /> ড্যাশবোর্ড গ্যালারি ব্যবস্থাপনা
                 </CardTitle>
-                <CardDescription>ড্যাশবোর্ডে প্রদর্শিত ছবি এবং স্লাইডার সেটিংস নিয়ন্ত্রণ করুন</CardDescription>
+                <CardDescription>ড্যাশবোর্ডে প্রদর্শিত ছবি, ভিডিও এবং স্লাইডার সেটিংস নিয়ন্ত্রণ করুন</CardDescription>
             </CardHeader>
             <CardContent className="px-0 pt-6 space-y-8">
                 {/* Global Slider Settings */}
@@ -208,106 +304,228 @@ export function GalleryManagementSettings() {
                         <Label className="font-bold flex items-center gap-2">
                             <Clock className="h-4 w-4" /> স্লাইড ডিউরেশন (সেকেন্ড)
                         </Label>
-                        <div className="flex items-center gap-3">
-                            <Input 
-                                type="number" 
-                                value={config.duration} 
-                                onChange={e => setConfig(prev => ({ ...prev, duration: parseInt(e.target.value) || 5 }))}
+                        <div className="flex flex-wrap items-center gap-3">
+                            <Input
+                                type="number"
+                                min={1}
+                                value={config.duration}
+                                onChange={e => setConfig(prev => ({ ...prev, duration: parseInt(e.target.value, 10) || 5 }))}
                                 className="w-32 h-11 text-lg font-black text-center"
                             />
-                            <span className="text-sm font-bold text-muted-foreground">সেকেন্ড পর ছবি পরিবর্তন হবে</span>
+                            <span className="text-sm font-bold text-muted-foreground">সেকেন্ড পর ছবি/স্লাইড পরিবর্তন হবে</span>
                         </div>
                     </div>
                 </div>
 
-                {/* Add New Image Form */}
+                {/* Add New Image or Video Form */}
                 <div className="space-y-4">
-                    <h3 className="font-black text-lg text-slate-800">নতুন ছবি যোগ করুন</h3>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                        <h3 className="font-black text-lg text-slate-800">নতুন ছবি বা ভিডিও যোগ করুন</h3>
+                        <div className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5">
+                            <button
+                                type="button"
+                                onClick={() => setNewMediaType('image')}
+                                className={cn(
+                                    "flex items-center gap-1 rounded-md px-3 py-1 text-xs font-bold transition-colors",
+                                    newMediaType === 'image' ? "bg-white text-primary shadow-sm" : "text-slate-600 hover:text-slate-900"
+                                )}
+                            >
+                                <ImageIcon className="h-3.5 w-3.5" /> ছবি
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => setNewMediaType('video')}
+                                className={cn(
+                                    "flex items-center gap-1 rounded-md px-3 py-1 text-xs font-bold transition-colors",
+                                    newMediaType === 'video' ? "bg-white text-primary shadow-sm" : "text-slate-600 hover:text-slate-900"
+                                )}
+                            >
+                                <Film className="h-3.5 w-3.5" /> ভিডিও
+                            </button>
+                        </div>
+                    </div>
+
                     <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-end">
                         <div className="space-y-2">
-                            <Label className="text-xs font-black uppercase">ছবির লিংক বা আপলোড</Label>
+                            <Label className="text-xs font-black uppercase">ছবি/ভিডিওর লিংক বা আপলোড</Label>
                             <div className="flex gap-2">
-                                <Input 
-                                    value={newImgUrl.startsWith('data:') ? 'ছবির ফাইল সিলেক্ট করা হয়েছে' : newImgUrl} 
-                                    onChange={e => setNewImgUrl(e.target.value)} 
-                                    placeholder="https://..." 
+                                <Input
+                                    value={
+                                        newImgUrl.startsWith('data:')
+                                            ? 'ছবির ফাইল সিলেক্ট করা হয়েছে'
+                                            : newStoragePath
+                                                ? 'ভিডিও আপলোড সম্পন্ন হয়েছে ✓'
+                                                : newImgUrl
+                                    }
+                                    onChange={e => handleUrlChange(e.target.value)}
+                                    placeholder={newMediaType === 'video' ? 'MP4 বা YouTube লিংক (https://...)' : 'ছবি বা ভিডিও লিংক (https://...)'}
                                     className="flex-1 font-bold"
+                                    disabled={isUploadingVideo}
                                 />
                                 <input type="file" ref={fileInputRef} className="hidden" accept="image/*" onChange={handleFileChange} />
-                                <Button 
-                                    variant="outline" 
-                                    size="icon" 
+                                <input
+                                    type="file"
+                                    ref={videoInputRef}
+                                    className="hidden"
+                                    accept="video/mp4,video/webm,video/ogg,video/quicktime,video/*"
+                                    onChange={handleVideoFileChange}
+                                />
+                                <Button
+                                    type="button"
+                                    variant="outline"
+                                    size="icon"
+                                    title="ছবি আপলোড করুন"
+                                    aria-label="ছবি আপলোড করুন"
                                     className="h-10 w-10 shrink-0 border-primary text-primary hover:bg-primary/5"
                                     onClick={() => fileInputRef.current?.click()}
-                                    disabled={isProcessing}
+                                    disabled={isProcessing || isUploadingVideo}
                                 >
                                     {isProcessing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Camera className="h-4 w-4" />}
+                                </Button>
+                                <Button
+                                    type="button"
+                                    variant="outline"
+                                    size="icon"
+                                    title="ভিডিও আপলোড করুন"
+                                    aria-label="ভিডিও আপলোড করুন"
+                                    className="h-10 w-10 shrink-0 border-rose-500 text-rose-600 hover:bg-rose-50"
+                                    onClick={() => videoInputRef.current?.click()}
+                                    disabled={isProcessing || isUploadingVideo}
+                                >
+                                    {isUploadingVideo ? <Loader2 className="h-4 w-4 animate-spin" /> : <Video className="h-4 w-4" />}
                                 </Button>
                             </div>
                         </div>
                         <div className="space-y-2">
-                            <Label className="text-xs font-black uppercase">ছবির শিরোনাম</Label>
-                            <Input value={newImgTitle} onChange={e => setNewImgTitle(e.target.value)} placeholder="উদা: আমাদের মাঠ" className="font-bold" />
+                            <Label className="text-xs font-black uppercase">শিরোনাম</Label>
+                            <Input
+                                value={newImgTitle}
+                                onChange={e => setNewImgTitle(e.target.value)}
+                                placeholder={newMediaType === 'video' ? 'উদা: বিদ্যালয় পরিচিতি ভিডিও' : 'উদা: আমাদের মাঠ'}
+                                className="font-bold"
+                            />
                         </div>
-                        <Button onClick={handleAddImage} variant="outline" className="h-10 border-primary text-primary font-black hover:bg-primary/5">
+                        <Button
+                            type="button"
+                            onClick={handleAddImage}
+                            disabled={isUploadingVideo || isProcessing}
+                            variant="outline"
+                            className="h-10 border-primary text-primary font-black hover:bg-primary/5"
+                        >
                             <Plus className="h-4 w-4 mr-2" /> তালিকায় যুক্ত করুন
                         </Button>
                     </div>
+
+                    {isUploadingVideo && (
+                        <div className="space-y-1.5 rounded-xl border border-rose-200 bg-rose-50 p-3">
+                            <div className="flex items-center justify-between text-xs font-bold text-rose-700">
+                                <span className="flex items-center gap-1.5">
+                                    <Loader2 className="h-3.5 w-3.5 animate-spin" /> ভিডিও আপলোড হচ্ছে...
+                                </span>
+                                <span>{toBengaliNumber(videoUploadProgress)}%</span>
+                            </div>
+                            <Progress value={videoUploadProgress} className="h-2" />
+                        </div>
+                    )}
+
+                    <p className="text-xs font-medium text-muted-foreground">
+                        ছবি (সর্বোচ্চ ৫MB) বা ভিডিও (MP4, WebM, MOV, OGG — সর্বোচ্চ ৫০MB) আপলোড করতে পারেন অথবা সরাসরি ভিডিও / YouTube লিংক দিন।
+                    </p>
                 </div>
 
-                {/* Image List */}
+                {/* Media List */}
                 <div className="space-y-4 pt-4">
-                    <h3 className="font-black text-lg text-slate-800 flex items-center justify-between">
-                        ছবির তালিকা 
-                        <Badge variant="outline" className="font-black">{toBengaliNumber(config.images.length)} টি ছবি</Badge>
-                    </h3>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                        <h3 className="font-black text-lg text-slate-800">ছবি ও ভিডিওর তালিকা</h3>
+                        <div className="flex items-center gap-2">
+                            <Badge variant="outline" className="font-black">{toBengaliNumber(imageCount)} টি ছবি</Badge>
+                            <Badge variant="outline" className="font-black border-rose-200 text-rose-700">{toBengaliNumber(videoCount)} টি ভিডিও</Badge>
+                        </div>
+                    </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                        {config.images.map((img) => (
-                            <div key={img.id} className={cn(
-                                "group relative border-2 rounded-xl overflow-hidden bg-white shadow-sm transition-all hover:shadow-md",
-                                !img.isActive && "opacity-60 grayscale-[0.5]"
-                            )}>
-                                <div className="aspect-video relative">
-                                    <Image src={img.url} alt={img.title} fill className="object-cover" />
-                                    <div className="absolute top-2 right-2 flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-                                        <Button 
-                                            variant="destructive" 
-                                            size="icon" 
-                                            className="h-7 w-7 shadow-lg"
-                                            onClick={() => handleRemoveImage(img.id)}
-                                        >
-                                            <Trash2 className="h-3.5 w-3.5" />
-                                        </Button>
+                        {config.images.map((item) => {
+                            const itemType = getGalleryItemType(item);
+                            const ytEmbed = itemType === 'video' && isYouTubeUrl(item.url)
+                                ? getYouTubeEmbedUrl(item.url, { autoplay: false, controls: true, muted: false, loop: false })
+                                : null;
+
+                            return (
+                                <div key={item.id} className={cn(
+                                    "group relative border-2 rounded-xl overflow-hidden bg-white shadow-sm transition-all hover:shadow-md",
+                                    !item.isActive && "opacity-60 grayscale-[0.5]"
+                                )}>
+                                    <div className="aspect-video relative bg-slate-900">
+                                        {itemType === 'video' ? (
+                                            ytEmbed ? (
+                                                <iframe
+                                                    src={ytEmbed}
+                                                    title={item.title || 'Gallery Video'}
+                                                    className="w-full h-full border-0"
+                                                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                                                    allowFullScreen
+                                                />
+                                            ) : (
+                                                <video
+                                                    src={item.url}
+                                                    controls
+                                                    playsInline
+                                                    preload="metadata"
+                                                    className="w-full h-full object-cover bg-black"
+                                                />
+                                            )
+                                        ) : (
+                                            <Image src={item.url} alt={item.title} fill unoptimized className="object-cover" />
+                                        )}
+                                        <div className="absolute top-2 left-2 z-10 pointer-events-none">
+                                            <Badge className={cn(
+                                                "font-black text-[9px] shadow-lg flex items-center gap-1",
+                                                itemType === 'video' ? "bg-rose-600" : "bg-blue-600"
+                                            )}>
+                                                {itemType === 'video' ? <Film className="h-2.5 w-2.5" /> : <ImageIcon className="h-2.5 w-2.5" />}
+                                                {itemType === 'video' ? 'ভিডিও' : 'ছবি'}
+                                            </Badge>
+                                        </div>
+                                        <div className="absolute top-2 right-2 z-10 flex gap-1 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity">
+                                            <Button
+                                                variant="destructive"
+                                                size="icon"
+                                                className="h-7 w-7 shadow-lg"
+                                                onClick={() => handleRemoveImage(item.id)}
+                                                aria-label="মুছে ফেলুন"
+                                            >
+                                                <Trash2 className="h-3.5 w-3.5" />
+                                            </Button>
+                                        </div>
+                                        <div className="absolute bottom-2 left-2 z-10 pointer-events-none">
+                                            <Badge className={cn("font-black text-[9px] shadow-lg", item.isActive ? "bg-emerald-600" : "bg-slate-500")}>
+                                                {item.isActive ? 'প্রদর্শিত হচ্ছে' : 'লুকানো'}
+                                            </Badge>
+                                        </div>
                                     </div>
-                                    <div className="absolute bottom-2 left-2">
-                                        <Badge className={cn("font-black text-[9px] shadow-lg", img.isActive ? "bg-emerald-600" : "bg-slate-500")}>
-                                            {img.isActive ? 'প্রদর্শিত হচ্ছে' : 'লুকানো'}
-                                        </Badge>
+                                    <div className="p-3 space-y-3">
+                                        <div className="flex items-center justify-between gap-2">
+                                            <Input
+                                                value={item.title}
+                                                onChange={e => {
+                                                    const next = config.images.map(i => i.id === item.id ? { ...i, title: e.target.value } : i);
+                                                    setConfig(prev => ({ ...prev, images: next }));
+                                                }}
+                                                className="h-8 text-[11px] font-bold bg-muted/20 border-transparent focus:border-primary"
+                                            />
+                                            <Switch
+                                                checked={item.isActive}
+                                                onCheckedChange={v => handleToggleActive(item.id, v)}
+                                            />
+                                        </div>
                                     </div>
                                 </div>
-                                <div className="p-3 space-y-3">
-                                    <div className="flex items-center justify-between gap-2">
-                                        <Input 
-                                            value={img.title} 
-                                            onChange={e => {
-                                                const next = config.images.map(i => i.id === img.id ? { ...i, title: e.target.value } : i);
-                                                setConfig(prev => ({ ...prev, images: next }));
-                                            }}
-                                            className="h-8 text-[11px] font-bold bg-muted/20 border-transparent focus:border-primary"
-                                        />
-                                        <Switch 
-                                            checked={img.isActive} 
-                                            onCheckedChange={v => handleToggleActive(img.id, v)}
-                                        />
-                                    </div>
-                                </div>
-                            </div>
-                        ))}
+                            );
+                        })}
                     </div>
                 </div>
             </CardContent>
             <CardFooter className="px-0 border-t justify-end pt-8">
-                <Button onClick={handleSave} disabled={isSaving} className="px-12 h-12 text-lg font-black shadow-xl">
+                <Button onClick={handleSave} disabled={isSaving || isUploadingVideo} className="px-12 h-12 text-lg font-black shadow-xl">
                     {isSaving ? <Loader2 className="h-5 w-5 animate-spin mr-2" /> : <Save className="h-5 w-5 mr-2" />}
                     পরিবর্তন সেভ করুন
                 </Button>
