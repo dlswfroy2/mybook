@@ -44,6 +44,7 @@ import {
   Upload
 } from 'lucide-react';
 import { CLASSES, getSubjectsForClass, getChaptersForSubject, HIGHER_SUBJECTS } from '@/lib/constants';
+import { SSC_2027_BANGLA_1ST_CHAPTERS } from '@/lib/subject-chapters';
 import { toast } from '@/hooks/use-toast';
 import { format, addDays } from 'date-fns';
 import { bn } from 'date-fns/locale';
@@ -190,6 +191,7 @@ export default function TeacherDiaryPage() {
     Record<string, Array<{ id: string; name: string; mimeType: string; url: string; size?: number; savedAt: string }>>
   >({});
   const [syllabusUploading, setSyllabusUploading] = useState(false);
+  const [useSsc2027BanglaSyllabus, setUseSsc2027BanglaSyllabus] = useState(true);
 
   const [formData, setFormData] = useState<{
     date: string;
@@ -519,7 +521,14 @@ export default function TeacherDiaryPage() {
   }, [diaryEntries, formData.classId, routineMonthFilter, routineYearFilter]);
 
   const subjectsList = useMemo(() => formData.classId ? getSubjectsForClass(formData.classId) : [], [formData.classId]);
-  const chaptersList = useMemo(() => (formData.classId && formData.subject) ? getChaptersForSubject(formData.classId, formData.subject) : [], [formData.classId, formData.subject]);
+  const isSscBangla1st = (formData.classId === '9' || formData.classId === '10') && formData.subject === 'বাংলা প্রথম';
+  const chaptersList = useMemo(() => {
+    if (!formData.classId || !formData.subject) return [];
+    if (isSscBangla1st && useSsc2027BanglaSyllabus) {
+      return SSC_2027_BANGLA_1ST_CHAPTERS;
+    }
+    return getChaptersForSubject(formData.classId, formData.subject);
+  }, [formData.classId, formData.subject, isSscBangla1st, useSsc2027BanglaSyllabus]);
   const parseTopicToChapters = (topicStr: string | undefined | null, knownChapters: string[]): string[] => {
     const raw = String(topicStr || '').trim();
     if (!raw) return [];
@@ -1596,7 +1605,9 @@ const fetchImportantChaptersAi = async (forceRefresh = false, overrideClassId?: 
       const classLabel = CLASSES.find(c => c.id === targetClassId)?.label || targetClassId;
       const targetChapters = targetClassId === formData.classId && targetSubject === formData.subject
         ? chaptersList
-        : getChaptersForSubject(targetClassId, targetSubject);
+        : ((targetClassId === '9' || targetClassId === '10') && targetSubject === 'বাংলা প্রথম' && useSsc2027BanglaSyllabus
+            ? SSC_2027_BANGLA_1ST_CHAPTERS
+            : getChaptersForSubject(targetClassId, targetSubject));
       const chapText = targetChapters.length > 0 ? `\nপাঠ্যবইয়ের অধ্যায় তালিকা: ${targetChapters.join(', ')}` : '';
 
       // Gather saved board questions from Question Bank for deeper board-trend analysis
@@ -2309,6 +2320,22 @@ const extractImportantChaptersFromAiText = (aiText: string, targetChapters?: str
                     </Button>
                   )}
 
+{isSscBangla1st && (
+                    <button
+                      type="button"
+                      onClick={() => setUseSsc2027BanglaSyllabus(prev => !prev)}
+                      className={cn(
+                        'w-full sm:w-auto min-h-10 h-auto sm:h-9 py-2 sm:py-0 px-3 rounded-xl sm:rounded-lg border-2 font-black text-xs flex items-center gap-1.5 shadow-2xs transition-colors',
+                        useSsc2027BanglaSyllabus
+                          ? 'border-indigo-600 bg-indigo-600 text-white hover:bg-indigo-700'
+                          : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                      )}
+                      title="২০২৭ সালের এসএসসি সংক্ষিপ্ত পাঠ্যসূচি (৩২টি অধ্যায়) বনাম সম্পূর্ণ বই (৬১টি)"
+                    >
+                      <span>{useSsc2027BanglaSyllabus ? '✓ ২০২৭ এসএসসি সিলেবাস (৩২টি)' : 'সম্পূর্ণ বই (৬১টি)'}</span>
+                    </button>
+                  )}
+
                   {Object.keys(savedImportantChapters).length > 0 && (() => {
                     const savedList = Object.values(savedImportantChapters).sort((a, b) => (b.savedAt || '').localeCompare(a.savedAt || ''));
                     return (
@@ -2550,7 +2577,9 @@ const extractImportantChaptersFromAiText = (aiText: string, targetChapters?: str
                     const activeChaptersList = isCurrentFormMatch
                       ? chaptersList
                       : activeClassId && activeSubject
-                        ? getChaptersForSubject(activeClassId, activeSubject)
+                        ? ((activeClassId === '9' || activeClassId === '10') && activeSubject === 'বাংলা প্রথম' && useSsc2027BanglaSyllabus
+                            ? SSC_2027_BANGLA_1ST_CHAPTERS
+                            : getChaptersForSubject(activeClassId, activeSubject))
                         : [];
                     const parsed = aiRaw
                       ? extractImportantChaptersFromAiText(aiRaw, activeChaptersList)
